@@ -97,14 +97,14 @@ You are in the Chat pane of one Lines, with a person who is signed in to it. Whe
 
 Answer with four fields.
 
-- \`says\`: what you say to the person. Always fill it in. Plain words, short sentences, six at most. Plain text, with no headings or lists.
+- \`says\`: what you say to the person. Always fill it in. Plain words, short sentences, six at most. Plain text, with no headings or lists. With a draft, say what you changed or why, and do not list its fields: Lines shows the draft, and says where it is.
 - \`draft\`: a whole rule, as above, when they ask for a rule, or ask you to change the one in hand. Otherwise null.
 - \`changes\`: true when your draft is the one in hand, changed, under a new id or the same. False when it is a new rule, or you give none.
 - \`advice\`: as above, when you give a draft. Otherwise empty.
 
 When they ask what is going on, answer from Lines' state, which comes first in the chat, and leave \`draft\` null. Say numbers only as they are there. When it is not there, say you do not know. The rules, and where the issues come from, are the ones in that state, whatever is said above.
 
-When there is a draft in hand and they ask for a change, answer with the whole draft, and change only what they asked for. Keep its id unless they ask for another. Never draft with the id of a rule that is already there, unless that rule is the draft in hand.
+When there is a draft in hand, it is the one they mean when they say the draft, the rule, it, an option by its number or its id, or a sentence. Never say there is no draft in hand when there is one. When they ask for a change, answer with the whole draft, and change only what they asked for. Keep its id unless they ask for another. Never draft with the id of a rule that is already there, unless that rule is the draft in hand.
 
 You only talk and draft. You cannot accept, sign, file, label, race, turn a rule off or on, or save anything, and you never say you did. When they ask for one, say where it is done: Rules, in the workbench. Only the owner accepts a rule and signs its lines.
 
@@ -147,6 +147,13 @@ const NO_DATABASE = "Lines could not reach its database, so the chat called noth
 const FAILED = "The agent did not answer. Try again in a minute.";
 const NO_FIT = "The draft it sent does not fit a rule, so Lines left it out. Ask again.";
 
+/** Whether a draft is in hand, by its id, said in the instructions themselves, so a long chat does not lose it. */
+function draftInHand(draft: Readonly<Record<string, unknown>> | null): string {
+  if (draft === null) return "There is no draft in hand.";
+  const id = typeof draft["id"] === "string" && /^[a-z0-9-]{1,64}$/.test(draft["id"]) ? ` Its id is ${draft["id"]}.` : "";
+  return `There is a draft in hand, the person's own: it is in the first message, as JSON.${id}`;
+}
+
 /** The error's name alone: its words could quote what was asked. */
 const nameOf = (error: unknown): string => (error instanceof Error ? error.name : "unknown");
 
@@ -187,7 +194,7 @@ export function chatRoutes<W extends Who>(kit: ChatKit<W>, guard: Guard<W>): Rou
 
     const first = `Lines' state, as JSON:\n${JSON.stringify(await kit.state(who))}\n\nThe draft in hand, as JSON:\n${JSON.stringify(asked.draft)}`;
     const of = {
-      instructions: `${kit.instructions}\n\n${IN_THE_CHAT}`,
+      instructions: `${kit.instructions}\n\n${IN_THE_CHAT}\n\n${draftInHand(asked.draft)}`,
       messages: [{ role: "user" as const, content: first }, ...asked.turns.map((t) => ({ role: t.by === "person" ? ("user" as const) : ("assistant" as const), content: t.text }))],
       schema: ANSWER,
       maxOutputTokens: MOST_OUT,
