@@ -1,0 +1,190 @@
+// The one door out of this app. Every Slack call and every GitHub write passes here, and it fails closed.
+// No eve import, so a test can hold it.
+//
+// Real Slack and the real repo open only in the production deployment, and never in a spike. A preview, eve dev, a
+// test, and a spike reach a stand-in on this machine or nothing, whatever an env file holds.
+
+import { whyNotReal, type Env } from "./where.ts";
+
+export { whyNotReal, type Env } from "./where.ts";
+
+/** The one Slack channel Lines may read or post in: LINES_BRIEF_CHANNEL, by its id. Null until it is set. */
+export function briefChannel(env: Env = process.env): string | null {
+  const id = env.LINES_BRIEF_CHANNEL ?? "";
+  return /^[CG][A-Z0-9]{2,}$/.test(id) ? id : null;
+}
+
+/** The one repo Lines may read or write to: LINES_REPO, as owner/name. Null until it is set. */
+export function briefRepo(env: Env = process.env): string | null {
+  const name = env.LINES_REPO ?? "";
+  return /^[\w.-]+\/[\w.-]+$/.test(name) && !name.includes("..") ? name : null;
+}
+
+const NO_CHANNEL = "LINES_BRIEF_CHANNEL is not set to a channel's id, so Lines may post nowhere.";
+const NO_REPO = "LINES_REPO is not set to a repo, as owner/name, so Lines may reach none.";
+
+export class OutsideRefusedError extends Error {
+  override readonly name = "OutsideRefusedError";
+}
+
+function refuse(why: string): never {
+  throw new OutsideRefusedError(`Lines refused to reach outside: ${why}`);
+}
+
+/** The stand-in Slack a spike names, on this machine only, or null. */
+function standIn(env: Env): URL | null {
+  return localOnly(env.SLACK_API_BASE_URL);
+}
+
+function localOnly(address: string | undefined): URL | null {
+  const url = address ? URL.parse(address) : null;
+  if (url === null || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) return null;
+  return url;
+}
+
+/** Slack's methods the Brief uses, and which field of each names the channel. Any other method is refused. */
+const CHANNEL_FIELD: Readonly<Record<string, string>> = {
+  "chat.postMessage": "channel",
+  "chat.update": "channel",
+  "chat.postEphemeral": "channel",
+  "chat.getPermalink": "channel",
+  "conversations.info": "channel",
+  "conversations.replies": "channel",
+  "assistant.threads.setStatus": "channel_id",
+};
+
+async function fieldsOf(request: Request): Promise<Record<string, unknown>> {
+  const query = Object.fromEntries(new URL(request.url).searchParams);
+  const text = await request.clone().text();
+  if (text === "") return query;
+  const json = (request.headers.get("content-type") ?? "").includes("json");
+  return { ...query, ...(json ? (JSON.parse(text) as Record<string, unknown>) : Object.fromEntries(new URLSearchParams(text))) };
+}
+
+/**
+ * The fetch every Slack call goes through. eve hands it all of its Slack traffic when it is given no base address, so
+ * the stand-in's address is never passed to eve: this sends the call there itself.
+ */
+export function slackFetch(env: () => Env = () => process.env, send: typeof fetch = fetch): typeof fetch {
+  return async (input, init) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    const method = url.origin === "https://slack.com" && url.pathname.startsWith("/api/") ? url.pathname.slice("/api/".length) : null;
+    if (method === null) refuse(`${url.host} is not Slack's Web API.`);
+
+    const why = whyNotReal(env());
+    if (why !== null) {
+      const base = standIn(env());
+      if (base === null) refuse(`${why} It may call only a stand-in Slack on this machine.`);
+      const to = new URL(method + url.search, base.href.endsWith("/") ? base.href : `${base.href}/`);
+      const body = request.body === null ? undefined : await request.arrayBuffer();
+      return send(to, { method: request.method, headers: request.headers, body });
+    }
+
+    if (env().SLACK_API_BASE_URL) refuse("SLACK_API_BASE_URL names a stand-in, and this is production.");
+    if (method !== "auth.test") {
+      const channel = briefChannel(env()) ?? refuse(NO_CHANNEL);
+      const field = Object.hasOwn(CHANNEL_FIELD, method) ? CHANNEL_FIELD[method] : undefined;
+      if (field === undefined) refuse(`the Brief never calls Slack's ${method}.`);
+      if ((await fieldsOf(request))[field] !== channel) refuse(`${method} names a channel that is not the Brief's.`);
+    }
+    return send(request);
+  };
+}
+
+/** The stand-in GitHub a proof names, on this machine only, or null. */
+function standInGitHub(env: Env): URL | null {
+  return localOnly(env.GITHUB_API_BASE_URL);
+}
+
+/** True when GitHub may be called at all from here: the real one in production, or a stand-in on this machine. */
+export function gitHubIsOpen(env: Env = process.env): boolean {
+  return whyNotReal(env) === null || standInGitHub(env) !== null;
+}
+
+/** The issue a GitHub write may touch: one in the Brief's repo, in production, or one on a stand-in. Anything else throws. */
+export function issueAt(subject: string, env: Env = process.env): { readonly repo: string; readonly number: number } {
+  const match = /^([\w.-]+\/[\w.-]+)#([1-9]\d*)$/.exec(subject);
+  if (match === null) refuse("that is not an issue.");
+  const [, repo, number] = match as unknown as [string, string, string];
+  const why = whyNotReal(env);
+  if (why === null && repo !== (briefRepo(env) ?? refuse(NO_REPO))) refuse(`${repo} is not the Brief's repo.`);
+  if (why !== null && standInGitHub(env) === null) refuse(why);
+  return { repo, number: Number(number) };
+}
+
+/** What the Brief does on GitHub: read its repo's issues, add a label, and take one back. Nothing else is let through. */
+const GITHUB_MAY: readonly (readonly [method: string, path: RegExp])[] = [
+  ["GET", /^\/repos\/([\w.-]+\/[\w.-]+)\/issues\?[\w=&]+$/],
+  ["GET", /^\/repos\/([\w.-]+\/[\w.-]+)\/issues\/\d+$/],
+  ["POST", /^\/repos\/([\w.-]+\/[\w.-]+)\/issues\/\d+\/labels$/],
+  ["DELETE", /^\/repos\/([\w.-]+\/[\w.-]+)\/issues\/\d+\/labels\/[a-z0-9-]+$/],
+];
+
+/** The one way to GitHub. The token is read here and nowhere else, and a stand-in never gets it. */
+export async function callGitHub(method: string, path: string, body?: unknown, env: Env = process.env, send: typeof fetch = fetch): Promise<Response> {
+  const repo = GITHUB_MAY.map(([m, shape]) => (m === method ? shape.exec(path)?.[1] : undefined)).find((r) => r !== undefined);
+  if (repo === undefined || path.includes("..")) refuse(`the Brief never asks GitHub for ${method} ${path.split("?")[0]}.`);
+
+  const why = whyNotReal(env);
+  const base = standInGitHub(env);
+  if (why !== null && base === null) refuse(`${why} It may call only a stand-in GitHub on this machine.`);
+  if (why === null) {
+    if (env.GITHUB_API_BASE_URL) refuse("GITHUB_API_BASE_URL names a stand-in, and this is production.");
+    if (repo !== (briefRepo(env) ?? refuse(NO_REPO))) refuse(`${repo} is not the Brief's repo.`);
+    if (!env.GITHUB_SANDBOX_TOKEN) refuse("GITHUB_SANDBOX_TOKEN is not set.");
+  }
+  const origin = why === null ? "https://api.github.com" : (base as URL).origin;
+  return send(`${origin}${path}`, {
+    method,
+    redirect: "error",
+    headers: {
+      accept: "application/vnd.github+json",
+      "x-github-api-version": "2022-11-28",
+      "user-agent": "lines",
+      authorization: `Bearer ${why === null ? env.GITHUB_SANDBOX_TOKEN : "stand-in"}`,
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+/** The repo an admin's rules are in, and the branch a yes goes to. */
+export interface RulesPlace {
+  readonly owner: string;
+  readonly repo: string;
+  readonly branch: string;
+}
+
+/** What reading the rules and giving a yes does, in the one repo: its files, one commit, and that branch or a pull request. */
+const RULES_MAY = ({ branch }: RulesPlace): readonly (readonly [method: string, path: string | RegExp])[] => [
+  ["GET", `/git/ref/heads/${branch}`],
+  ["GET", /^\/git\/commits\/[a-f0-9]{40}$/],
+  ["GET", /^\/git\/trees\/[a-f0-9]{40}\?recursive=1$/],
+  ["GET", /^\/git\/blobs\/[a-f0-9]{40}$/],
+  ["POST", "/git/trees"],
+  ["POST", "/git/commits"],
+  ["PATCH", `/git/refs/heads/${branch}`],
+  ["POST", "/git/refs"],
+  ["POST", "/pulls"],
+];
+
+/**
+ * The fetch the workbench's rules and races go through. Each call carries a signed-in admin's own GitHub key, so it may
+ * reach the one repo the rules are in, and read the issues of the one the Brief reads, in production, and nothing else.
+ */
+export function rulesFetch(place: () => RulesPlace | null, issues: () => string | null, env: () => Env = () => process.env, send: typeof fetch = fetch): typeof fetch {
+  return async (input, init) => {
+    const why = whyNotReal(env());
+    if (why !== null) refuse(`${why} No one signs in from here.`);
+    const { method, url } = new Request(input, init);
+    const read = `https://api.github.com/repos/${issues()}`;
+    if (issues() === null || method !== "GET" || !(url === read || (url.startsWith(`${read}/issues?`) && /\/issues\?state=closed&per_page=100&page=\d+$/.test(url)))) {
+      const at = place() ?? refuse("the repo the rules are in is not set.");
+      const base = `https://api.github.com/repos/${at.owner}/${at.repo}`;
+      const path = url.startsWith(`${base}/`) ? url.slice(base.length) : null;
+      if (path === null || !RULES_MAY(at).some(([m, may]) => m === method && (typeof may === "string" ? may === path : may.test(path)))) refuse(`the workbench never asks for ${method} ${url.split("?")[0]}.`);
+    }
+    return send(input, init);
+  };
+}

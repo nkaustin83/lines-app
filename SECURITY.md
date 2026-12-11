@@ -1,0 +1,36 @@
+# Security
+
+## Report a hole
+
+Report it privately, on GitHub: this repo's **Security** tab, then **Report a vulnerability**. Please do not open an issue for it. Say what you did, what happened, and what you expected.
+
+Fixes land on the newest version of `main`, and on no older one. One person keeps Lines, so there is no bounty and no promised time.
+
+## What the guard does
+
+The Brief reads strangers' words, in GitHub issues, and acts on them. So what it may do is written in code that those words cannot reach.
+
+- **One way out.** Every call to Slack or GitHub passes through [`agents/brief/agent/lib/outside.ts`](agents/brief/agent/lib/outside.ts). It opens only in your production deploy. A preview, a test, or your laptop cannot reach your real Slack, your real repo, or your real database.
+- **One channel, one repo.** In Slack, Lines posts in the channel you name, and sends no direct messages. On GitHub, it reads issues in the repo you name, and adds or takes off a label. It cannot comment, close, or push. The workbench goes through the same file, to write to the one repo your rules are in. Signing in is the one thing that does not: Better Auth asks GitHub itself.
+- **One person.** Only the owner you name can tap a card or ask for a Brief. Anyone else's tap changes nothing. Slack's signature is checked on every request.
+- **No generated words on a card.** A model picks from options a person wrote. What an issue says can sway the pick. It cannot add an option, or make Lines do anything a rule does not.
+- **Nothing files by itself until you sign.** A rule with no signed line asks. It files only what Undo can take back, and stops filing at 3 undos in a rule's last 20.
+- **Zero data retention** on every model call, unless you sign an exception.
+- **A cap.** The Brief stops asking models past 5 cents or 200 calls in a day.
+
+## What sign-in covers
+
+- **The workbench,** the page where an admin gives a yes to a rule. It takes a GitHub sign-in, from the accounts in `LINES_ADMINS` alone, and [Better Auth](https://better-auth.com) does it. A yes is a commit, or a pull request, in the repo your rules are in, made as that admin. Each session, and each admin's GitHub key, is kept in your database, the key sealed. A session lasts 12 hours. To end one sooner, take the account off `LINES_ADMINS` and deploy.
+- **A race on the web** starts only for an admin who is signed in. It shows its cost first, and stops at its cap. Past 5 cents, or the amount you set in `LINES_RACE_CAP`, it needs a typed yes, and no yes allows more than $25. It spends your project's AI Gateway.
+- **The rest of the app:** eve's own chat lets in your Vercel project and no browser. Slack's address takes only what Slack signed. `node agents/brief/scripts/check-deploy.mjs <your app's address>` tries every route as a stranger would.
+- **The Try box** has no sign-in, so it is off unless you set `LINES_TRY` to `1` and give it a key of your own. **Every visitor's try spends that key,** up to 20 tries an hour each. Put a budget on it. Nothing a visitor types is kept.
+
+## What you carry
+
+- **Your keys.** They live in your Vercel project. Anyone who can open that project can use them, and so can a preview of any branch, if you set them for previews. Give the GitHub token one repo, with Issues alone.
+- **Skew Protection, off.** In Vercel's settings. With it on, an old deploy could let back in someone you took off the list, so Lines shuts sign-in and says why.
+- **Your code.** Anyone who can push to your copy can change what it runs, and who it calls the owner.
+- **Your data.** Your database keeps ids, options, scores, and times, and each admin's GitHub name and email, and where they signed in from. It never keeps an issue's words. Issue titles show in your Slack channel. Titles and bodies go to the models you sign, through your AI Gateway.
+- **Your bill.** Models, Vercel, and the database are yours to pay for. A budget on the Gateway key is your backstop: Lines' own cap does not count your visitors' tries.
+
+Lines is [MIT](LICENSE) licensed: it comes as is, with no warranty.

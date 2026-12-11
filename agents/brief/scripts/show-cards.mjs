@@ -1,0 +1,97 @@
+// Draws the Brief's cards as they would look, from the Brief's own code, on made-up issues. Nothing is posted, no model
+// is asked, and nothing leaves this machine. It writes one page, .lines/cards.html at the repo's root, off git.
+//
+//   node agents/brief/scripts/show-cards.mjs
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+import "../test/agent-imports.ts";
+import { standInGitHub } from "./harness.mjs";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+const out = join(root, ".lines", "cards.html");
+const OWNER = "slack:T0MADEUP:U0OWNER";
+
+const issues = [];
+const github = await standInGitHub(issues);
+Object.assign(process.env, {
+  LINES_SPIKE: "1", LINES_DECISION_MODEL: "mock", LINES_OWNER: OWNER, LINES_STORE_DIR: mkdtempSync(join(tmpdir(), "lines-cards-")), GITHUB_API_BASE_URL: github.url, LINES_REPO: "made-up/sandbox",
+});
+const { briefBlocks } = await import("../agent/lib/brief.ts");
+const { itemsOf, morningBrief } = await import("../agent/lib/morning.ts");
+const { theStore } = await import("../agent/lib/store.ts");
+const { answerTap } = await import("../agent/lib/tap.ts");
+
+let number = 0;
+const titles = ["Dev server crash on start after upgrade", "A dark theme for the terminal UI", "One step in the schedules guide reads oddly"];
+async function morning(model, list) {
+  process.env.LINES_DECISION_MODEL = model;
+  issues.splice(0, issues.length, ...list.map(([title, ...labels]) => ({ number: (number += 1), title, body: "Made-up words.", labels: labels.map((name) => ({ name })) })));
+  const brief = await morningBrief();
+  await (await theStore()).saveBrief(brief);
+  const items = await itemsOf(brief);
+  return { brief, items, ...briefBlocks(brief.repo, items, { waiting: brief.waiting }) };
+}
+async function taps(blocks, all) {
+  let now = blocks;
+  const slack = { channelId: "C0BRIEF", request: async (op, body) => (op === "chat.update" && (now = body.blocks), { ok: true }) };
+  for (const find of all) {
+    const el = find(now);
+    await answerTap({ actionId: el.action_id, value: el.value, messageTs: "1.1", userId: "U0OWNER", principalId: OWNER }, slack);
+  }
+  return now;
+}
+const button = (text) => (blocks) => blocks.filter((b) => b.type === "actions").flatMap((b) => b.elements).find((e) => e.text.text === text);
+const option = (text, about) => (blocks) => {
+  const card = blocks.find((b) => b.accessory?.options && b.text.text.includes(about));
+  return { action_id: card.accessory.action_id, value: card.accessory.options.find((o) => o.text.text === text).value };
+};
+
+const shown = [];
+const add = (name, why, blocks) => shown.push({ name, why, blocks });
+// With the model off, each rule returns its floor, as one with no signed line does: the cards are the same.
+const today = await morning("off", titles.map((t) => [t]));
+add("With the model off", "Every card asks. It offers the rule's first three options, in the rule's own order, and the rest behind Something else. A rule with no signed line asks the same way.", today.blocks);
+const signed = await morning("mock", [[titles[0]], [titles[1]], [titles[2], "bug"]]);
+add("With your signed lines", "A sure one is filed, with Undo. A likely one leads with its pick, with Not this beside it. An unsure one asks. The third issue already had a type label, so type asks nothing there.", signed.blocks);
+add("After your taps", "Three taps on the Brief above: yes to the likely card, then Undo on the filed one, then None of these on a priority card. Each answers its own card, and the count follows.", await taps(signed.blocks, [
+  button("Add enhancement"),
+  (blocks) => blocks.find((b) => b.accessory?.action_id === "lines:undo").accessory,
+  option("None of these", "priority of *#" + (number - 2)),
+]));
+add("When Undo gets too common", "At 3 undos in the last 20 it filed, a rule stops filing by itself, and the Brief says so. Only you can start it again.", briefBlocks(today.brief.repo, today.items, { shut: ["type"] }).blocks);
+const busy = await morning("off", Array.from({ length: 12 }, (_, i) => [`Made-up issue ${i + 1}`]));
+add("A busy morning: twelve new issues", "Slack allows 50 blocks in a message. The Brief takes the oldest issues that fit, and says how many wait.", busy.blocks);
+add("A morning with nothing new", "", (await morning("off", [])).blocks);
+github.close();
+
+const esc = (s) => s.replace(/"/g, "&quot;");
+const md = (s) => s.replace(/\*([^*\n]+)\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
+const el = (e) =>
+  e.type === "static_select"
+    ? `<select aria-label="${esc(e.placeholder.text)}"><option>${e.placeholder.text}</option>${e.options.map((o) => `<option>${o.text.text}</option>`).join("")}</select>`
+    : `<button class="${e.style ?? ""}">${e.text.text}</button>`;
+const draw = (b) => {
+  if (b.type === "section") return `<div class="s"><div>${md(b.text.text)}</div>${b.accessory ? `<div>${el(b.accessory)}</div>` : ""}</div>`;
+  if (b.type === "actions") return `<div class="a">${b.elements.map(el).join("")}</div>`;
+  if (b.type === "context") return `<div class="c">${b.elements.map((e) => md(e.text)).join(" ")}</div>`;
+  if (b.type === "container") return `<details><summary>${b.title.text}</summary>${b.child_blocks.map(draw).join("")}</details>`;
+  throw new Error(`No drawing for a ${b.type} block.`);
+};
+const builder = (blocks) => `https://app.slack.com/block-kit-builder/#${encodeURIComponent(JSON.stringify({ blocks }))}`;
+mkdirSync(dirname(out), { recursive: true });
+writeFileSync(out, `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>The Brief's cards</title><style>
+:root{--ink:#1d1c1d;--soft:#616061;--line:#dddddd;--page:#f4f4f4;--card:#fff;--go:#007a5a}
+@media(prefers-color-scheme:dark){:root{--ink:#e8e8e8;--soft:#a5a5a5;--line:#3f4145;--page:#121416;--card:#1a1d21;--go:#148567}}
+body{margin:0;background:var(--page);color:var(--ink);font:15px/1.47 Lato,system-ui,sans-serif}main{max-width:720px;margin:0 auto;padding:40px 16px 80px}
+h1{font-size:24px;margin:0 0 4px}h2{font-size:17px;margin:44px 0 2px}p{margin:0 0 12px;color:var(--soft)}a{color:inherit}
+.post{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 20px}.who{font-weight:900}.who span{font-weight:400;font-size:11px;background:var(--line);border-radius:2px;padding:1px 4px;margin-left:6px}
+.s{display:flex;gap:16px;justify-content:space-between;margin:10px 0 4px}.s>div:first-child{min-width:0;overflow-wrap:anywhere}.a{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 8px}.c{color:var(--soft);font-size:13px;margin-top:8px}
+button,select{font:700 13px Lato,system-ui,sans-serif;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 12px;max-width:170px}button.primary{background:var(--go);border-color:var(--go);color:#fff}
+details{border:1px solid var(--line);border-radius:8px;padding:6px 12px;margin:10px 0}summary{cursor:pointer;font-weight:700}
+</style><main><h1>The Brief's cards</h1><p>Drawn from the Brief's own code, on made-up issues. Nothing here was posted, and nothing on this page does anything. Slack's own drawing will differ a little: each link opens the same card in Slack's Block Kit Builder, which posts nothing.</p>
+${shown.map((s) => `<h2>${s.name}</h2><p>${s.why} ${s.blocks.length} blocks. <a href="${builder(s.blocks)}" target="_blank" rel="noreferrer">See it in Slack's own builder</a></p><div class="post"><div class="who">Lines<span>APP</span></div>${s.blocks.map(draw).join("")}</div>`).join("\n")}
+</main></html>\n`);
+console.log(`Drawn, and nothing posted: ${pathToFileURL(out).href}`);

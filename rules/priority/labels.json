@@ -1,0 +1,11 @@
+{
+  "kind": "lines-rule-labels",
+  "version": 1,
+  "project": "eve",
+  "workflow": "new-issues",
+  "type": "label",
+  "tags": [
+    "github",
+    "triage"
+  ]
+}

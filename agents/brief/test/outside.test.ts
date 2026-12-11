@@ -1,0 +1,237 @@
+// The one door out, held with made-up values that look real. No test here reaches the network.
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+
+import { briefChannel, briefRepo, callGitHub, gitHubIsOpen, issueAt, OutsideRefusedError, rulesFetch, slackFetch, whyNotReal, type Env } from "../agent/lib/outside.ts";
+
+const BRIEF_CHANNEL = "C0MADEUP";
+const BRIEF_REPO = "made-up/sandbox";
+
+const PRODUCTION: Env = { VERCEL_ENV: "production", SLACK_BOT_TOKEN: "made-up-token", LINES_BRIEF_CHANNEL: BRIEF_CHANNEL, LINES_REPO: BRIEF_REPO };
+
+/** Runs one Slack call through the door, and says what got out: the address, or null when it was refused. */
+async function tryCall(env: Env, method: string, fields: Record<string, string>, as: "form" | "json" = "form", url = `https://slack.com/api/${method}`) {
+  const sent: string[] = [];
+  const bodies: string[] = [];
+  const send = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    sent.push(request.url);
+    bodies.push(await request.text());
+    return Response.json({ ok: true });
+  }) as typeof fetch;
+  const body = as === "json" ? JSON.stringify(fields) : new URLSearchParams(fields).toString();
+  const type = as === "json" ? "application/json" : "application/x-www-form-urlencoded";
+  try {
+    await slackFetch(() => env, send)(url, { method: "POST", headers: { "content-type": type, authorization: "Bearer made-up-token" }, body });
+  } catch (error) {
+    if (!(error instanceof OutsideRefusedError)) throw error;
+    assert.equal(sent.length, 0, "a refused call still went out");
+    return null;
+  }
+  return { url: sent[0], body: bodies[0] };
+}
+
+test("a spike holding real values reaches no Slack, wherever it runs", async () => {
+  for (const extra of [{ LINES_SPIKE: "1" }, { LINES_SPIKE: "0" }, { LINES_DECISION_MODEL: "mock" }]) {
+    assert.equal(await tryCall({ ...PRODUCTION, ...extra }, "chat.postMessage", { channel: BRIEF_CHANNEL, text: "x" }), null, JSON.stringify(extra));
+  }
+});
+
+test("a preview, eve dev, and a test holding real values reach no Slack", async () => {
+  for (const at of ["preview", "development", undefined]) {
+    assert.equal(await tryCall({ ...PRODUCTION, VERCEL_ENV: at }, "chat.postMessage", { channel: BRIEF_CHANNEL, text: "x" }), null, String(at));
+  }
+});
+
+test("a spike's calls go to a stand-in on this machine, and to no other address", async () => {
+  const spike = { ...PRODUCTION, VERCEL_ENV: undefined, LINES_SPIKE: "1" };
+  const got = await tryCall({ ...spike, SLACK_API_BASE_URL: "http://127.0.0.1:4999/api/" }, "chat.postMessage", { channel: "C0MADEUP", text: "x" });
+  assert.equal(got?.url, "http://127.0.0.1:4999/api/chat.postMessage");
+  assert.match(got?.body ?? "", /channel=C0MADEUP/);
+  for (const base of ["https://slack.com/api/", "https://example.com/api/", "http://127.0.0.1.example.com/", "not a url"]) {
+    assert.equal(await tryCall({ ...spike, SLACK_API_BASE_URL: base }, "chat.postMessage", { channel: BRIEF_CHANNEL }), null, base);
+  }
+});
+
+test("production posts in the Brief's channel", async () => {
+  assert.equal((await tryCall(PRODUCTION, "chat.postMessage", { channel: BRIEF_CHANNEL, text: "x" }))?.url, "https://slack.com/api/chat.postMessage");
+  assert.ok(await tryCall(PRODUCTION, "chat.update", { channel: BRIEF_CHANNEL }, "json"));
+  assert.ok(await tryCall(PRODUCTION, "auth.test", {}));
+});
+
+test("production reads and posts in no other channel, messages no one, and calls nothing the Brief does not use", async () => {
+  for (const channel of ["C0OTHER", "D0SOMEONE", "U0SOMEONE", ""]) {
+    for (const as of ["form", "json"] as const) assert.equal(await tryCall(PRODUCTION, "chat.postMessage", { channel }, as), null, `${as} ${channel}`);
+    assert.equal(await tryCall(PRODUCTION, "conversations.replies", { channel }), null, channel);
+  }
+  assert.equal(await tryCall(PRODUCTION, "chat.postMessage", {}), null, "no channel named");
+  for (const method of ["conversations.list", "conversations.open", "conversations.history", "users.list", "files.getUploadURLExternal", "chat.delete", "toString"]) {
+    assert.equal(await tryCall(PRODUCTION, method, { channel: BRIEF_CHANNEL }), null, method);
+  }
+  // The address can name one channel and the body another: the body is the one Slack would take.
+  assert.equal(await tryCall(PRODUCTION, "", { channel: "C0OTHER" }, "form", `https://slack.com/api/chat.postMessage?channel=${BRIEF_CHANNEL}`), null);
+});
+
+test("the token goes to Slack's Web API alone", async () => {
+  for (const url of ["https://hooks.slack.com/actions/x", "https://example.com/api/chat.postMessage", "http://slack.com/api/chat.postMessage", "https://slack.com.example.com/api/chat.postMessage"]) {
+    assert.equal(await tryCall(PRODUCTION, "", { channel: BRIEF_CHANNEL }, "form", url), null, url);
+  }
+  assert.equal(await tryCall({ ...PRODUCTION, SLACK_API_BASE_URL: "http://127.0.0.1:4999/api/" }, "chat.postMessage", { channel: BRIEF_CHANNEL }), null);
+});
+
+test("a GitHub write touches an issue in the Brief's repo, in production, and nothing else", () => {
+  assert.deepEqual(issueAt(`${BRIEF_REPO}#2`, PRODUCTION), { repo: BRIEF_REPO, number: 2 });
+  for (const subject of ["vercel/eve#2", "made-up/other#2", `${BRIEF_REPO}-2#2`, `${BRIEF_REPO}#0`, `${BRIEF_REPO}#2/..`, "bug"]) {
+    assert.throws(() => issueAt(subject, PRODUCTION), OutsideRefusedError, subject);
+  }
+  for (const extra of [{ LINES_SPIKE: "1" }, { VERCEL_ENV: "preview" }, { VERCEL_ENV: undefined }, { LINES_DECISION_MODEL: "mock" }]) {
+    assert.throws(() => issueAt(`${BRIEF_REPO}#2`, { ...PRODUCTION, ...extra }), OutsideRefusedError, JSON.stringify(extra));
+  }
+});
+
+/** Runs one GitHub call through the door, and says what got out, or null when it was refused. */
+async function tryGitHub(env: Env, method: string, path: string) {
+  const sent: { url: string; auth: string | null; redirect: string }[] = [];
+  const send = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    sent.push({ url: request.url, auth: request.headers.get("authorization"), redirect: request.redirect });
+    return Response.json([]);
+  }) as typeof fetch;
+  try {
+    await callGitHub(method, path, undefined, env, send);
+  } catch (error) {
+    if (!(error instanceof OutsideRefusedError)) throw error;
+    assert.equal(sent.length, 0, "a refused call still went out");
+    return null;
+  }
+  return sent[0]!;
+}
+
+const GITHUB: Env = { VERCEL_ENV: "production", GITHUB_SANDBOX_TOKEN: "made-up-github-token", LINES_REPO: BRIEF_REPO };
+const LABELS = `/repos/${BRIEF_REPO}/issues/2/labels`;
+
+test("production reads its repo's issues, adds a label, and takes one back", async () => {
+  for (const [method, path] of [["GET", `/repos/${BRIEF_REPO}/issues?state=open&per_page=100`], ["GET", `/repos/${BRIEF_REPO}/issues/2`], ["POST", LABELS], ["DELETE", `${LABELS}/bug`]] as const) {
+    assert.deepEqual(await tryGitHub(GITHUB, method, path), { url: `https://api.github.com${path}`, auth: "Bearer made-up-github-token", redirect: "error" }, `${method} ${path}`);
+  }
+});
+
+test("production asks GitHub for nothing else: no other repo, no comment, no close, no label made", async () => {
+  const at = `/repos/${BRIEF_REPO}`;
+  for (const [method, path] of [
+    ["GET", "/repos/vercel/eve/issues?state=open"], ["POST", "/repos/vercel/eve/issues/2/labels"], ["POST", "/repos/vercel/eve/issues/2/comments"],
+    ["POST", `${at}/issues/2/comments`], ["PATCH", `${at}/issues/2`], ["POST", `${at}/labels`], ["POST", `${at}/issues`], ["DELETE", at], ["GET", "/user/repos"],
+    ["POST", `${at}/../eve/issues/2/labels`], ["POST", `/repos/${BRIEF_REPO}-2/issues/2/labels`], ["DELETE", `${LABELS}/..`], ["DELETE", LABELS],
+  ] as const) {
+    assert.equal(await tryGitHub(GITHUB, method, path), null, `${method} ${path}`);
+  }
+  assert.equal(await tryGitHub({ VERCEL_ENV: "production", LINES_REPO: BRIEF_REPO }, "POST", LABELS), null, "no token");
+  // A stand-in is held to the same short list, so a proof cannot pass on a call production would refuse.
+  for (const [method, path] of [["POST", `${at}/issues/2/comments`], ["PATCH", `${at}/issues/2`], ["POST", `${at}/labels`], ["POST", `${at}/issues/../labels`]] as const) {
+    assert.equal(await tryGitHub({ LINES_SPIKE: "1", GITHUB_API_BASE_URL: "http://127.0.0.1:4998" }, method, path), null, `on a stand-in, ${method} ${path}`);
+  }
+});
+
+test("a spike, a preview, and eve dev reach no GitHub, and a stand-in never gets the token", async () => {
+  for (const extra of [{ LINES_SPIKE: "1" }, { LINES_DECISION_MODEL: "mock" }, { VERCEL_ENV: "preview" }, { VERCEL_ENV: undefined }]) {
+    assert.equal(await tryGitHub({ ...GITHUB, ...extra }, "POST", LABELS), null, JSON.stringify(extra));
+    assert.equal(await tryGitHub({ ...GITHUB, ...extra, GITHUB_API_BASE_URL: "https://example.com" }, "POST", LABELS), null, "a stand-in elsewhere");
+    const local = await tryGitHub({ ...GITHUB, ...extra, GITHUB_API_BASE_URL: "http://127.0.0.1:4998" }, "POST", LABELS);
+    assert.deepEqual([local?.url, local?.auth], [`http://127.0.0.1:4998${LABELS}`, "Bearer stand-in"]);
+  }
+  assert.equal(await tryGitHub({ ...GITHUB, GITHUB_API_BASE_URL: "http://127.0.0.1:4998" }, "POST", LABELS), null, "production, with a stand-in named");
+  assert.equal(gitHubIsOpen({ LINES_SPIKE: "1" }), false);
+});
+
+test("with its channel or its repo unset, or not an id, production reaches nothing there, and says which", async () => {
+  const why = async (run: () => unknown) => {
+    try {
+      await run();
+    } catch (error) {
+      assert.ok(error instanceof OutsideRefusedError);
+      return error.message;
+    }
+    return "let through";
+  };
+  const never = (async () => assert.fail("a call went out")) as unknown as typeof fetch;
+  const post = (env: Env) => why(() => slackFetch(() => env, never)("https://slack.com/api/chat.postMessage", { method: "POST", body: new URLSearchParams({ channel: env.LINES_BRIEF_CHANNEL ?? "" }) }));
+  for (const LINES_BRIEF_CHANNEL of [undefined, "", "lines-brief", "#lines-brief", "D0SOMEONE", "U0SOMEONE"]) {
+    assert.equal(briefChannel({ LINES_BRIEF_CHANNEL }), null, String(LINES_BRIEF_CHANNEL));
+    assert.match(await post({ ...PRODUCTION, LINES_BRIEF_CHANNEL }), /LINES_BRIEF_CHANNEL is not set to a channel's id/);
+  }
+  for (const LINES_REPO of [undefined, "", "sandbox", "made-up/sandbox/..", "../made-up", "https://github.com/made-up/sandbox"]) {
+    assert.equal(briefRepo({ LINES_REPO }), null, String(LINES_REPO));
+    assert.match(await why(() => callGitHub("POST", LABELS, {}, { ...GITHUB, LINES_REPO }, never)), /LINES_REPO is not set to a repo/);
+    assert.match(await why(() => issueAt(`${BRIEF_REPO}#2`, { ...GITHUB, LINES_REPO })), /LINES_REPO is not set to a repo/);
+  }
+});
+
+test("no one's own workspace, person, or repo is named in the code a stranger runs", () => {
+  const brief = new URL("../", import.meta.url);
+  const top = readdirSync(brief, { withFileTypes: true }).filter((d) => d.isFile()).map((d) => d.name);
+  const under = ["agent", "mount", "scripts", "test"].flatMap((dir) => readdirSync(new URL(`${dir}/`, brief), { recursive: true, encoding: "utf8" }).map((f) => `${dir}/${f.replace(/\\/g, "/")}`));
+  const files = [...top, ...under].filter((f) => /\.(ts|mjs|json|sql|md|example)$/.test(f))
+    // FIRST-BRIEF.md is one admin's own steps. lines.json says who signed. The mount's README links to this repo.
+    .filter((f) => !["FIRST-BRIEF.md", "test/first-brief.test.ts", "lines.json", "agent/lib/brief-rules.generated.ts", "mount/README.md", "test/outside.test.ts"].includes(f));
+  assert.ok(files.length > 40);
+  for (const file of files) assert.doesNotMatch(readFileSync(new URL(file, brief), "utf8"), /\b[CUT]0[A-Z0-9]{9}\b|lines-sandbox|nkaustin83|builtbyape|timeZone: "/, file);
+});
+
+test("only production is real", () => {
+  assert.equal(whyNotReal(PRODUCTION), null);
+  assert.notEqual(whyNotReal({}), null);
+});
+
+// The door holds only if nothing goes around it.
+const AGENT = new URL("../agent/", import.meta.url);
+test("the workbench reaches the one repo its rules are in, and reads the Brief's closed issues, and nothing else", async () => {
+  const PLACE = { owner: "made-up", repo: "rules", branch: "main" };
+  const sha = "a".repeat(40);
+  const ask = async (method: string, url: string, { env = { VERCEL_ENV: "production" } as Env, place = PLACE as typeof PLACE | null, issues = "made-up/sandbox" as string | null } = {}) => {
+    const sent: string[] = [];
+    const door = rulesFetch(() => place, () => issues, () => env, (async (input: string) => (sent.push(String(input)), new Response("{}"))) as unknown as typeof fetch);
+    try {
+      await door(url, { method, ...(["GET", "HEAD"].includes(method) ? {} : { body: "{}" }) });
+    } catch (error) {
+      assert.ok(error instanceof OutsideRefusedError, String(error));
+      assert.deepEqual(sent, []);
+      return false;
+    }
+    assert.deepEqual(sent, [url], "as it was asked");
+    return true;
+  };
+  const api = "https://api.github.com";
+  const repo = `${api}/repos/made-up/rules`;
+  const read = [["GET", `${api}/repos/made-up/sandbox`], ["GET", `${api}/repos/made-up/sandbox/issues?state=closed&per_page=100&page=2`]] as const;
+  const rules = [["GET", `${repo}/git/ref/heads/main`], ["GET", `${repo}/git/commits/${sha}`], ["GET", `${repo}/git/trees/${sha}?recursive=1`], ["GET", `${repo}/git/blobs/${sha}`], ["POST", `${repo}/git/trees`], ["POST", `${repo}/git/commits`], ["PATCH", `${repo}/git/refs/heads/main`], ["POST", `${repo}/git/refs`], ["POST", `${repo}/pulls`]] as const;
+  for (const [method, url] of [...read, ...rules]) {
+    assert.equal(await ask(method, url), true, `${method} ${url}`);
+    for (const VERCEL_ENV of ["preview", undefined]) assert.equal(await ask(method, url, { env: { VERCEL_ENV } }), false, `${VERCEL_ENV} ${url}`);
+    assert.equal(await ask(method, url, { env: { VERCEL_ENV: "production", LINES_SPIKE: "1" } }), false);
+  }
+  for (const [method, url] of rules) assert.equal(await ask(method, url, { place: null }), false, "no repo set");
+  for (const [method, url] of read) assert.equal(await ask(method, url, { issues: null }), false, "no issues to read");
+  assert.equal(await ask("GET", `${api}/repos/null`, { issues: null }), false, "nor a repo by the name of none");
+  for (const method of ["POST", "PATCH", "DELETE"]) for (const [, url] of read) assert.equal(await ask(method, url), false, `${method} ${url}`);
+  for (const [method, url] of [["GET", `${api}/repos/made-up/other/git/ref/heads/main`], ["GET", `${api}/repos/made-up/rules-2/git/ref/heads/main`], ["PATCH", `${repo}/git/refs/heads/other`], ["DELETE", `${repo}/git/refs/heads/main`], ["DELETE", repo], ["PUT", `${repo}/contents/x`], ["GET", `${repo}/../other/git/ref/heads/main`], ["GET", `${api}/user`], ["POST", "https://github.com/login/oauth/access_token"], ["POST", `${api}/repos/made-up/sandbox/issues`], ["GET", `${api}/repos/made-up/sandbox-2`], ["GET", `${api}/repos/made-up/sandbox/issues?state=open&per_page=100&page=2`], ["GET", `${api}/repos/null`], ["POST", `${repo}/actions/workflows/1/dispatches`], ["GET", "https://api.github.com.evil.example/user"], ["GET", "http://api.github.com/user"]] as const) assert.equal(await ask(method, url), false, `${method} ${url}`);
+});
+
+test("nothing in the agent goes around the door", () => {
+  const files = readdirSync(AGENT, { recursive: true, encoding: "utf8" }).map((f) => f.replace(/\\/g, "/")).filter((f) => f.endsWith(".ts") && f !== "lib/outside.ts");
+  assert.ok(files.length > 8, "the agent's files were found");
+  for (const file of files) {
+    const text = readFileSync(new URL(file, AGENT), "utf8").replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
+    assert.doesNotMatch(text, /(?<![.\w])fetch\(|api\.github\.com|slack\.com|SLACK_API_BASE_URL|GITHUB_TOKEN|GITHUB_SANDBOX_TOKEN|GITHUB_API_BASE_URL|octokit|node:https?\b|response_?url/i, file);
+    for (const call of text.matchAll(/\b(?:callSlackApi|slackChannel)\(\{/g)) {
+      assert.match(text.slice(call.index, call.index + 400), /api: \{ fetch: slackFetch\(\) \}/, `${file} calls Slack around the door`);
+    }
+    // The workbench's rules, and its races, take their way to GitHub from the door, and a race calls a model in production alone.
+    if (/\bhostedRoutes\(/.test(text)) {
+      assert.match(text, /const door = rulesFetch\(/, file);
+      for (const name of ["githubRepo", "race\\.closedIssues"]) for (const call of text.matchAll(new RegExp(`(?<!typeof )\\b${name}\\([^)]*`, "g"))) assert.match(call[0], /send: door/, `${file} calls GitHub around the door`);
+      assert.match(text, /\bask: whyNotReal\(process\.env\) === null \? race\.gatewayAsk\(\) : null,/, `${file} lets a race call a model somewhere else`);
+      assert.equal([...text.matchAll(/gatewayAsk/g)].length, 1, file);
+    }
+  }
+});

@@ -1,0 +1,9 @@
+{
+  "kind": "lines-rule-labels",
+  "version": 1,
+  "project": "made-up-project",
+  "workflow": "made-up-workflow",
+  "type": "label",
+  "tags": ["made-up-tag"],
+  "madeUp": true
+}

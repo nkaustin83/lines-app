@@ -1,0 +1,30 @@
+{
+  "kind": "lines-rule",
+  "version": 1,
+  "id": "priority",
+  "question": "Pick how urgent this GitHub issue is.",
+  "options": [
+    {
+      "id": "p0",
+      "sentence": "Data is lost or leaked, a secret is exposed, or sessions break with no way around it. Drop other work."
+    },
+    {
+      "id": "p1",
+      "sentence": "A main path fails for many people, like deploying, model calls, or approvals, with no easy way around it. Fix it soon."
+    },
+    {
+      "id": "p2",
+      "sentence": "Most issues: a bug with a way around it, one setup or provider, the docs or website, or a request. It waits its turn."
+    }
+  ],
+  "wayOut": null,
+  "floor": "ask",
+  "undo": true,
+  "outsideEffect": false,
+  "askOnly": [
+    "p0"
+  ],
+  "draftedBy": "Claude, in the Lines engine lane",
+  "acceptedBy": "nkaustin83",
+  "acceptedAt": "2026-12-09T15:36:02-06:00"
+}

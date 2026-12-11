@@ -1,0 +1,28 @@
+{
+  "name": "@eve-lines/rules",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A ruleset as a map of files, and what each yes changes in it. Pure functions, and three small adapters: a disk, a browser's folder, and GitHub.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./disk": "./src/disk.ts",
+    "./folder": "./src/folder.ts",
+    "./github": "./src/github.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "test": "node --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "@eve-lines/shapes": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

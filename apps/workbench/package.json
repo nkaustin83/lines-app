@@ -1,0 +1,53 @@
+{
+  "name": "@lines/workbench",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.15.0",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build && vite build --mode admin --emptyOutDir=false && node scripts/check-hosted.mjs",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json",
+    "check": "node wxbase/check.mjs && node scripts/check-look.mjs",
+    "check:look": "node scripts/check-look.mjs",
+    "test": "node --test \"src/**/*.test.ts\" \"server/**/*.test.ts\"",
+    "test:browser": "playwright test",
+    "prove": "node server/prove.mjs",
+    "agent": "eve dev --port 4328 --no-default-extensions",
+    "lab": "node scripts/lab.mjs",
+    "lab:check": "node scripts/lab-check.mjs"
+  },
+  "dependencies": {
+    "@eve-lines/rules": "link:../../packages/rules",
+    "@eve-lines/shapes": "link:../../packages/shapes",
+    "@wxbase/contracts": "workspace:*",
+    "@wxbase/seam": "workspace:*",
+    "@wxbase/shell": "workspace:*",
+    "@wxbase/tokens": "workspace:*",
+    "@wxbase/ui": "workspace:*",
+    "ai": "7.1.1",
+    "eve": "1.10.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.3",
+    "@playwright/test": "1.65.2",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "24.19.4",
+    "@types/pg": "8.23.1",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "@wxbase/kit": "workspace:*",
+    "better-auth": "1.7.30",
+    "just-bash": "3.6.3",
+    "oxc-transform-react": "0.156.0",
+    "pg": "8.23.1",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.0.2",
+    "vite": "8.4.1"
+  }
+}

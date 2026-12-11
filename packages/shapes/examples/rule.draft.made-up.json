@@ -1,0 +1,19 @@
+{
+  "kind": "lines-rule",
+  "version": 1,
+  "id": "made-up-draft",
+  "question": "Made up for the shape: does this made-up issue need a reply?",
+  "options": [
+    { "id": "yes", "sentence": "Made up: it asks something a person should answer." },
+    { "id": "no", "sentence": "Made up: it needs no reply." }
+  ],
+  "wayOut": null,
+  "floor": "skip",
+  "undo": false,
+  "outsideEffect": true,
+  "askOnly": [],
+  "draftedBy": "A made-up drafting model",
+  "acceptedBy": null,
+  "acceptedAt": null,
+  "madeUp": true
+}

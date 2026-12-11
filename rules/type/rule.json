@@ -1,0 +1,30 @@
+{
+  "kind": "lines-rule",
+  "version": 1,
+  "id": "type",
+  "question": "Pick the one label that best fits this GitHub issue.",
+  "options": [
+    {
+      "id": "bug",
+      "sentence": "Something is broken or behaves the wrong way."
+    },
+    {
+      "id": "enhancement",
+      "sentence": "A request for something new, or for something to work better."
+    },
+    {
+      "id": "registry-request",
+      "sentence": "A request to add a third-party integration to the eve registry."
+    }
+  ],
+  "wayOut": null,
+  "floor": "ask",
+  "undo": true,
+  "outsideEffect": false,
+  "askOnly": [
+    "registry-request"
+  ],
+  "draftedBy": "Claude, in the Lines engine lane",
+  "acceptedBy": "nkaustin83",
+  "acceptedAt": "2026-12-08T01:33:08-06:00"
+}

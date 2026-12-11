@@ -1,0 +1,203 @@
+// A race on the web, and the signing of its lines, for an admin who is signed in. Nate's words, Dec 10: "They definitely need
+// to be able race and sign lines." A race states its cost first, and calls nothing until an admin says go. It spends no more than
+// the cap they give, and one over this Lines' own cap needs a typed yes. A line is signed by the owner alone, who types the
+// rule's name: packages/rules holds that, and works the line out again from the race's own rows.
+//
+// Every route here is made with admin(), so a visitor starts nothing. A race is kept in the admin's own database: numbers, picks,
+// and each case's name, and never a case's words.
+import { answer, bodyOf, no, type Route, repoDoor, type Rules, SLUG, type Texts, timeOf } from "./hosted.ts";
+import { type Admin, admin, AT, type Outside } from "./sign-in.ts";
+
+export const RACE = `${AT}/race`;
+
+type Model = { id: string; usdPerInputToken: number; usdPerCall: number; zeroDataRetention: "all" | "some" | "none" };
+type CaseFile = { from: "public" | "private" | "made-up"; cases: unknown[] };
+type Plan = { cases: readonly { id: string }[]; byOption: Readonly<Record<string, number>>; models: readonly { id: string; calls: number; usd: number }[]; calls: number; estimateUsd: number };
+type Raced = { models: readonly { id: string }[]; spentUsd: number; stopped: string | null; rows: unknown[] };
+type State = { id: string; rule: unknown; state: "draft" | "accepted" | "signed" };
+type Said = { why: string };
+
+/** What the channel hands it: packages/race, packages/rules' reader, the Gateway, and a pg Pool. */
+export type RaceKit = {
+  listModels(): Promise<readonly Model[]>;
+  closedIssues(repo: string, reader: { token: string }): Promise<CaseFile>;
+  casesFor(file: CaseFile, rule: never, labels: never): { id: string }[];
+  planRace(of: { rule: unknown; cases: never; from: CaseFile["from"]; models: never; exceptions: Record<string, string> }): { plan: Plan } | Said;
+  runRace(plan: never, how: { capUsd: number; ask: never; report: string; signal: AbortSignal }): Promise<{ run: Raced } | Said>;
+  lineToSign(run: never, model: string): { line: unknown } | Said;
+  parseRaceRun(value: unknown): unknown;
+  readRuleset(files: Texts): Promise<{ owner: string | null; rules: readonly State[] }>;
+  /** The owner's taps in the Brief, as cases. Left out where there are none to have. */
+  taps?(token: string): Promise<CaseFile>;
+  /** Asks a model through the Gateway, or null where no model may be called: anywhere but production. */
+  ask: unknown;
+  /** Throws when there is no database. */
+  pool(): { query(sql: string, values?: unknown[]): Promise<{ rows: Record<string, unknown>[] }> };
+};
+
+/** Nate's own rule for a live call: under 5 cents it states its cost and goes. LINES_RACE_CAP is an admin's own, in dollars. */
+export function capOf(env: Outside["env"]): number {
+  const said = env["LINES_RACE_CAP"];
+  if (said === undefined) return 0.05;
+  const n = /^\d{1,3}(\.\d{1,4})?$/.test(said.trim()) ? Number(said) : Number.NaN;
+  // Set and unreadable is no cap to spend under: every race then needs a typed yes.
+  return Number.isFinite(n) ? n : 0;
+}
+/** No typed yes allows more than this, in dollars: a slip of a key is not a hundred dollars. */
+const MOST_CAP = 25;
+/** Vercel ends a request at five minutes. A race stops itself before, and keeps what it paid for. */
+const MOST_MS = 4 * 60_000;
+/** More cases than this say little more, and cost. The newest are raced. */
+const MOST_CASES = 500;
+/** A race never heard of again was cut off. */
+const CUT_OFF = "interval '10 minutes'";
+
+const cents = (usd: number): string => `${Number((usd * 100).toFixed(2))} cents`;
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+type Wanted = { rule: string; models: string[]; from: "issues" | "taps"; most: number };
+function wantedOf(b: Record<string, unknown>): Wanted | null {
+  const { rule, models, from, most = 150 } = b;
+  if (typeof rule !== "string" || !SLUG.test(rule) || (from !== "issues" && from !== "taps")) return null;
+  if (!Array.isArray(models) || !models.length || models.length > 10 || !models.every((m): m is string => typeof m === "string" && /^[a-z0-9-]+\/[a-z0-9.-]+$/.test(m))) return null;
+  return typeof most === "number" && Number.isInteger(most) && most > 0 && most <= MOST_CASES ? { rule, models, from, most } : null;
+}
+
+/** The models the rule's lines carry an exception for, signed by the owner: they keep what they are sent. */
+function exceptionsOf(files: Texts, rule: string, owner: string | null): Record<string, string> {
+  try {
+    const { lines } = JSON.parse(files[`rules/${rule}/lines.json`] ?? "null") as { lines: { rule: string; model: string; exemptionSignedBy?: string }[] };
+    return Object.fromEntries(lines.flatMap((l) => (l.rule === rule && owner && l.exemptionSignedBy?.toLowerCase() === owner.toLowerCase() ? [[l.model, owner]] : [])));
+  } catch {
+    return {};
+  }
+}
+const labelsOf = (files: Texts, rule: string): unknown => {
+  try {
+    return JSON.parse(files[`rules/${rule}/cases.json`] ?? "null");
+  } catch {
+    return null;
+  }
+};
+
+const NOT_A_PRESS = "That is not a press Lines knows. Nothing was called.";
+const NO_DATABASE = "This Lines could not reach its database, so nothing was called.";
+const NO_MODELS = "This Lines may not call a model here. A race runs where Lines is deployed. Nothing was called.";
+const ONE_AT_A_TIME = "A race is running already. Wait for it to end. Nothing was called.";
+
+export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now: () => number }): Route[] {
+  const { env, now } = outside;
+  const { at, trouble } = repoDoor(rules, env);
+  const query = async (sql: string, values: unknown[] = []) => (await kit.pool().query(sql, values)).rows;
+
+  /** What a race would ask, and about what it costs. It calls no model. */
+  const plan = async (a: Admin, w: Wanted): Promise<{ plan: Plan } | Response> => {
+    const repo = await at(a);
+    if (repo instanceof Response) return repo;
+    const token = await a.token();
+    if (!token) return no(401, "Your GitHub sign-in has ended. Sign in again.", { again: true });
+    const { files } = await repo.door.read();
+    const set = await kit.readRuleset(files);
+    const state = set.rules.find((r) => r.id === w.rule);
+    if (!state) return no(404, `There is no rule ${w.rule}.`);
+    if (state.state === "draft") return no(409, `${w.rule} is a draft. Accept it before you race it.`);
+    const of = env["LINES_REPO"];
+    if (w.from === "issues" && !of) return no(409, "This Lines does not know which repo's issues to race on. Its owner sets LINES_REPO on Vercel.");
+    if (w.from === "taps" && !kit.taps) return no(409, "There are no taps here to race on.");
+    const file = w.from === "issues" ? await kit.closedIssues(of ?? "", { token }) : await kit.taps!(token);
+    const listed = await kit.listModels();
+    const models = w.models.map((id) => listed.find((m) => m.id === id));
+    const missing = w.models.find((_, i) => !models[i]);
+    if (missing) return no(409, `The gateway does not list ${missing}.`);
+    const cases = kit.casesFor(file, state.rule as never, labelsOf(files, w.rule) as never).slice(0, w.most);
+    const got = kit.planRace({ rule: state.rule, cases: cases as never, from: file.from, models: models as never, exceptions: exceptionsOf(files, w.rule, set.owner) });
+    return "why" in got ? no(409, got.why) : got;
+  };
+  const told = ({ plan: p }: { plan: Plan }) => ({ cases: p.cases.length, byOption: p.byOption, models: p.models.map(({ id, calls, usd }) => ({ id, calls, usd })), calls: p.calls, estimateUsd: p.estimateUsd });
+
+  /** A race as a page may read it: its numbers, and none of its rows, which name each case. */
+  const asRead = ({ id, rule, by, started_at, ended_at, why, run }: Record<string, unknown>) => {
+    const { rows: _rows, ...numbers } = (run ?? {}) as Record<string, unknown>;
+    return { id, rule, by, startedAt: started_at, endedAt: ended_at, why, run: run ? numbers : null };
+  };
+
+  const go = async (a: Admin, w: Wanted, b: Record<string, unknown>): Promise<Response> => {
+    const { capUsd, estimateUsd, typed } = b;
+    if (typeof capUsd !== "number" || !(capUsd > 0) || typeof estimateUsd !== "number") return no(400, NOT_A_PRESS);
+    if (!kit.ask) return no(409, NO_MODELS);
+    const ours = capOf(env);
+    if (capUsd > MOST_CAP) return no(409, `A race here may spend at most ${cents(MOST_CAP)}. Nothing was called.`);
+    if (capUsd > ours && typed !== "yes") return no(409, `That may spend more than this Lines' own cap of ${cents(ours)}. Type yes to let it. Nothing was called.`, { needsYes: true });
+    const planned = await plan(a, w);
+    if (planned instanceof Response) return planned;
+    // What was agreed to is the cost that was stated. A cent's worth of rounding aside, more than that is asked again.
+    if (planned.plan.estimateUsd > estimateUsd * 1.001) return no(409, `It would cost about ${cents(planned.plan.estimateUsd)} now, which is more than you were told. Nothing was called.`, { stale: true });
+    const id = crypto.randomUUID();
+    try {
+      await query(`update lines_races set ended_at = now(), why = 'It was cut off.' where ended_at is null and started_at < now() - ${CUT_OFF}`);
+      // One race at a time, held by an index in the database, so two presses at once never both spend.
+      await query("insert into lines_races (id, rule, by, cap_usd) values ($1, $2, $3, $4)", [id, w.rule, a.handle, capUsd]);
+    } catch (e) {
+      return (e as { code?: unknown } | null)?.code === "23505" ? no(409, ONE_AT_A_TIME) : no(503, NO_DATABASE);
+    }
+    let run: Raced | null = null;
+    let why: string | null = null;
+    try {
+      const got = await kit.runRace(planned.plan as never, { capUsd, ask: kit.ask as never, report: `lines_races ${id}`, signal: AbortSignal.timeout(MOST_MS) });
+      if ("why" in got) why = got.why;
+      else run = got.run;
+    } catch {
+      why = "It stopped, and Lines does not know why.";
+    }
+    const [row] = await query("update lines_races set ended_at = now(), why = $2, run = $3 where id = $1 returning *", [id, why, run ? JSON.stringify(run) : null]);
+    return row ? answer(200, asRead(row)) : no(503, NO_DATABASE);
+  };
+
+  const sign = async (a: Admin, b: Record<string, unknown>): Promise<Response> => {
+    const { race, model, typed } = b;
+    if (typeof race !== "string" || !UUID.test(race) || typeof model !== "string" || typeof typed !== "string") return no(400, "That is not a press Lines knows. Nothing changed.");
+    const [row] = await query("select * from lines_races where id = $1", [race]);
+    if (!row?.["run"]) return no(404, "That race is not here. Nothing changed.");
+    const rule = String(row["rule"]);
+    const got = kit.lineToSign(kit.parseRaceRun(row["run"]) as never, model);
+    if ("why" in got) return no(409, got.why);
+    const repo = await at(a);
+    if (repo instanceof Response) return repo;
+    const before = await repo.door.read();
+    const result = await rules.giveYes(before.files, { kind: "sign", rule, line: got.line }, { by: a.handle, at: timeOf(now), typed, via: "hosted" });
+    if (!result.ok) return no(409, result.why, result.stale ? { stale: true } : {});
+    const saved = await repo.door.write(result, before.at);
+    return answer(200, { at: saved.at, url: saved.url ?? null, via: repo.via });
+  };
+
+  const look = admin(async () => {
+    const models = await kit.listModels().catch(() => []);
+    try {
+      const races = await query("select id, rule, by, started_at, ended_at, why, run from lines_races order by started_at desc limit 20");
+      return answer(200, { models, capUsd: capOf(env), mostUsd: MOST_CAP, repo: env["LINES_REPO"] ?? null, taps: kit.taps !== undefined, can: kit.ask !== null, races: races.map(asRead) });
+    } catch {
+      return no(503, NO_DATABASE);
+    }
+  }, outside);
+
+  const press = admin(async (request, a) => {
+    const b = await bodyOf(request);
+    if (!b) return no(400, NOT_A_PRESS);
+    try {
+      if (b["do"] === "sign") return await sign(a, b);
+      const w = wantedOf(b);
+      if (!w) return no(400, NOT_A_PRESS);
+      if (b["do"] === "run") return await go(a, w, b);
+      if (b["do"] !== "plan") return no(400, NOT_A_PRESS);
+      const got = await plan(a, w);
+      return got instanceof Response ? got : answer(200, { ...told(got), capUsd: capOf(env) });
+    } catch (e) {
+      return trouble(e);
+    }
+  }, outside);
+
+  return [
+    { method: "GET", path: RACE, handler: look },
+    { method: "POST", path: RACE, handler: press },
+  ];
+}

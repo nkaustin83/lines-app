@@ -1,0 +1,58 @@
+// What the built pages may not hold. Run after pnpm build's two builds.
+//
+// The page anyone may read has no way to start a model call or to write a rule. Nate's words on wb-eve, Dec 8: "It runs on my
+// machine only. The hosted page has no route that starts a model call." main.tsx takes the agent and the folder only under
+// import.meta.env.DEV, so a build drops both, and this proves it. The page an admin signs in to may ask this Lines' own
+// routes, under /eve/v1/lines, and no other, and may keep a draft. Everything else that is refused in the one is in the other.
+//   node scripts/check-hosted.mjs [folder]
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const dist = resolve(process.argv[2] ?? fileURLToPath(new URL("../dist", import.meta.url)));
+/** No page built may hold one. */
+const EVERYWHERE = [
+  [/\/eve\/v1(?!\/lines\/)/, "eve's routes"],
+  [/eve\/client/, "eve's client"],
+  [/sessions\.create/, "eve's client"],
+  [/127\.0\.0\.1:4328/, "the agent's dev port"],
+  [/AI_GATEWAY/, "the gateway key's name"],
+  // The lab is for Nate's machine too: parts Nate has not looked at yet, with made-up rules.
+  [/lines-lab/, "the lab"],
+  // The folder grant, and its writes, are for the owner's own machine.
+  [/showDirectoryPicker/, "the folder grant"],
+  [/createWritable/, "a way to write a file"],
+  [/removeEntry/, "a way to take a file out"],
+  // A key has no place in a page.
+  [/LINES_SESSION_SECRET|LINES_GITHUB_|client_secret|ghu_|access_token/, "a key's name"],
+];
+/** Nor may the page anyone may read. */
+const VISITOR = [
+  [/\/eve\/v1/, "this Lines' own routes"],
+  [/ruleset-drafts/, "an admin's drafts"],
+];
+/** The admin's own files. One by any other name is held to the stricter list. */
+const ADMINS = /^(admin\.html|assets\/admin-[\w-]+\.js)$/;
+
+const files = (dir) => readdirSync(dir).flatMap((n) => (statSync(join(dir, n)).isDirectory() ? files(join(dir, n)) : [join(dir, n)]));
+const found = [];
+const seen = [];
+for (const f of files(dist)) {
+  if (!/\.(js|mjs|html|css|map|json|txt)$/.test(f)) continue;
+  const name = f.slice(dist.length + 1).replaceAll("\\", "/");
+  seen.push(name);
+  const text = readFileSync(f, "utf8");
+  for (const [mark, what] of ADMINS.test(name) ? EVERYWHERE : [...EVERYWHERE, ...VISITOR]) {
+    const at = mark.exec(text);
+    if (at) found.push(`${name} holds ${what}: ${at[0]}`);
+  }
+}
+// Both pages are there, each with its own code, or nothing above says much.
+const front = seen.includes("index.html") ? readFileSync(join(dist, "index.html"), "utf8") : "";
+if (!front || !seen.some((n) => /^assets\/index-/.test(n)) || /admin-/.test(front)) found.push("the page anyone may read is not there by itself");
+if (!seen.includes("admin.html") || !seen.some((n) => /^assets\/admin-/.test(n))) found.push("the page an admin signs in to is not there");
+if (found.length) {
+  console.log(`A built page holds what it may not:\n${found.join("\n")}`);
+  process.exit(1);
+}
+console.log("The page anyone may read holds no way to a model, no lab, no route, and no way to write a rule. The admin's holds only this Lines' own routes.");

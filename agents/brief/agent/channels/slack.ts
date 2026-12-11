@@ -1,0 +1,60 @@
+import { defaultSlackAuth, slackChannel } from "eve/channels/slack";
+
+import { briefChannel, slackFetch } from "../lib/outside";
+import { answerMention, mayApply, ONLY_OWNER_TALKS } from "../lib/owner";
+import { asksForBrief, briefOnAsk } from "../lib/post";
+import { answerTap } from "../lib/tap";
+
+// Portable credentials: SLACK_BOT_TOKEN and SLACK_SIGNING_SECRET.
+// Every Slack call goes through slackFetch, the one door. No apiBaseUrl is passed: with one, eve would send a call to
+// any other address around the door.
+export default slackChannel({
+  botName: "Lines",
+  api: { fetch: slackFetch() },
+  uploadPolicy: "disabled",
+
+  // Only the owner talks to Lines, by a mention in the Brief's channel. Anyone else there gets a short no, shown to
+  // them alone. A mention anywhere else is dropped with no word, since Lines posts in no other channel. No DMs.
+  async onAppMention(ctx, message) {
+    const channel = briefChannel();
+    if (channel === null) console.error("LINES_BRIEF_CHANNEL is not set to a channel's id, so Lines answers no one.");
+    const auth = defaultSlackAuth(message, ctx);
+    const answer = answerMention({
+      principalId: auth?.principalId ?? null,
+      isBot: message.author?.isBot !== false,
+      channelId: message.channelId,
+      briefChannel: channel,
+      owner: process.env.LINES_OWNER,
+    });
+    const tell = async (text: string) => {
+      if (message.author === undefined) return;
+      const thread = message.threadTs !== message.ts ? { thread_ts: message.threadTs } : {};
+      await ctx.slack.request("chat.postEphemeral", { channel: message.channelId, user: message.author.userId, ...thread, text });
+    };
+    if (answer === "talk" && !asksForBrief(message.text)) return { auth };
+    // An edit is not told no again, and does not start a second Brief.
+    if (ctx.edit !== undefined) return null;
+    if (answer === "no") await tell(ONLY_OWNER_TALKS);
+    // A Brief, when the owner asks for one. No model reads the mention.
+    if (answer === "talk") await briefOnAsk(({ text, blocks }) => ctx.slack.request("chat.postMessage", { channel, text, blocks }), tell);
+    return null;
+  },
+  onDirectMessage: () => null,
+
+  // Only the owner answers an approval or a question.
+  onAnswers: (ctx) => (mayApply(ctx.defaultAuth.principalId, process.env.LINES_OWNER).ok ? { auth: ctx.defaultAuth } : null),
+
+  // A tap on a Brief card, from the owner alone. No model runs.
+  async onInteraction(action, ctx) {
+    await answerTap(
+      {
+        actionId: action.actionId,
+        value: action.selectedOptionValue ?? action.value,
+        messageTs: action.messageTs,
+        userId: action.user.id,
+        principalId: `slack:${ctx.slack.teamId ?? "unknown"}:${action.user.id}`,
+      },
+      { channelId: ctx.slack.channelId, request: (operation, body) => ctx.slack.request(operation, body) },
+    );
+  },
+});

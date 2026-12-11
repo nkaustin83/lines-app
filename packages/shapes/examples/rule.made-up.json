@@ -1,0 +1,20 @@
+{
+  "kind": "lines-rule",
+  "version": 1,
+  "id": "made-up-size",
+  "question": "Made up for the shape: pick how large this made-up change is.",
+  "options": [
+    { "id": "small", "sentence": "Made up: a change of a few lines." },
+    { "id": "large", "sentence": "Made up: a change across many files." },
+    { "id": "other-size", "sentence": "Made up: none of the sizes above fits." }
+  ],
+  "wayOut": "other-size",
+  "floor": "ask",
+  "undo": true,
+  "outsideEffect": false,
+  "askOnly": ["other-size"],
+  "draftedBy": "A made-up drafter",
+  "acceptedBy": "made-up-person",
+  "acceptedAt": "2026-12-08T20:00:00-06:00",
+  "madeUp": true
+}

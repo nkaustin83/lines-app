@@ -1,0 +1,133 @@
+// The lines command. Each yes is the owner's, given by typing the rule's name: nothing here gives one for them, and no flag
+// skips it.
+import { parseArgs } from "node:util";
+
+import { brief, init, newRule, sign, status, yes } from "./rules.ts";
+import { cases, models, race } from "./race.ts";
+import { setup } from "./setup.ts";
+
+/** What the command needs of the place it runs in, so a test can hold it. */
+export interface Io {
+  /** The folder Lines is in. */
+  readonly root: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  say(line: string): void;
+  /** True when a person is at a keyboard. A yes is theirs to type, so nothing piped in gives one. */
+  readonly person: boolean;
+  /** Asks the person, and returns what they typed, or null when no one is there to. A hidden answer is never shown. */
+  ask(question: string, how?: { readonly hidden?: boolean }): Promise<string | null>;
+  readonly now: () => Date;
+  /** For a test, in place of fetch. */
+  readonly send?: typeof fetch;
+}
+
+/** Said to the person in plain words, with nothing done. */
+export class Stop extends Error {
+  override readonly name = "Stop";
+}
+
+export const HELP = `lines: decision rules, raced on your cases, signed by you.
+
+Start
+  lines init                      Say who owns this copy. Only their yes counts.
+  lines setup [--dry-run]         Set up your Slack, your repo, and your keys.
+  lines status                    Your rules, and what each may do.
+
+A rule
+  lines new <rule>                Write one. It is a draft.
+  lines accept <rule>             Say yes to its words. It asks from now on.
+  lines undo <rule>               Back to a draft.
+  lines off <rule>, on <rule>     Pause it, and bring it back.
+  lines delete <rule>             Take it out. Your yes and this stay on record.
+
+Its lines
+  lines cases                     Your files of cases, and how many each rule has.
+  lines cases from <owner/repo>   A repo's closed issues, by the labels that match a rule's options.
+  lines cases taps                What you tapped in the Brief.
+  lines models                    The decision models, what each costs, and which keep what they are sent.
+  lines race <rule> --cases <file> --models <id,id>
+                                  What a race would cost. Add --go --cap <dollars> to run it.
+  lines sign <rule> [--model <id>]
+                                  Sign the lines its last race proposes. Then it files and suggests.
+  lines reopen <rule>             Open a file line that shut when you took back too many.
+
+The Brief
+  lines brief [--check]           Write the Brief's list of rules again from rules/.
+
+Every yes is yours: you type the rule's name. Add --commit to put it in git too.`;
+
+const OPTIONS = {
+  help: { type: "boolean", short: "h" },
+  owner: { type: "string" },
+  "dry-run": { type: "boolean" },
+  address: { type: "string" },
+  commit: { type: "boolean" },
+  cases: { type: "string" },
+  models: { type: "string" },
+  model: { type: "string" },
+  race: { type: "string" },
+  go: { type: "boolean" },
+  cap: { type: "string" },
+  most: { type: "string" },
+  check: { type: "boolean" },
+} as const;
+
+export type Flags = ReturnType<typeof parse>["values"];
+const parse = (argv: readonly string[]) => parseArgs({ args: [...argv], options: OPTIONS, allowPositionals: true });
+
+/** Runs one command. Returns the exit code: 0 when it did what was asked. */
+export async function runCli(argv: readonly string[], io: Io): Promise<number> {
+  let flags: Flags;
+  let words: string[];
+  try {
+    ({ values: flags, positionals: words } = parse(argv));
+  } catch (error) {
+    io.say(error instanceof Error ? (error.message.split("\n")[0] as string) : "That is not a command.");
+    return 1;
+  }
+  const [command, ...rest] = words;
+  if (flags.help || command === undefined || command === "help") {
+    io.say(HELP);
+    return 0;
+  }
+  const one = () => {
+    if (rest.length !== 1) throw new Stop(`Say which rule: lines ${command} <rule>.`);
+    return rest[0] as string;
+  };
+  try {
+    switch (command) {
+      case "init":
+        return await init(io, flags);
+      case "setup":
+        return await setup(io, flags);
+      case "status":
+        return await status(io);
+      case "new":
+        return await newRule(io, one());
+      case "accept":
+      case "undo":
+      case "delete":
+      case "off":
+      case "on":
+      case "reopen":
+        return await yes(io, flags, command, one());
+      case "sign":
+        return await sign(io, flags, one());
+      case "cases":
+        return await cases(io, flags, rest);
+      case "models":
+        return await models(io);
+      case "race":
+        return await race(io, flags, one());
+      case "brief":
+        return await brief(io, flags);
+      default:
+        throw new Stop(`There is no lines ${command}. lines help says what there is.`);
+    }
+  } catch (error) {
+    // Plain words are said. Anything else is a fault of ours, and is thrown with where it was.
+    if (!(error instanceof Error) || !["Stop", "RepoError", "Moved", "IssuesError", "NotItsShape"].includes(error.name)) throw error;
+    io.say(error.message);
+    return 1;
+  }
+}

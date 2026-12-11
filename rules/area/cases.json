@@ -1,0 +1,15 @@
+{
+  "kind": "lines-case-labels",
+  "version": 1,
+  "fold": {
+    "connections": "another-area",
+    "evals": "another-area",
+    "agentruns": "another-area",
+    "skills": "another-area",
+    "security": "another-area",
+    "cli": "another-area",
+    "perf": "another-area",
+    "schedules": "another-area",
+    "hooks": "another-area"
+  }
+}

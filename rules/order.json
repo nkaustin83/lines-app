@@ -1,0 +1,17 @@
+{
+  "kind": "lines-order",
+  "version": 1,
+  "about": "The order each issue's cards open in, one order per project and workflow. Nate's answer on brief-card-order, 2026-12-10: \"Type, priority, area: what kind of issue, how urgent, then where\". A rule not in an order comes after the ones that are, by what it does, then by its id. scripts/brief-rules.mjs reads it.",
+  "orders": [
+    {
+      "project": "eve",
+      "workflow": "new-issues",
+      "rules": [
+        "type",
+        "priority",
+        "area",
+        "has-proof"
+      ]
+    }
+  ]
+}

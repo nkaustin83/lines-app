@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "lines": [
+    {
+      "rule": "priority",
+      "model": "typesafe-ai/jev-1.14.0",
+      "call": 0.81,
+      "file": 0.85,
+      "zeroDataRetention": true,
+      "evidence": {
+        "model": "typesafe-ai/jev-1.14.0",
+        "questionFingerprint": "sha256:cf2e096bc0b6a075b88b205e6b2c4c599873db61801b974e0a6029f385cc2d81",
+        "cases": 720,
+        "rightRate": 0.7153,
+        "aboveCall": {
+          "cases": 307,
+          "right": 279
+        },
+        "aboveFile": {
+          "cases": 260,
+          "right": 247
+        },
+        "askedWith": [],
+        "report": "docs/handoff/proposed-lines.md",
+        "measuredAt": "2026-12-09T19:35:07.576Z"
+      },
+      "signedBy": "nkaustin83",
+      "signedAt": "2026-12-11T02:24:20.000Z"
+    }
+  ]
+}

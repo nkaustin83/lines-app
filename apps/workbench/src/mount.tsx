@@ -1,0 +1,59 @@
+// The workbench on the base's own mount, AppMount, for every page that shows it: main.tsx, for a visitor and for the owner on
+// their own machine, and admin.tsx, for an admin signed in on the web. The mount owns the wiring: the dock, the pane, the
+// floats, the rail, Find, and an error boundary around each region. Lines gives it its app, its owner, its seam, its places,
+// and Rules.
+import { AppMount, type MountPlace, plantFromUrl, ShellPage } from "@wxbase/shell";
+import { type ComponentProps, StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+
+import { defaults, looks, MARK } from "./page.ts";
+import { builtAt, project } from "./rules/rule-files.ts";
+import { inFloat } from "./ruleset/in-float.ts";
+import type { RulesDoor } from "./ruleset/rules-door.ts";
+import { rulesetSurface } from "./ruleset/ruleset-view.tsx";
+import { linesSeam } from "./seam/lines-seam.ts";
+import type { Looking } from "./who.ts";
+
+/** Lines' look, in the system's light or dark, on a page with no workbench to pick it. */
+export function inLook(): void {
+  document.documentElement.dataset["look"] = defaults.look;
+  document.documentElement.dataset["mode"] = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+/** The seam over Rules. `where` is what a float says of a rule read live. */
+export const seamOver = (door: RulesDoor, owner: string, where: string) =>
+  linesSeam({
+    owner,
+    rules() {
+      const { rules, items, live } = door.rulesNow();
+      return { rules, readAt: live ? new Date().toISOString() : builtAt, how: live ? where : "as the page was built", more: inFloat(items) };
+    },
+  });
+
+const places: MountPlace[] = [
+  // Needs you says only "Nothing needs you right now.", Nate's words on wb-needs-you-words, Dec 9, through door 12, taken at
+  // 0.6.4: checked is null, so the base leaves out "I checked". browser/needs-you.spec.ts.
+  { id: "brief", name: "Needs you", find: "Needs you, the Brief", layout: "brief", rail: "home", scope: "Lines", back: "the Brief", brief: { checked: null, stale: null } },
+  // Every rule, in sections, with New rule in it. Nate passed it in the lab, Dec 9.
+  { id: "rules", name: "Rules", layout: "canvas", scope: "Every rule", back: "Rules", surface: "rules" },
+];
+
+export function mountWorkbench({ door, seam, plug, me }: { door: RulesDoor; seam: ReturnType<typeof seamOver>; plug: ComponentProps<typeof AppMount>["plug"]; me: Looking }): void {
+  // What another window or program changed is read when this page is looked at again.
+  addEventListener("focus", () => void door.refresh());
+  addEventListener("storage", () => door.draftsElsewhere());
+
+  const surfaces = { rules: rulesetSurface(door) };
+  // The base's door for a planted failure, by 0.5.0's note: ?break=stage, pane, float, dock, or surface makes that region
+  // throw until its Try again. Only in development, where the kit's browser checks run. A person never meets it.
+  const plant = import.meta.env.DEV ? plantFromUrl() : undefined;
+  const root = document.getElementById("root");
+  if (!root) throw new Error("The workbench page has no root element.");
+  createRoot(root).render(
+    <StrictMode>
+      <ShellPage>
+        <AppMount app={{ id: "lines", name: "Lines", scope: project ? `${project}'s issues` : "Decision rules", mark: { image: MARK } }} me={me} seam={seam} plug={plug} agent="eve" places={places} surfaces={surfaces} looks={looks} defaults={defaults} plant={plant} />
+      </ShellPage>
+    </StrictMode>,
+  );
+}

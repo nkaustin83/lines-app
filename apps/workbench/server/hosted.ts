@@ -1,0 +1,149 @@
+// The hosted workbench's routes. An admin who is signed in reads the rules from their own repo on GitHub, and a yes there
+// is a commit in it, or a pull request when LINES_RULES_VIA is pr, by packages/rules, with the admin's own GitHub token. Nothing
+// else writes: not this server's keys, and not a model. A visitor gets none of it.
+//
+// It imports nothing that is not node's own: packages/rules is handed to it, by the channel that serves it in agents/brief.
+import type { Admin, Env, Outside } from "./sign-in.ts";
+import { type RaceKit, raceRoutes } from "./race.ts";
+import { admin, AT, callback, refused, ROUTES, signIn, signOut, who } from "./sign-in.ts";
+
+/** What packages/rules gives, as docs/lanes/engine.md says it. */
+export type Texts = Readonly<Record<string, string>>;
+type Result = { ok: true; files: Record<string, string | null>; message: string } | { ok: false; why: string; stale?: boolean };
+/** `via` says the yes was given here, by the owner signed in: Nate's answer on hosted-yes. Nothing but these routes sets it. */
+type Given = { by: string; at: string; typed?: string; via: "hosted" };
+export type Rules = {
+  giveYes(files: Texts, ask: { kind: string; rule: string; words?: string; line?: unknown }, given: Given): Promise<Result>;
+  convert(files: Texts, draft: { rule: never; labels: never }, given: Given): Promise<Result>;
+  githubRepo(at: { token: string; owner: string; repo: string; branch: string; pullRequest?: boolean }): {
+    read(): Promise<{ files: Texts; at: string }>;
+    write(result: Result & { ok: true }, at: string): Promise<{ at: string; url?: string }>;
+  };
+};
+export type Route = { readonly method: "GET" | "POST"; readonly path: string; readonly handler: (request: Request) => Promise<Response> };
+
+export const RULES = `${AT}/rules`;
+
+export const answer = (status: number, body: unknown): Response => Response.json(body, { status });
+export const no = (status: number, why: string, more: object = {}): Response => answer(status, { why, ...more });
+
+/** The repo this Lines' rules are in, which need not be the one the Brief reads, LINES_REPO, and how a yes goes into it. Null when the settings do not say, or say it wrong. */
+export function repoOf(env: Env): { owner: string; repo: string; branch: string; via: "commit" | "pr" } | null {
+  const [owner, repo, ...more] = env["LINES_RULES_REPO"]?.split("/") ?? [env["VERCEL_GIT_REPO_OWNER"], env["VERCEL_GIT_REPO_SLUG"]];
+  const branch = env["LINES_RULES_BRANCH"] ?? env["VERCEL_GIT_COMMIT_REF"];
+  const via = env["LINES_RULES_VIA"] ?? "commit";
+  const plain = (s: string | undefined): s is string => !!s && /^[A-Za-z0-9._-]+$/.test(s) && !/^\.+$/.test(s);
+  if (!plain(owner) || !plain(repo) || more.length || !branch || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(branch) || branch.includes("..")) return null;
+  return via === "commit" || via === "pr" ? { owner, repo, branch, via } : null;
+}
+
+const NOT_SET = "This Lines does not know which GitHub repo its rules are in. Its owner sets LINES_RULES_REPO and LINES_RULES_BRANCH, or LINES_RULES_VIA, on Vercel. Nothing changed.";
+const SIGN_IN_AGAIN = "Your GitHub sign-in has ended. Sign in again. Nothing changed.";
+const GITHUB = "GitHub could not do that. Check that your GitHub App is installed on the repo your rules are in, and that you can write to it.";
+const MOVED = "The rules changed since this page read them, so nothing was saved. Look again, then press again.";
+
+export const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const FINGERPRINT = /^sha256:[a-f0-9]{64}$/;
+/** Far more than a rule's words. */
+const MOST = 100_000;
+
+type Asked = { do: "convert"; id: string; draft: { rule: never; labels: never } } | { do: "off" | "on" | "reopen"; id: string } | { do: "undo" | "delete"; id: string; words: string };
+
+/** What the page sent, or null when it is not a plain object of a plain size. */
+export async function bodyOf(request: Request): Promise<Record<string, unknown> | null> {
+  if (Number(request.headers.get("content-length") ?? 0) > MOST) return null;
+  const text = await request.text();
+  if (text.length > MOST) return null;
+  try {
+    const b = JSON.parse(text) as unknown;
+    return b && typeof b === "object" && !Array.isArray(b) ? (b as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What the page asked, or null when it is not a press Lines knows. Whether the rule fits its shape is for packages/rules. */
+async function askedOf(request: Request): Promise<Asked | null> {
+  const b = await bodyOf(request);
+  if (!b) return null;
+  if (b["do"] === "convert") {
+    const rule = b["rule"] as { id?: unknown } | null;
+    const labels = b["labels"];
+    if (!rule || typeof rule !== "object" || typeof rule.id !== "string" || !SLUG.test(rule.id) || !labels || typeof labels !== "object") return null;
+    return { do: "convert", id: rule.id, draft: { rule: rule as never, labels: labels as never } };
+  }
+  const id = b["rule"];
+  if (typeof id !== "string" || !SLUG.test(id)) return null;
+  if (b["do"] === "off" || b["do"] === "on" || b["do"] === "reopen") return { do: b["do"], id };
+  if ((b["do"] === "undo" || b["do"] === "delete") && typeof b["words"] === "string" && FINGERPRINT.test(b["words"])) return { do: b["do"], id, words: b["words"] };
+  return null;
+}
+
+/** The time, as a yes records it: to the thousandth, or a line signed within a second of its race would read as signed before it. */
+export const timeOf = (now: () => number): string => new Date(now()).toISOString();
+
+/** The admin's repo, with their own token, or the answer to give instead. And what to say when GitHub did not do it. */
+export function repoDoor(rules: Rules, env: Env) {
+  const at = async (a: Admin) => {
+    const repo = repoOf(env);
+    const token = await a.token();
+    if (!repo) return no(500, NOT_SET);
+    if (!token) return no(401, SIGN_IN_AGAIN, { again: true });
+    return { ...repo, door: rules.githubRepo({ token, owner: repo.owner, repo: repo.repo, branch: repo.branch, ...(repo.via === "pr" ? { pullRequest: true } : {}) }) };
+  };
+  /** What went wrong. packages/rules' own words are fit to show, and hold no token. Any other error's may not be. */
+  const trouble = (e: unknown): Response => {
+    const { name, stale, message } = (e ?? {}) as { name?: unknown; stale?: unknown; message?: unknown };
+    if (stale === true) return no(409, MOVED, { stale: true });
+    return no(502, ["RepoError", "IssuesError"].includes(String(name)) && typeof message === "string" && !/gh[a-z]_/.test(message) ? message : GITHUB);
+  };
+  return { at, trouble };
+}
+
+/** Everything the hosted workbench answers. The channel in agents/brief serves each as it is. `race` is there where there is a database to keep one in. */
+export function hostedRoutes(rules: Rules, outside: Outside & { now?: () => number; race?: RaceKit }): Route[] {
+  const { env, now = () => Date.now() } = outside;
+  const { at, trouble } = repoDoor(rules, env);
+
+  const read = admin(async (_request, a) => {
+    const repo = await at(a);
+    if (repo instanceof Response) return repo;
+    try {
+      const got = await repo.door.read();
+      // Only what Rules reads, whatever else the package may hold.
+      const files = Object.fromEntries(Object.entries(got.files).filter(([path]) => path.startsWith("rules/") && path.endsWith(".json")));
+      return answer(200, { files, at: got.at, repo: `${repo.owner}/${repo.repo}`, branch: repo.branch, via: repo.via });
+    } catch (e) {
+      return trouble(e);
+    }
+  }, outside);
+
+  const press = admin(async (request, a) => {
+    const asked = await askedOf(request);
+    if (!asked) return no(400, "That is not a press Lines knows. Nothing changed.");
+    const repo = await at(a);
+    if (repo instanceof Response) return repo;
+    // Who pressed, and when, are the server's to say, never the page's.
+    const given: Given = { by: a.handle, at: timeOf(now), via: "hosted" };
+    try {
+      const before = await repo.door.read();
+      const result = asked.do === "convert" ? await rules.convert(before.files, asked.draft, given) : await rules.giveYes(before.files, { kind: asked.do, rule: asked.id, ...("words" in asked ? { words: asked.words } : {}) }, given);
+      if (!result.ok) return result.stale === true ? no(409, MOVED, { stale: true }) : no(409, result.why);
+      const saved = await repo.door.write(result, before.at);
+      return answer(200, { at: saved.at, url: saved.url ?? null, via: repo.via });
+    } catch (e) {
+      return trouble(e);
+    }
+  }, outside);
+
+  return [
+    { method: "GET", path: ROUTES.in, handler: (r) => signIn(r, outside) },
+    { method: "GET", path: ROUTES.back, handler: (r) => callback(r, outside) },
+    { method: "GET", path: ROUTES.refused, handler: async (r) => refused(r) },
+    { method: "POST", path: ROUTES.out, handler: (r) => signOut(r, outside) },
+    { method: "GET", path: ROUTES.who, handler: (r) => who(r, outside) },
+    { method: "GET", path: RULES, handler: read },
+    { method: "POST", path: RULES, handler: press },
+    ...(outside.race ? raceRoutes(outside.race, rules, { ...outside, now }) : []),
+  ];
+}

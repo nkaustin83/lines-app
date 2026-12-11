@@ -1,0 +1,12 @@
+# The workbench is a workspace of its own, apart from Lines' root workspace.
+# Its base, wxbase/, is a read-only copy pulled by WX's script and kept off git.
+# With the copy missing, only this workspace fails to install: the Brief, the lane,
+# and Lines' root install never depend on it. Tried on a toy workspace, Dec 8.
+#
+# To pull the base: node <WX>/tools/base/pull.mjs --into apps/workbench --at <the lock's commit>
+packages:
+  - "wxbase/packages/*"
+
+ignoredOptionalDependencies:
+  - "@mongodb-js/zstd"
+  - "node-liblzma"

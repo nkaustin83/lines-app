@@ -1,0 +1,271 @@
+// A race on the web, and the signing of its lines: packages/race and packages/rules themselves, over a real Postgres in memory.
+// GitHub, the Gateway's list, and the model are made up, so no model is called and nothing leaves this machine.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { after, before, beforeEach, test } from "node:test";
+
+import { PGlite } from "@electric-sql/pglite";
+import { convert, giveYes, readRuleset } from "@eve-lines/rules";
+import { githubRepo } from "@eve-lines/rules/github";
+import { wordsFingerprint } from "@eve-lines/shapes";
+
+import { type StandIn, standInGitHub } from "../../../packages/rules/test/stand-in-github.ts";
+import { hostedRoutes } from "./hosted.ts";
+import { poolOver, TOKEN } from "./made-up-auth.mjs";
+import { capOf, RACE, type RaceKit } from "./race.ts";
+import type { Auth, Env } from "./sign-in.ts";
+
+// The engine's own code, checked by its own type check, which is not this one's.
+const { casesFor, closedIssues, lineToSign, mockAsk, parseRaceRun, planRace, runRace } = (await import(new URL("../../../packages/race/src/index.ts", import.meta.url).href)) as Record<string, (...a: any[]) => any>;
+
+const ADDRESS = "https://lines.example";
+const NOW = "2026-12-11T06:00:00.000Z";
+const ENV: Env = { BETTER_AUTH_URL: ADDRESS, LINES_ADMINS: "ana,bo", LINES_RULES_REPO: "ana/lines", LINES_RULES_BRANCH: "main", LINES_REPO: "ana/shop" };
+const RULE = { kind: "lines-rule", version: 1, id: "kind-of", question: "Pick what this issue is.", options: [{ id: "bug", sentence: "Something is broken." }, { id: "idea", sentence: "Something new." }], wayOut: null, floor: "ask", undo: true, outsideEffect: false, askOnly: [], draftedBy: "a test", acceptedBy: "ana", acceptedAt: "2026-12-10T10:00:00-08:00" };
+const MODELS = [
+  { id: "made-up/sure", usdPerInputToken: 1e-7, usdPerCall: 0, zeroDataRetention: "all" as const },
+  { id: "made-up/keeps", usdPerInputToken: 1e-7, usdPerCall: 0, zeroDataRetention: "none" as const },
+];
+const SECRET_WORDS = "words only a case holds";
+/** Two hundred closed issues, each labeled by a person. */
+const ISSUES = Array.from({ length: 200 }, (_, i) => ({ number: i + 1, title: i % 2 ? "an idea" : "a bug", body: SECRET_WORDS, labels: [{ name: i % 2 ? "idea" : "bug" }] }));
+
+let db: PGlite;
+before(async () => {
+  db = new PGlite();
+  await db.exec(readFileSync(new URL("./tables.sql", import.meta.url), "utf8"));
+});
+after(() => db.close());
+let gitHub: StandIn;
+let asked = 0;
+beforeEach(async () => {
+  await db.query("delete from lines_races");
+  asked = 0;
+  gitHub = standInGitHub(
+    {
+      "config/owner.json": JSON.stringify({ github: "ana" }),
+      "rules/lists.json": JSON.stringify({ kind: "lines-lists", version: 1, about: "", projects: ["shop"], workflows: ["issues"], types: ["label"] }),
+      "rules/kind-of/rule.json": JSON.stringify(RULE),
+      "rules/kind-of/labels.json": JSON.stringify({ kind: "lines-rule-labels", version: 1, project: "shop", workflow: "issues", type: "label", tags: [] }),
+      "rules/half/rule.json": JSON.stringify({ ...RULE, id: "half", acceptedBy: null, acceptedAt: null }),
+      "rules/yeses.json": JSON.stringify({ kind: "lines-yeses", version: 1, yeses: [{ kind: "accept", rule: "kind-of", by: "ana", at: RULE.acceptedAt, words: await wordsFingerprint(RULE as never) }] }),
+    },
+    { token: TOKEN, owner: "ana", repo: "lines" },
+  );
+});
+
+type How = { now?: string; env?: Env; login?: string | null; kit?: Partial<RaceKit>; ask?: unknown; issues?: unknown[] };
+const setUp = (how: How = {}) => {
+  const auth: Auth = { handler: async () => new Response(null), api: { getSession: async () => (how.login === null ? null : { session: { id: "s" }, user: { login: how.login ?? "ana", githubId: "7" } }), listUserAccounts: async () => [{ id: "a", providerId: "github" }], getAccessToken: async () => ({ accessToken: TOKEN }) } };
+  const issues = (async (url: string) => {
+    if (url.endsWith("/repos/ana/shop")) return Response.json({ private: true });
+    if (url.includes("/repos/ana/shop/issues?")) return Response.json((how.issues ?? ISSUES).slice((Number(/&page=(\d+)/.exec(url)?.[1]) - 1) * 100, Number(/&page=(\d+)/.exec(url)?.[1]) * 100));
+    return Response.json({}, { status: 404 });
+  }) as typeof fetch;
+  const kit: RaceKit = {
+    listModels: async () => MODELS,
+    closedIssues: (repo, { token }) => closedIssues!(repo, { token, send: issues }),
+    casesFor: casesFor as unknown as RaceKit["casesFor"],
+    planRace: planRace as unknown as RaceKit["planRace"],
+    runRace: runRace as unknown as RaceKit["runRace"],
+    lineToSign: lineToSign as unknown as RaceKit["lineToSign"],
+    parseRaceRun: parseRaceRun!,
+    readRuleset: readRuleset as RaceKit["readRuleset"],
+    ask: how.ask === undefined ? ((...a: any[]) => (asked++, mockAsk!(...a).then((r: object) => ({ ...r, costUsd: 0.00002 })))) : how.ask,
+    pool: () => poolOver(db) as ReturnType<RaceKit["pool"]>,
+    ...how.kit,
+  };
+  const routes = hostedRoutes({ convert: convert as never, giveYes: giveYes as never, githubRepo: (at) => githubRepo({ ...at, send: gitHub.send }) }, { env: { ...ENV, ...how.env }, auth: () => auth, now: () => (how.now ? Date.parse(how.now) : Date.parse(NOW) + 3600_000 * 24), race: kit });
+  const ask = async (method: "GET" | "POST", body?: unknown, headers: Record<string, string> = { origin: ADDRESS }) => {
+    const route = routes.find((r) => r.method === method && r.path === RACE) ?? assert.fail("no route");
+    const res = await route.handler(new Request(ADDRESS + RACE, { method, headers, ...(body === undefined ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) }) }));
+    return { status: res.status, body: (await res.json()) as any, headers: res.headers };
+  };
+  return { ask, routes };
+};
+const WANT = { rule: "kind-of", models: ["made-up/sure"], from: "issues", most: 200 };
+/** States the cost, and then races. */
+const race = async (ask: ReturnType<typeof setUp>["ask"], more: object = {}) => {
+  const plan = await ask("POST", { do: "plan", ...WANT });
+  assert.equal(plan.status, 200, JSON.stringify(plan.body));
+  return ask("POST", { do: "run", ...WANT, estimateUsd: plan.body.estimateUsd, capUsd: 0.05, ...more });
+};
+
+test("it states the cost first, and calls no model", async () => {
+  const { ask } = setUp();
+  const { status, body } = await ask("POST", { do: "plan", ...WANT });
+  assert.equal(status, 200);
+  assert.deepEqual([body.cases, body.calls, body.byOption, body.capUsd, body.models.map((m: any) => m.id)], [200, 200, { bug: 100, idea: 100 }, 0.05, ["made-up/sure"]]);
+  assert.ok(body.estimateUsd > 0);
+  assert.equal(asked, 0);
+  assert.deepEqual((await db.query("select * from lines_races")).rows, []);
+});
+
+test("a race runs, is kept in the database, and proposes lines; and no answer holds a word of a case", async () => {
+  const { ask } = setUp();
+  const { status, body } = await race(ask);
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.equal(asked, 200);
+  const [m] = body.run.models;
+  assert.deepEqual([m.id, m.asked, m.right, m.line?.rule], ["made-up/sure", 200, 200, "kind-of"]);
+  assert.ok(m.line.call > 0 && m.line.file > 0);
+  const { body: seen } = await ask("GET");
+  assert.deepEqual([seen.races.length, seen.races[0].id, seen.races[0].rule, seen.races[0].by, seen.can, seen.repo], [1, body.id, "kind-of", "ana", true, "ana/shop"]);
+  const kept = JSON.stringify((await db.query("select * from lines_races")).rows);
+  for (const text of [JSON.stringify(body), JSON.stringify(seen), kept]) assert.ok(!text.includes(SECRET_WORDS));
+  assert.ok(kept.includes("ana/shop#1"), "each case's name is kept");
+  for (const shown of [body, seen]) assert.ok(!JSON.stringify(shown).includes("ana/shop#"), "and not shown");
+});
+
+test("a visitor, and another site's page, start nothing and see nothing", async () => {
+  const { ask } = setUp({ login: null });
+  assert.equal((await ask("GET")).status, 401);
+  for (const what of ["plan", "run", "sign"]) assert.equal((await ask("POST", { do: what, ...WANT, capUsd: 0.05, estimateUsd: 1 })).status, 401);
+  const admin = setUp();
+  for (const headers of [{}, { origin: "https://evil.example" }] as Record<string, string>[]) assert.equal((await admin.ask("POST", { do: "run", ...WANT, capUsd: 0.05, estimateUsd: 1 }, headers)).status, 403);
+  assert.deepEqual([asked, (await db.query("select * from lines_races")).rows, gitHub.calls], [0, [], []]);
+});
+
+test("over this Lines' own cap it needs a typed yes, and past the most there is none", async () => {
+  const { ask } = setUp();
+  const no = await race(ask, { capUsd: 0.06 });
+  assert.deepEqual([no.status, no.body.needsYes], [409, true]);
+  assert.match(no.body.why, /own cap of 5 cents\. Type yes to let it\. Nothing was called\./);
+  for (const typed of ["YES!", "y", "", true, "Yes"]) assert.equal((await race(ask, { capUsd: 0.06, typed })).status, 409, String(typed));
+  assert.equal(asked, 0);
+  assert.equal((await race(ask, { capUsd: 0.06, typed: "yes" })).status, 200);
+  assert.equal((await race(ask, { capUsd: 26, typed: "yes" })).status, 409);
+});
+
+test("an admin's own cap is LINES_RACE_CAP, and one that cannot be read is none", () => {
+  assert.deepEqual([undefined, "0.20", "1", " 2 ", "0"].map((v) => capOf(v === undefined ? {} : { LINES_RACE_CAP: v })), [0.05, 0.2, 1, 2, 0]);
+  for (const bad of ["", "lots", "-1", "1e9", "5000", "$1", "NaN", "Infinity"]) assert.equal(capOf({ LINES_RACE_CAP: bad }), 0, bad);
+});
+
+test("a race never spends more than its cap", async () => {
+  // Each call is billed twenty times what was thought.
+  let bills = 0;
+  const { ask } = setUp({ ask: async (...a: any[]) => ({ ...(await mockAsk!(...a)), costUsd: ((bills += 0.001), 0.001) }) });
+  const { body } = await race(ask, { capUsd: 0.05 });
+  assert.ok(bills <= 0.05 + 1e-9, String(bills));
+  assert.ok(body.run.stopped);
+  assert.equal(body.run.models[0].line, null, "part of a race proposes nothing");
+});
+
+test("a cost that rose since it was stated is asked again, and nothing is called", async () => {
+  const { ask } = setUp();
+  const got = await race(ask, { estimateUsd: 0.0000001 });
+  assert.deepEqual([got.status, got.body.stale, asked], [409, true, 0]);
+  assert.deepEqual((await db.query("select * from lines_races")).rows, []);
+});
+
+test("one race at a time: two presses at once spend once, and one cut off long ago does not block for ever", async () => {
+  const { ask } = setUp({ ask: async (...a: any[]) => (asked++, await new Promise((r) => setTimeout(r, 2)), { ...(await mockAsk!(...a)), costUsd: 0.00002 }) });
+  const { body: p } = await ask("POST", { do: "plan", ...WANT });
+  const both = await Promise.all([0, 1].map(() => ask("POST", { do: "run", ...WANT, estimateUsd: p.estimateUsd, capUsd: 0.05 })));
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
+  assert.equal(asked, 200);
+  await db.query("insert into lines_races (id, rule, by, cap_usd, started_at) values ('old', 'kind-of', 'ana', 1, now() - interval '11 minutes')");
+  assert.equal((await race(ask)).status, 200);
+  assert.match(String((await db.query("select why from lines_races where id = 'old'")).rows.map((r: any) => r.why)), /cut off/);
+});
+
+test("where no model may be called, it states the cost and races nothing", async () => {
+  const { ask } = setUp({ ask: null });
+  assert.equal((await ask("POST", { do: "plan", ...WANT })).status, 200);
+  const got = await race(ask);
+  assert.equal(got.status, 409);
+  assert.match(got.body.why, /may not call a model here/);
+});
+
+test("a draft, a rule that is not there, and a model that keeps what it is sent are not raced", async () => {
+  const { ask } = setUp();
+  for (const [more, words] of [[{ rule: "half" }, /is a draft/], [{ rule: "nothing" }, /There is no rule/], [{ models: ["made-up/keeps"] }, /keeps what it is sent/], [{ models: ["made-up/none"] }, /does not list/]] as const) {
+    const got = await ask("POST", { do: "plan", ...WANT, ...more });
+    assert.ok([404, 409].includes(got.status));
+    assert.match(got.body.why, words);
+  }
+  assert.equal(asked, 0);
+});
+
+test("a rule someone else accepted is a draft here, so it is not raced", async () => {
+  gitHub.someoneElse("rules/kind-of/rule.json", JSON.stringify({ ...RULE, acceptedBy: "mallory" }));
+  assert.match((await setUp().ask("POST", { do: "plan", ...WANT })).body.why, /is a draft/);
+});
+
+test("the owner signs a race's lines by typing the rule's name, and it is a commit, kept as a yes", async () => {
+  const { ask } = setUp();
+  const { body } = await race(ask);
+  const { status, body: got } = await ask("POST", { do: "sign", race: body.id, model: "made-up/sure", typed: "kind-of" });
+  assert.equal(status, 200, JSON.stringify(got));
+  assert.match(got.url, /\/commit\/[a-f0-9]{40}$/);
+  const [line] = JSON.parse(gitHub.files()["rules/kind-of/lines.json"] ?? "").lines;
+  assert.deepEqual([line.rule, line.model, line.signedBy, line.call, line.file], ["kind-of", "made-up/sure", "ana", body.run.models[0].line.call, body.run.models[0].line.file]);
+  assert.deepEqual(JSON.parse(gitHub.files()["rules/yeses.json"] ?? "").yeses.map((y: any) => [y.kind, y.by]), [["accept", "ana"], ["sign", "ana"]]);
+});
+
+test("a line signed in the same second as its race is signed", async () => {
+  // The race ends at .400 of a second, and the owner signs at .900 of it.
+  const { ask } = setUp({ now: "2026-12-12T06:00:00.900Z", kit: { runRace: ((plan: unknown, how: object) => runRace!(plan, { ...how, now: () => new Date("2026-12-12T06:00:00.400Z") })) as unknown as RaceKit["runRace"] } });
+  const { body } = await race(ask);
+  const got = await ask("POST", { do: "sign", race: body.id, model: "made-up/sure", typed: "kind-of" });
+  assert.equal(got.status, 200, JSON.stringify(got.body));
+});
+
+test("nothing is signed without the rule's name, by another admin, for a model with no line, or for a race that is not there", async () => {
+  const { ask } = setUp();
+  const { body } = await race(ask);
+  const before = gitHub.messages().length;
+  const sign = { do: "sign", race: body.id, model: "made-up/sure", typed: "kind-of" };
+  for (const more of [{ typed: "" }, { typed: "yes" }, { typed: "kind" }, { typed: undefined }, { model: "made-up/keeps" }, { race: "00000000-0000-0000-0000-000000000000" }, { race: "x' or '1'='1" }, { race: undefined }]) assert.ok((await ask("POST", { ...sign, ...more })).status >= 400, JSON.stringify(more));
+  const bo = await setUp({ login: "bo" }).ask("POST", sign);
+  assert.match(bo.body.why, /Only ana gives a yes here/);
+  assert.equal(gitHub.messages().length, before);
+});
+
+test("a line changed in the database after the race is refused", async () => {
+  const { ask } = setUp();
+  const { body } = await race(ask);
+  await db.query("update lines_races set run = jsonb_set(run, '{models,0,line,call}', '0.01') where id = $1", [body.id]);
+  const got = await ask("POST", { do: "sign", race: body.id, model: "made-up/sure", typed: "kind-of" });
+  assert.deepEqual([got.status, /changed since the race/.test(got.body.why)], [409, true]);
+});
+
+test("a rule whose words changed since the race is not signed", async () => {
+  const { ask } = setUp();
+  const { body } = await race(ask);
+  const next = { ...RULE, question: "Pick something else." };
+  gitHub.someoneElse("rules/kind-of/rule.json", JSON.stringify(next));
+  gitHub.someoneElse("rules/yeses.json", JSON.stringify({ kind: "lines-yeses", version: 1, yeses: [{ kind: "accept", rule: "kind-of", by: "ana", at: RULE.acceptedAt, words: await wordsFingerprint(next as never) }] }));
+  const got = await ask("POST", { do: "sign", race: body.id, model: "made-up/sure", typed: "kind-of" });
+  assert.deepEqual([got.status, got.body.stale], [409, true]);
+});
+
+test("no database, and a race that breaks, are said plainly, and say nothing else", async () => {
+  const down = setUp({ kit: { pool: () => { throw new Error(`no database, with ${TOKEN}`); } } });
+  const got = await race(down.ask);
+  assert.deepEqual([got.status, asked], [503, 0]);
+  assert.equal((await down.ask("GET")).status, 503);
+  const broke = await race(setUp({ kit: { runRace: async () => { throw new Error(`broke with ${TOKEN}`); } } }).ask);
+  assert.deepEqual([broke.status, broke.body.run], [200, null]);
+  for (const r of [got, broke]) assert.ok(!JSON.stringify(r.body).includes(TOKEN));
+  // And it does not hold up the next.
+  assert.equal((await race(setUp().ask)).status, 200);
+});
+
+test("a press that is not one is refused before anything is read", async () => {
+  const { ask } = setUp();
+  for (const b of ["", "{", "[]", {}, { do: "run" }, { do: "nothing", ...WANT }, { do: "plan", ...WANT, rule: "../x" }, { do: "plan", ...WANT, models: [] }, { do: "plan", ...WANT, models: ["x"] }, { do: "plan", ...WANT, models: Array(11).fill("a/b") }, { do: "plan", ...WANT, from: "https://evil.example" }, { do: "plan", ...WANT, most: 501 }, { do: "plan", ...WANT, most: 0.5 }, { do: "run", ...WANT, capUsd: "1", estimateUsd: 1 }, { do: "run", ...WANT, capUsd: -1, estimateUsd: 1 }, { do: "run", ...WANT, capUsd: Number.NaN, estimateUsd: 1 }]) assert.equal((await ask("POST", b)).status, 400, JSON.stringify(b));
+  assert.deepEqual([asked, gitHub.calls], [0, []]);
+});
+
+test("every route there is needs an admin", async () => {
+  const { routes } = setUp({ login: null });
+  const open = [];
+  for (const r of routes) {
+    const res = await r.handler(new Request(ADDRESS + r.path, { method: r.method, headers: { origin: ADDRESS } }));
+    if (res.status !== 401) open.push(`${r.method} ${r.path}`);
+  }
+  // The sign-in's own five, which are for anyone. A new one stops here.
+  assert.deepEqual(open.sort(), ["GET /eve/v1/lines/auth/callback/github", "GET /eve/v1/lines/refused", "GET /eve/v1/lines/sign-in", "GET /eve/v1/lines/who", "POST /eve/v1/lines/sign-out"]);
+});

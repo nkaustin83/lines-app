@@ -1,0 +1,37 @@
+{
+  "name": "@eve-lines/eve",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Mount a Lines decision rule in an eve agent: a decision model suggests, a person says yes, and your own code acts.",
+  "license": "MIT",
+  "type": "module",
+  "eve": {
+    "extension": {
+      "source": "./extension",
+      "dist": "./dist/extension"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "eve extension build"
+  },
+  "dependencies": {
+    "ai": "^7.1.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "eve": "1.10.0",
+    "typescript": "7.0.2"
+  },
+  "peerDependencies": {
+    "eve": "*"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

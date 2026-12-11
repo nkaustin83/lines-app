@@ -1,0 +1,219 @@
+// A ruleset, read from its files: rules/<id>/rule.json, the labels.json and lines.json beside one, rules/lists.json, and
+// rules/yeses.json, the owner's every yes. In Nate's own checkout a press is saved in his answers first, and the engine takes it into
+// rules/yeses.json: until it has, Rules says it is not committed yet. Anywhere else there are no answers, and the yeses are all.
+// The same reading serves the files as the page was built, a folder's, and the hosted workbench's.
+import { readRuleset as readByYeses, type RuleState as ByYeses } from "@eve-lines/rules";
+import { inOrder as yesesInOrder, type Lists as ListsFile, parseLabels, parseLines, parseLists, parseYeses, type Yes as Kept, wordsFingerprint } from "@eve-lines/shapes";
+
+import { emptyRule } from "../drafts/rule-draft.ts";
+import { type ReadRule, readRules } from "../rules/read-rules.ts";
+import { FIRST_TYPES, type Labels, type Lists, noLabels, type RulesetItem } from "./ruleset.ts";
+
+/** Each file by its path from the repo's root, like rules/type/rule.json. */
+export type Files = Readonly<Record<string, string>>;
+export type Read = {
+  rules: ReadRule[];
+  labels: Readonly<Record<string, Labels>>;
+  lists: Lists;
+  listsFile: ListsFile | null;
+  /** The rules with a line the owner signed. */
+  signed: readonly string[];
+  /** Of those, the rules whose line may file by itself. */
+  fileLines: readonly string[];
+  /** Each rule with a folder, by Nate's presses, and each rule whose folder is gone. */
+  rulings: Readonly<Record<string, Ruling>>;
+  problems: { file: string; problem: string }[];
+};
+
+/** What Nate's presses, and the engine's records, say of a rule. */
+export type Ruling = {
+  accepted: boolean;
+  /** Accepted by a yes the engine has not taken in. When it was pressed. */
+  uncommitted: boolean;
+  at: string | null;
+  converted: boolean;
+  off: boolean;
+  waiting: boolean;
+  /** A Reopen he pressed that the engine has not taken in. */
+  reopening: boolean;
+  noDelete: boolean;
+  gone: boolean;
+  /** A draft in the words Nate once accepted and took back, so writing it again loses nothing. */
+  takenBack: boolean;
+  /** The fingerprint of the words his newest yes accepted, which an Undo or a Delete names. */
+  words: string | null;
+};
+
+/** Nate's presses, as the engine's shapes have them: docs/lanes/engine.md. */
+type Saved = { question: string; rule: string; notes: string; choiceText: string; answeredAt: string; via: "save" };
+export type Yes = Saved & { kind: "convert"; words: string; shown: string; choice: "accept" };
+export type Ends = Saved & ({ kind: "undo-convert"; words: string; choice: "undo" } | { kind: "delete-convert"; words: string; choice: "delete" });
+export type OffOn = Saved & { kind: "state"; choice: "off" | "on" };
+export type Reopen = Saved & { kind: "reopen"; choice: "reopen" };
+export type Answers = { kind: "lines-answers"; answers: unknown[] } & Record<string, unknown>;
+
+/** Nate's answers, as the file holds them, or null when it is not that file. */
+export function answersOf(text: string | null): Answers | null {
+  try {
+    const doc = JSON.parse(text ?? "null") as Answers | null;
+    return doc?.kind === "lines-answers" && Array.isArray(doc.answers) ? doc : null;
+  } catch {
+    return null;
+  }
+}
+
+const SHAPES = { convert: "convert-", "undo-convert": "undo-convert-", "delete-convert": "delete-convert-", state: "state-", reopen: "reopen-" } as const;
+const CHOICES = { convert: ["accept"], "undo-convert": ["undo"], "delete-convert": ["delete"], state: ["off", "on"], reopen: ["reopen"] };
+/** A press of one of these kinds, for a rule, as it must read. Anything else in the answers is not one. */
+const isPress = (a: unknown): a is Press => {
+  const p = a as Partial<Yes> | null;
+  if (!p || typeof p.kind !== "string" || !Object.hasOwn(SHAPES, p.kind) || typeof p.rule !== "string" || typeof p.answeredAt !== "string") return false;
+  return p.question === SHAPES[p.kind] + p.rule && (CHOICES[p.kind] as string[]).includes(String(p.choice)) && (["state", "reopen"].includes(p.kind) || typeof p.words === "string");
+};
+/** In the order they were pressed: by time, and on a tie, as they stand in the answers, as the engine reads them. */
+const inOrder = <T extends { answeredAt: string }>(all: T[]): T[] => all.toSorted((a, b) => Date.parse(a.answeredAt) - Date.parse(b.answeredAt));
+
+type Press = Yes | Ends | OffOn | Reopen;
+
+/**
+ * A yes given on the hosted workbench, as the press it was. Nate's answer on hosted-yes: one given there, signed in as the
+ * owner, counts in the owner's own repo. It is on record already, so nothing waits on it, and his answers here hold none of it.
+ */
+function hostedPress(y: Kept): Press[] {
+  if ((y as { via?: string }).via !== "hosted") return [];
+  const saved = { rule: y.rule, notes: "", choiceText: "", answeredAt: y.at, via: "save" as const };
+  if (y.kind === "accept") return [{ ...saved, question: `convert-${y.rule}`, kind: "convert", words: y.words, shown: y.words, choice: "accept" }];
+  if (y.kind === "undo") return [{ ...saved, question: `undo-convert-${y.rule}`, kind: "undo-convert", words: y.words, choice: "undo" }];
+  if (y.kind === "delete") return [{ ...saved, question: `delete-convert-${y.rule}`, kind: "delete-convert", words: y.words, choice: "delete" }];
+  if (y.kind === "off" || y.kind === "on") return [{ ...saved, question: `state-${y.rule}`, kind: "state", choice: y.kind }];
+  return y.kind === "reopen" ? [{ ...saved, question: `reopen-${y.rule}`, kind: "reopen", choice: "reopen" }] : [];
+}
+
+/** GitHub reads big and small letters in a handle as one. */
+export const sameHandle = (a: string | null | undefined, b: string | null | undefined): boolean => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+type InFile = { acceptedAt: string | null; words: string };
+
+/** What the owner's yeses say of one rule, where they are all there is: packages/rules says what each yes comes to. */
+function ownRuling(id: string, { rule, words, state, off }: ByYeses, kept: readonly Kept[]): Ruling {
+  const newest = yesesInOrder(kept.filter((y) => y.rule === id)).findLast((y) => y.kind === "accept");
+  const accepted = state !== "draft";
+  return {
+    accepted,
+    uncommitted: false,
+    at: accepted ? rule.acceptedAt : null,
+    // One of Nate's first four, accepted on his sheet, was not converted.
+    converted: accepted && (!newest?.answer || newest.answer.question === `convert-${id}`),
+    off,
+    waiting: false,
+    reopening: false,
+    noDelete: false,
+    // With no folder there is nothing left to press.
+    gone: false,
+    takenBack: !accepted && newest?.words === words,
+    words: newest?.words ?? null,
+  };
+}
+
+/** What Nate's presses say of one rule, in his own checkout. `kept` is what the engine has taken in of them. */
+function rulingOf(id: string, rule: InFile | null, presses: readonly Press[], kept: readonly Kept[]): Ruling {
+  const taken = yesesInOrder(kept.filter((y) => y.rule === id));
+  const mine = presses.filter((p) => p.rule === id);
+  const line = inOrder(mine.filter((p): p is Yes | Ends => p.kind !== "state" && p.kind !== "reopen"));
+  const last = line.at(-1);
+  const newest = line.findLast((p): p is Yes => p.kind === "convert");
+  // A yes counts only with no undo and no Delete after it, so only when it is the last of them.
+  const live = last?.kind === "convert" ? last : null;
+  // The yes the file was accepted by, and whether an undo or a Delete has ended it since.
+  const fileYes = rule?.acceptedAt ? line.findIndex((p) => p.kind === "convert" && p.answeredAt === rule.acceptedAt) : -1;
+  const ended = fileYes >= 0 && line.slice(fileYes + 1).some((p) => p.kind !== "convert");
+  const inFile = !!rule?.acceptedAt && !ended;
+  const uncommitted = !inFile && !!rule && live?.words === rule.words;
+  const recorded = (at: string) => taken.some((y) => (y.kind === "undo" || y.kind === "delete") && y.at === at);
+  const state = taken.findLast((y) => y.kind === "off" || y.kind === "on");
+  const opened = taken.findLast((y) => y.kind === "reopen");
+  const press = inOrder(mine.filter((p): p is OffOn => p.kind === "state")).at(-1);
+  const reopened = inOrder(mine.filter((p): p is Reopen => p.kind === "reopen")).at(-1);
+  // Another acceptance still stands under this one, which a Delete would take too. The engine's Delete refuses there.
+  const entry = taken.findLast((y) => y.kind === "accept" || y.kind === "undo" || y.kind === "delete");
+  const stands = entry?.kind === "accept" && !(entry.answer?.question === `convert-${id}` && line.some((p) => p.kind === "convert" && p.answeredAt === entry.at));
+  return {
+    accepted: inFile || uncommitted,
+    uncommitted,
+    at: inFile ? (rule?.acceptedAt ?? null) : uncommitted ? (live?.answeredAt ?? null) : null,
+    converted: uncommitted || (inFile && fileYes >= 0),
+    off: press?.choice === "off",
+    waiting: (!!last && last.kind !== "convert" && !recorded(last.answeredAt)) || (!!press && !(state?.at === press.answeredAt && state.kind === press.choice)),
+    reopening: !!reopened && opened?.at !== reopened.answeredAt,
+    noDelete: stands || !newest,
+    gone: !rule && live !== null,
+    takenBack: !!rule && !inFile && !uncommitted && newest?.words === rule.words,
+    words: newest?.words ?? null,
+  };
+}
+
+/**
+ * Reads it all. A file that does not fit its shape is a problem in words, and never stops the rest. A yes counts only when it
+ * is the owner's: a rule someone else accepted reads as a draft, and a line someone else signed signs nothing.
+ */
+export async function readRuleset(files: Files, answers: Answers | null, owner: string): Promise<Read> {
+  const problems: Read["problems"] = [];
+  const parse = <T>(file: string, shape: (v: unknown) => T): T | null => {
+    const text = files[file];
+    if (text === undefined) return null;
+    try {
+      return shape(JSON.parse(text));
+    } catch {
+      problems.push({ file, problem: "It cannot be read: it does not fit its shape." });
+      return null;
+    }
+  };
+  const rules = readRules(files);
+  const labels: Record<string, Labels> = {};
+  const signed: string[] = [];
+  const fileLines: string[] = [];
+  const rulings: Record<string, Ruling> = {};
+  const kept = (parse("rules/yeses.json", parseYeses)?.yeses ?? []).filter((y) => sameHandle(y.by, owner));
+  const presses = [...(answers?.answers ?? []).filter(isPress), ...kept.flatMap(hostedPress)];
+  const byYeses = new Map((answers ? [] : (await readByYeses({ ...files, "config/owner.json": JSON.stringify({ github: owner || null }) })).rules).map((r) => [r.id, r]));
+  for (const r of rules) {
+    if (!("rule" in r)) {
+      problems.push({ file: r.file, problem: r.problem });
+      continue;
+    }
+    const l = parse(`rules/${r.folder}/labels.json`, parseLabels);
+    if (l) labels[r.folder] = { project: l.project, workflow: l.workflow, type: l.type, tags: l.tags };
+    const lines = parse(`rules/${r.folder}/lines.json`, parseLines);
+    const own = byYeses.get(r.folder);
+    const line = !answers ? (own?.line ? [own.line] : []) : lines && !lines.madeUp ? lines.lines.filter((x) => x.rule === r.folder && sameHandle(x.signedBy, owner)) : [];
+    if (line.length) signed.push(r.folder);
+    if (line.some((x) => x.file !== null)) fileLines.push(r.folder);
+    if (answers) rulings[r.folder] = rulingOf(r.folder, { acceptedAt: sameHandle(r.rule.acceptedBy, owner) ? r.rule.acceptedAt : null, words: await wordsFingerprint(r.rule) }, presses, kept);
+    else if (own) rulings[r.folder] = ownRuling(r.folder, own, kept);
+  }
+  for (const id of new Set(presses.map((p) => p.rule))) {
+    if (rules.some((r) => r.folder === id)) continue;
+    const ruling = rulingOf(id, null, presses, kept);
+    if (ruling.gone) rulings[id] = ruling;
+  }
+  const listsFile = parse("rules/lists.json", parseLists);
+  const lists = listsFile ? { project: listsFile.projects, workflow: listsFile.workflows, type: listsFile.types } : { project: [], workflow: [], type: [...FIRST_TYPES] };
+  return { rules, labels, lists, listsFile, signed, fileLines, rulings, problems };
+}
+
+/**
+ * The rules as Rules shows them, by their files and Nate's presses. By his word, Dec 9, one his yes accepts and its file does
+ * not yet "says accepted, and not committed yet, both." One he converted whose folder is gone shows too, to be deleted.
+ */
+export function rulesOf(read: Read, owner: string): RulesetItem[] {
+  const here = read.rules.flatMap((r): RulesetItem[] => {
+    const ruling = read.rulings[r.folder];
+    if (!("rule" in r) || !ruling) return [];
+    const rule = { ...r.rule, acceptedBy: ruling.accepted ? owner : null, acceptedAt: ruling.at };
+    const state = !ruling.accepted ? "draft" : read.signed.includes(r.folder) && !ruling.uncommitted ? "signed" : "accepted";
+    return [{ key: `rule:${r.folder}`, rule, labels: read.labels[r.folder] ?? noLabels(), state, uncommitted: ruling.uncommitted, waiting: ruling.waiting || ruling.reopening, off: ruling.off && ruling.accepted, fileLine: state === "signed" && read.fileLines.includes(r.folder), converted: ruling.converted, noDelete: ruling.noDelete, madeUp: rule.madeUp === true, needs: null }];
+  });
+  const gone = Object.entries(read.rulings).flatMap(([id, ruling]): RulesetItem[] =>
+    ruling.gone ? [{ key: `rule:${id}`, rule: { ...emptyRule(owner), id }, labels: noLabels(), state: "gone", uncommitted: false, waiting: false, off: false, converted: true, noDelete: ruling.noDelete, madeUp: false, needs: null }] : [],
+  );
+  return [...here, ...gone];
+}

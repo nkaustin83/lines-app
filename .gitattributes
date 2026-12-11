@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.gif binary
+*.mp4 binary
+
+# Nate's brand files, copied unchanged from his brand set and held to its SHA256SUMS. Git never converts them.
+apps/workbench/public/brand/** -text
+apps/workbench/src/brand/** -text

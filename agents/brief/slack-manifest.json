@@ -1,0 +1,25 @@
+{
+  "display_information": {
+    "name": "Lines",
+    "description": "Posts the Brief: new issues, each with the label Lines would add, for you to tap."
+  },
+  "features": {
+    "bot_user": { "display_name": "Lines", "always_online": false }
+  },
+  "oauth_config": {
+    "scopes": { "bot": ["app_mentions:read", "chat:write"] }
+  },
+  "settings": {
+    "event_subscriptions": {
+      "request_url": "https://YOUR-ADDRESS/eve/v1/slack",
+      "bot_events": ["app_mention"]
+    },
+    "interactivity": {
+      "is_enabled": true,
+      "request_url": "https://YOUR-ADDRESS/eve/v1/slack"
+    },
+    "org_deploy_enabled": false,
+    "socket_mode_enabled": false,
+    "token_rotation_enabled": false
+  }
+}

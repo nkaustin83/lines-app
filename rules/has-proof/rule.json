@@ -1,0 +1,24 @@
+{
+  "kind": "lines-rule",
+  "version": 1,
+  "id": "has-proof",
+  "question": "Pick whether an attachment to this GitHub issue shows the problem the issue reports. An issue that reports no problem does not show one.",
+  "options": [
+    {
+      "id": "shows",
+      "sentence": "An attachment shows the problem the issue reports."
+    },
+    {
+      "id": "does-not-show",
+      "sentence": "No attachment shows the problem, or the issue reports none."
+    }
+  ],
+  "wayOut": null,
+  "floor": "skip",
+  "undo": false,
+  "outsideEffect": false,
+  "askOnly": [],
+  "draftedBy": "Claude, in the Lines engine lane",
+  "acceptedBy": "nkaustin83",
+  "acceptedAt": "2026-12-08T21:14:33-06:00"
+}

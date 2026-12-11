@@ -1,0 +1,163 @@
+/* The review page, "Signing in to Lines". Every color, font, and corner is the look's own token. It sits in no layer, so it
+   wins over a utility class on the base's parts. */
+
+.rv-page { box-sizing: border-box; max-width: 1520px; margin: 0 auto; padding: 56px 40px 96px; }
+.rv-page p, .rv-page ul { margin: 0; list-style: none; }
+.rv-page b, .rv-dialog b { font-weight: var(--wx-label-weight); }
+.rv-soft { font-size: var(--wx-text-sm); color: var(--wx-text-2); }
+.rv-tiny { font-size: var(--wx-text-xs); color: var(--wx-text-2); }
+.rv-attn { color: var(--wx-attn); }
+.rv-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* The mark, in the ink of the words around it. */
+.rv-mark { display: block; flex: none; width: 32px; height: 32px; background: currentColor; mask-size: 100% 100%; mask-repeat: no-repeat; }
+.rv-mark-big { width: 40px; height: 40px; }
+
+/* ---- The page ---- */
+.rv-intro { display: grid; gap: 4px; }
+.rv-intro h1 { margin: 20px 0 4px; font-family: var(--wx-font-display); font-size: var(--wx-text-2xl); font-weight: var(--wx-label-weight); line-height: 1.25; letter-spacing: -0.01em; }
+.rv-group { margin-top: 56px; padding-top: 32px; border-top: 1px solid var(--wx-border); }
+.rv-group-head { display: grid; gap: 4px; margin-bottom: 24px; }
+.rv-group-head h2 { margin: 0; font-family: var(--wx-font-display); font-size: var(--wx-text-xl); font-weight: var(--wx-label-weight); line-height: 1.3; }
+.rv-group-head .rv-soft, .rv-intro .rv-soft { font-size: var(--wx-text-md); }
+
+.rv-variants { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(4, auto); column-gap: 28px; }
+.rv-variant { display: grid; grid-row: span 4; grid-template-rows: subgrid; row-gap: 14px; min-width: 0; }
+.rv-head { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 24px; }
+.rv-pick { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; cursor: pointer; }
+.rv-pick b { margin-right: 4px; }
+.rv-pick input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--wx-accent); cursor: pointer; }
+.rv-pick input:focus-visible { border-radius: 50%; }
+.rv-lean { border-color: var(--wx-text); color: var(--wx-text); }
+
+.rv-frame { overflow: hidden; border: 1px solid var(--wx-border-2); border-radius: var(--wx-radius-lg); background: var(--wx-bg); }
+.rv-variant .rv-frame { cursor: pointer; }
+.rv-variant .rv-frame:hover { border-color: var(--wx-text-2); }
+.rv-variant[data-picked] .rv-frame { border-color: var(--wx-text); outline: 2px solid var(--wx-text); outline-offset: 2px; }
+
+.rv-words { display: grid; align-content: start; gap: 6px; font-size: var(--wx-text-md); }
+.rv-words p { display: grid; grid-template-columns: 60px minmax(0, 1fr); column-gap: 12px; }
+.rv-words span { color: var(--wx-text-2); }
+.rv-words .rv-attn { color: var(--wx-attn); }
+.rv-large { padding-top: 2px; }
+
+.rv-notes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; }
+.rv-notes label, .rv-copy label { display: grid; gap: 8px; }
+.rv-page textarea { box-sizing: border-box; width: 100%; padding: 8px 12px; border: 1px solid var(--wx-border-2); border-radius: var(--wx-radius); background: var(--wx-surface); color: var(--wx-text); font: inherit; resize: vertical; }
+.rv-page textarea::placeholder { color: var(--wx-text-2); opacity: 1; }
+.rv-copy { display: grid; gap: 20px; max-width: 46rem; margin-top: 28px; }
+
+/* ---- Full size ---- */
+.rv-dialog { box-sizing: border-box; width: min(1280px, 100vw - 48px); max-width: none; max-height: none; margin: auto; padding: 16px; border: 1px solid var(--wx-border-2); border-radius: var(--wx-radius-lg); background: var(--wx-bg); color: var(--wx-text); box-shadow: var(--wx-shadow); }
+.rv-dialog::backdrop { background: rgb(0 0 0 / 0.55); }
+.rv-dialog-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 14px; }
+.rv-dialog-name { flex: 1; color: var(--wx-text-2); }
+.rv-dialog .rv-on { border-color: var(--wx-text); background: var(--wx-bg-2); font-weight: var(--wx-label-weight); }
+.rv-dialog .rv-screen { height: min(720px, 100vh - 140px); }
+
+/* ---- A drawn screen. Its sizes follow its own width, so one drawing serves a third of the page and the whole of it. ---- */
+.rv-screen { container: screen / inline-size; position: relative; height: 500px; overflow: hidden; color: var(--wx-text); font-size: var(--wx-text-sm); line-height: 1.5; text-align: left; }
+.rv-screen p { margin: 0; overflow-wrap: anywhere; }
+.rv-screen .wx-btn { padding-inline: 8px; white-space: nowrap; }
+.rv-wide { display: none; }
+
+.rv-app { display: grid; grid-template-columns: clamp(116px, 18cqi, 216px) minmax(0, 1fr); height: 100%; }
+.rv-rail { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 10px 6px 8px; overflow: hidden; border-right: 1px solid var(--wx-rail-border); background: var(--wx-rail-bg); color: var(--wx-rail-text); }
+.rv-rail hr { margin: 12px 6px 8px; border: 0; border-top: 1px solid var(--wx-rail-border); }
+.rv-brand { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; padding: 0 4px; white-space: nowrap; }
+.rv-brand .rv-mark { width: 24px; height: 24px; }
+.rv-brand > span:last-child { display: grid; min-width: 0; line-height: 1.35; }
+.rv-rail-row { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: var(--wx-radius); white-space: nowrap; }
+.rv-rail-row[data-on] { background: var(--wx-rail-border); }
+.rv-glyph { width: 14px; flex: none; color: var(--wx-rail-text-2); font-family: var(--wx-font-num); font-size: var(--wx-text-xs); text-align: center; }
+.rv-rail-title { margin: 12px 6px 4px; color: var(--wx-rail-text-2); font-size: var(--wx-text-xs); }
+.rv-rail-none { padding: 0 6px; color: var(--wx-rail-text-2); font-size: var(--wx-text-xs); }
+.rv-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; box-sizing: border-box; height: 47px; margin: auto -6px -8px; padding: 0 8px 0 12px; border-top: 1px solid var(--wx-rail-border); }
+
+.rv-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--wx-bg); }
+.rv-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px clamp(10px, 1.6cqi, 16px); border-bottom: 1px solid var(--wx-border); white-space: nowrap; }
+.rv-crumb { color: var(--wx-text-2); font-family: var(--wx-font-num); }
+.rv-glance { padding: 12px 20px 8px; border-bottom: 1px solid var(--wx-border); color: var(--wx-text-2); }
+.rv-panel { display: flex; flex: 1; flex-direction: column; min-height: 0; margin: clamp(8px, 1.4cqi, 16px); overflow: hidden; border: 1px solid var(--wx-border); border-radius: var(--wx-radius-lg); background: var(--wx-surface); }
+.rv-owned { padding: 7px 12px; border-bottom: 1px solid var(--wx-border); font-family: var(--wx-font-num); font-size: var(--wx-text-xs); }
+.rv-body { flex: 1; min-height: 0; padding: clamp(12px, 1.8cqi, 20px) clamp(12px, 1.8cqi, 20px) 0; overflow: hidden; }
+.rv-rules { display: grid; gap: 12px; max-width: 808px; margin: 0 auto; }
+.rv-title { display: flex; align-items: center; gap: 8px; }
+.rv-title > span { display: grid; flex: 1; min-width: 0; line-height: 1.4; }
+.rv-title b { font-family: var(--wx-font-display); font-size: var(--wx-text-xl); line-height: 1.3; }
+.rv-line { display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 12px; border: 1px solid var(--wx-border-2); border-radius: var(--wx-radius); }
+.rv-line p { flex: 1; min-width: 0; }
+.rv-section { display: flex; align-items: baseline; gap: 8px; padding-bottom: 4px; border-bottom: 1px solid var(--wx-border-2); }
+.rv-section b { font-size: var(--wx-text-lg); }
+.rv-kind { display: block; margin-bottom: 4px; color: var(--wx-text-2); }
+.rv-rows { border: 1px solid var(--wx-border); border-radius: var(--wx-radius-lg); }
+.rv-row { display: grid; gap: 4px; padding: 10px 12px; }
+.rv-row + .rv-row { border-top: 1px solid var(--wx-border); }
+.rv-row-head { display: flex; align-items: center; gap: 6px; }
+.rv-row-name { flex: 1; min-width: 0; font-size: var(--wx-text-md); font-weight: var(--wx-label-weight); }
+.rv-row-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rv-row-foot > .rv-tiny { flex: 1 1 100%; }
+.rv-row-foot .rv-buttons { gap: 6px; }
+.rv-dock { display: flex; box-sizing: border-box; height: 47px; flex: none; align-items: center; gap: 8px; padding: 0 clamp(8px, 1.4cqi, 16px); border-top: 1px solid var(--wx-border); }
+.rv-ask { flex: 1; min-width: 0; padding: 5px 12px; overflow: hidden; border: 1px solid var(--wx-border-2); border-radius: var(--wx-radius); background: var(--wx-surface); color: var(--wx-text-2); text-overflow: ellipsis; white-space: nowrap; }
+.rv-work { justify-content: center; padding-top: 44px; border-left: 1px solid var(--wx-border); background: var(--wx-bg); color: var(--wx-text-2); }
+
+/* Pages with one thing in their middle. */
+.rv-alone { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; height: 100%; padding: 24px; text-align: center; }
+.rv-alone .rv-mark { margin-bottom: 12px; }
+.rv-big { font-family: var(--wx-font-display); font-size: var(--wx-text-xl); line-height: 1.3; }
+.rv-alone p { max-width: 46ch; font-size: var(--wx-text-md); }
+.rv-alone .wx-btn, .rv-card .wx-btn { padding: 6px 14px; }
+.rv-alone > .wx-btn, .rv-alone > .rv-buttons { justify-content: center; margin-top: 16px; }
+.rv-came, .rv-saved { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--wx-text-2); }
+.rv-alone .rv-came { margin-top: 8px; font-size: var(--wx-text-sm); }
+
+/* A card over Rules. */
+.rv-scrim { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; background: rgb(0 0 0 / 0.45); }
+:root[data-mode="dark"] .rv-scrim { background: rgb(0 0 0 / 0.65); }
+.rv-card { display: grid; justify-items: start; gap: 6px; box-sizing: border-box; width: min(340px, 100%); padding: 24px; border: 1px solid var(--wx-border); border-radius: var(--wx-radius-lg); background: var(--wx-surface); box-shadow: var(--wx-shadow); }
+.rv-card .rv-mark { margin-bottom: 10px; }
+.rv-card p { font-size: var(--wx-text-md); }
+.rv-card .rv-buttons { margin-top: 14px; }
+
+/* The refused page today: the browser's own type and colors, as server/sign-in.ts writes it. */
+.rv-plain { height: 100%; background: Canvas; color: CanvasText; font: 16px/1.5 system-ui, sans-serif; }
+.rv-plain > div { max-width: 576px; margin: 0 auto; padding: 90px 16px 0; }
+.rv-plain b { font-size: 20px; font-weight: 700; }
+.rv-plain p { margin-top: 16px; }
+.rv-plain-link { color: LinkText; text-decoration: underline; }
+
+/* The slim bar at the top of Rules. */
+.rv-bar { display: flex; align-items: center; gap: 5px; padding: 5px 4px 5px 12px; border-bottom: 1px solid var(--wx-border); background: var(--wx-bg-2); white-space: nowrap; }
+.rv-bar > span { flex: none; padding-inline: 6px; background: var(--wx-surface); }
+.rv-bar > .wx-btn { margin-left: auto; padding-block: 2px; }
+
+@container screen (min-width: 560px) {
+  .rv-screen .wx-btn, .rv-app .wx-btn { padding-inline: 12px; }
+  .rv-title, .rv-row-head { gap: 8px; }
+  .rv-row { padding: 12px 16px; }
+  .rv-row-foot > .rv-tiny { flex: 1 1 0; }
+  .rv-rules { gap: 16px; }
+  .rv-bar { gap: 8px; padding-inline: 12px 4px; }
+  .rv-bar > span { padding-inline: 8px; }
+  .rv-rail { padding-inline: 8px; }
+  .rv-brand .rv-mark { width: 32px; height: 32px; }
+  .rv-foot { margin-inline: -8px; padding-inline: 14px 8px; }
+}
+@container screen (min-width: 900px) {
+  .rv-app { grid-template-columns: 216px minmax(0, 1fr) 48px; }
+  .rv-wide { display: revert; }
+  .rv-work { display: flex; }
+}
+
+@media (max-width: 1099px) {
+  .rv-variants, .rv-notes { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  .rv-variants { row-gap: 48px; }
+  .rv-variant { grid-row: auto; grid-template-rows: none; }
+}
+@media (max-width: 640px) {
+  .rv-page { padding: 32px 16px 64px; }
+  /* A screen is never drawn too small to read. On a phone it slides sideways in its frame. */
+  .rv-frame { overflow-x: auto; }
+  .rv-screen { min-width: 420px; }
+}

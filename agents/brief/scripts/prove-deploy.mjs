@@ -1,0 +1,170 @@
+// The deployed app, shown: `eve build`, run here as production would, and every route in it tried as a stranger would.
+// Each value is made up, no env file is read, and every call beyond this machine is written down and stopped.
+//
+//   node agents/brief/scripts/prove-deploy.mjs
+import { execSync, spawn } from "node:child_process";
+import { createHmac } from "node:crypto";
+import { cpSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { checkDeploy, DOORS, OPEN, STRANGER } from "./check-deploy.mjs";
+import { agentDir, check, finish, freePort, reached, seedCatalog, wait, watcher, work } from "./harness.mjs";
+import { postgresHere } from "./postgres-here.mjs";
+
+const SITE = "https://a-listed-site.example";
+/** Nothing of this machine's own but what a program needs to start. */
+const plain = Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(path|systemroot|temp|tmp|tmpdir|home|userprofile|comspec|pathext|appdata|localappdata|programdata|lang)$/i.test(name)));
+
+seedCatalog(agentDir);
+execSync("pnpm exec eve build", { cwd: agentDir, env: { ...plain, LINES_ZONE: "" }, stdio: ["ignore", "ignore", "inherit"], timeout: 300_000 });
+// Run from a folder of its own, so it finds no file of this checkout's.
+const built = join(work, "built");
+cpSync(join(agentDir, ".output"), built, { recursive: true });
+
+const routes = new Set();
+for (const file of readdirSync(join(built, "server"), { recursive: true, encoding: "utf8" })) {
+  if (file.endsWith(".mjs")) for (const [, route] of readFileSync(join(built, "server", file), "utf8").matchAll(/\broute: "(\/[^"]*)"/g)) routes.add(route);
+}
+const fits = (route, path) => new RegExp(`^${route.replace(/[.]/g, "\\.").replace(/:[A-Za-z]+/g, "[^/]+")}$`).test(path);
+// A door that fits two routes counts for the one that names it most closely.
+const closest = (path) => [...routes].filter((route) => fits(route, path)).toSorted((a, b) => a.split(":").length - b.split(":").length)[0];
+const tried = new Set([...DOORS.map((d) => d.path.split("?")[0]), ...OPEN].map(closest));
+const untried = [...routes].filter((route) => !tried.has(route));
+check("Every route in the build is tried", routes.size > 10 && untried.length === 0, untried.length > 0 ? `not tried: ${untried.join(", ")}` : `${routes.size} routes`);
+
+async function asProduction(name, extra, run, start = [join(built, "server", "index.mjs")]) {
+  const port = await freePort();
+  const watch = join(work, `${name}.txt`);
+  const base = `http://127.0.0.1:${port}`;
+  const env = { ...plain, NODE_ENV: "production", VERCEL_ENV: "production", PORT: String(port), HOST: "127.0.0.1", NODE_OPTIONS: watcher, WATCH_FILE: watch, SLACK_BOT_TOKEN: "made-up-bot-token", SLACK_SIGNING_SECRET: "made-up-signing-secret", GITHUB_SANDBOX_TOKEN: "made-up-github-token", LINES_BRIEF_CHANNEL: "C0MADEUP", LINES_REPO: "made-up/sandbox", LINES_OWNER: "slack:T0MADEUP:U0OWNER", ...extra, ...(extra.BETTER_AUTH_SECRET ? { BETTER_AUTH_URL: base } : {}) };
+  const app = spawn(process.execPath, start, { cwd: built, env, stdio: "ignore" });
+  try {
+    for (const end = Date.now() + 60_000; ; await wait(250)) {
+      if ((await fetch(`${base}/eve/v1/health`).catch(() => null)) !== null) break;
+      if (Date.now() > end || app.exitCode !== null) throw new Error("the built app did not start");
+    }
+    await run(base, () => reached(watch));
+  } finally {
+    app.kill();
+  }
+}
+
+const stranger = (results, where = "") => {
+  const open = results.filter((r) => !r.ok);
+  check(`A stranger is refused at every door${where}`, results.length === DOORS.length + 1 && open.length === 0, open.map((r) => `${r.name}: HTTP ${r.status}`).join(", ") || `${DOORS.length} doors`);
+};
+
+await asProduction("as-it-ships", { LINES_TRY_KEY: "made-up", LINES_TRY_SALT: "made-up" }, async (base, out) => {
+  stranger(await checkDeploy(base));
+  // Off means off, for a visitor on the app's own page too, with a key and all the rest set.
+  const tries = [];
+  for (const origin of [base, STRANGER, null]) tries.push((await fetch(`${base}/eve/v1/try`, { method: "POST", headers: { "content-type": "application/json", ...(origin ? { origin } : {}) }, body: JSON.stringify({ title: "Made up", body: "" }) })).status);
+  check("With LINES_TRY unset, no visitor can start a try", tries.join() === "404,404,404", tries.join(" "));
+  const page = await (await fetch(base)).text();
+  check("The page anyone may read holds no value of the app's own", !/made-up|C0MADEUP|U0OWNER/.test(page));
+  check("and nothing left this machine", out().length === 0, out().join(", "));
+});
+
+// LINES_SPIKE set by mistake opens nothing, and the Try box is open to the one site it names.
+await asProduction("with-a-try", { LINES_SPIKE: "1", LINES_DECISION_MODEL: "mock", LINES_TRY: "1", LINES_TRY_SALT: "made-up", LINES_TRY_SITES: SITE }, async (base, out) => {
+  stranger(await checkDeploy(base, fetch, { tryOn: true }), ", with the Try box on");
+  check("A Try box that is on fails the check of one that should be off", (await checkDeploy(base)).filter((r) => !r.ok).map((r) => r.status).join() === "403,403");
+  const ask = (origin, method = "OPTIONS") => fetch(`${base}/eve/v1/try`, { method, headers: { origin, "content-type": "application/json", "access-control-request-method": "POST" }, ...(method === "POST" ? { body: "{}" } : {}) });
+  const yes = await ask(SITE);
+  check("The one listed site is told it may try", yes.status === 204 && yes.headers.get("access-control-allow-origin") === SITE, `HTTP ${yes.status}`);
+  const read = await ask(SITE, "POST");
+  check("and may read the answer, with how long to wait", read.status === 400 && read.headers.get("access-control-allow-origin") === SITE && read.headers.get("access-control-expose-headers") === "Retry-After", `HTTP ${read.status}`);
+  const no = await ask(STRANGER, "POST");
+  check("Any other is told nothing", no.status === 403 && ![...no.headers.keys()].some((name) => name.startsWith("access-control")), `HTTP ${no.status}`);
+  check("and nothing left this machine", out().length === 0, out().join(", "));
+});
+
+const postgres = await postgresHere();
+for (const statement of readFileSync(join(agentDir, "tables.sql"), "utf8").replace(/^--.*$/gm, "").split(";")) if (statement.trim() !== "") await postgres.db.query(statement);
+
+// The workbench's sign-in, set up with made-up keys and a database. No one can get past GitHub, which is never reached.
+const SIGN_IN = { DATABASE_URL: postgres.url, BETTER_AUTH_SECRET: "made-up-and-longer-than-32-characters", LINES_GITHUB_CLIENT_ID: "made-up-id", LINES_GITHUB_CLIENT_SECRET: "made-up", LINES_ADMINS: "made-up-admin:1234", LINES_RULES_REPO: "made-up/sandbox", LINES_RULES_BRANCH: "main" };
+await asProduction("with-sign-in", SIGN_IN, async (base, out) => {
+  stranger(await checkDeploy(base));
+  const at = `${base}/eve/v1/lines`;
+  const go = await fetch(`${at}/sign-in`, { redirect: "manual" });
+  const to = URL.parse(go.headers.get("location") ?? "");
+  check("Signing in goes to GitHub, and nowhere else", go.status === 302 && to?.origin + to?.pathname === "https://github.com/login/oauth/authorize" && to.searchParams.get("client_id") === "made-up-id" && to.searchParams.get("redirect_uri") === `${at}/auth/callback/github`, `HTTP ${go.status}`);
+  const own = (part, cookie) => fetch(`${at}/${part}`, { method: "POST", headers: { origin: base, "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: JSON.stringify({ do: "off", rule: "made-up" }) });
+  check("A press from its own page needs a sign-in", (await own("rules")).status === 401 && (await own("race")).status === 401);
+  // A session in the database, for one who is no longer an admin, and a cookie no secret made.
+  await postgres.db.query(`insert into lines_user ("id", "name", "email", "emailVerified", "login", "githubId") values ('u', 'made-up', 'made-up@example.com', true, 'made-up-other', '5')`);
+  await postgres.db.query(`insert into lines_session ("id", "expiresAt", "token", "updatedAt", "userId") values ('s', now() + interval '1 hour', 'made-up-token', now(), 'u')`);
+  const signedWith = (secret, token) => `lines.session_token=${encodeURIComponent(`${token}.${createHmac("sha256", secret).update(token).digest("base64")}`)}`;
+  const named = async (cookie) => (await (await fetch(`${at}/who`, { headers: { cookie } })).json()).handle;
+  const forged = signedWith("not-the-secret-and-longer-than-32-characters", "made-up-token");
+  check("and a sign-in someone made up is none", (await named(forged)) === null && (await own("rules", forged)).status === 401);
+  // A race, pressed every way a page can: by a visitor, by a cookie no secret made, and by someone GitHub knows who is
+  // not on the list.
+  const offList = signedWith(SIGN_IN.BETTER_AUTH_SECRET, "made-up-token");
+  const press = (cookie, body, from = base) => fetch(`${at}/race`, { method: "POST", headers: { origin: from, "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: JSON.stringify({ rule: "type", models: ["made-up/model-1"], from: "issues", ...body }) });
+  const pressed = [];
+  for (const cookie of ["", forged, offList]) {
+    for (const body of [{ do: "plan" }, { do: "run", capUsd: 0.01, estimateUsd: 25 }, { do: "run", capUsd: 25, estimateUsd: 25, typed: "yes" }, { do: "sign", race: "00000000-0000-4000-8000-000000000000", model: "made-up/model-1", typed: "type" }]) pressed.push((await press(cookie, body)).status);
+    pressed.push((await fetch(`${at}/race`, { headers: cookie ? { cookie } : {} })).status);
+  }
+  const begun = async () => (await postgres.db.query("select id from lines_races")).rows.length;
+  check("A visitor, and a login not on the list, start no race and see none", pressed.length === 15 && pressed.every((status) => status === 401) && (await begun()) === 0 && (await named(offList)) === null, pressed.join(" "));
+  const who = await (await fetch(`${at}/who`)).text();
+  check("It tells no one who the admins are", who === JSON.stringify({ setUp: true, handle: null }), who);
+  check("and nothing left this machine", out().length === 0, out().join(", "));
+  // A sign-in begun here, with a made-up code brought back: it asks GitHub alone, and the watcher stops it there.
+  const cookie = go.headers.getSetCookie().map((one) => one.split(";")[0]).join("; ");
+  const back = await fetch(`${at}/auth/callback/github?code=made-up&state=${encodeURIComponent(to.searchParams.get("state"))}`, { redirect: "manual", headers: { cookie } });
+  const { rows } = await postgres.db.query("select id from lines_user where id <> 'u'");
+  check("A sign-in begun here asks GitHub, and no one else, and lets no one in", [302, 502].includes(back.status) && rows.length === 0 && out().join() === "github.com", `HTTP ${back.status}, ${out().join(", ")}`);
+  // And one who is on the list is let in, so the refusals above are the list's, and not a door that opens for no one.
+  await postgres.db.query(`insert into lines_user ("id", "name", "email", "emailVerified", "login", "githubId") values ('a', 'made-up', 'made-up-admin@example.com', true, 'made-up-admin', '1234')`);
+  await postgres.db.query(`insert into lines_session ("id", "expiresAt", "token", "updatedAt", "userId") values ('t', now() + interval '1 hour', 'made-up-token-2', now(), 'a'), ('old', now() - interval '1 hour', 'made-up-token-3', now(), 'a')`);
+  const admin = signedWith(SIGN_IN.BETTER_AUTH_SECRET, "made-up-token-2");
+  const seen = await (await fetch(`${at}/race`, { headers: { cookie: admin } })).json();
+  check("An admin who is signed in may race, up to 5 cents before a typed yes", (await named(admin)) === "made-up-admin" && seen.can === true && seen.capUsd === 0.05, JSON.stringify({ can: seen.can, capUsd: seen.capUsd }));
+  const over = await press(admin, { do: "run", capUsd: 0.06, estimateUsd: 0.06 });
+  const said = await over.json();
+  check("and past it nothing runs without one", over.status === 409 && said.needsYes === true && (await begun()) === 0, `HTTP ${over.status}`);
+  check("nor from another site's page, nor once the session is over", (await press(admin, { do: "run", capUsd: 0.01, estimateUsd: 1 }, STRANGER)).status === 403 && (await named(signedWith(SIGN_IN.BETTER_AUTH_SECRET, "made-up-token-3"))) === null && (await begun()) === 0);
+  let last = 0;
+  for (let i = 0; i < 12; i += 1) last = (await fetch(`${at}/sign-in`, { redirect: "manual" })).status;
+  check("Too many tries are turned away", last === 429, `HTTP ${last}`);
+});
+
+// With Vercel's Skew Protection on, an old deployment could let back in someone taken off the list. So no one signs in.
+await asProduction("skewed", { ...SIGN_IN, VERCEL_SKEW_PROTECTION_ENABLED: "1" }, async (base) => {
+  check("With Skew Protection on, no one signs in", (await fetch(`${base}/eve/v1/lines/sign-in`, { redirect: "manual" })).status === 404);
+});
+
+// The same app, built as Vercel builds it, its one function run here, with a Postgres that is not Neon's, over a real
+// socket. eve's own health page needs a real deploy, so it is not asked here. A visitor's try is counted first,
+// and the watcher stops what comes after: the model's call.
+execSync("pnpm exec eve build", { cwd: agentDir, env: { ...plain, VERCEL: "1", LINES_ZONE: "" }, stdio: ["ignore", "ignore", "inherit"], timeout: 300_000 });
+const output = join(agentDir, ".vercel", "output");
+const onVercel = join(work, "on-vercel");
+cpSync(join(output, "functions", "__server.func"), onVercel, { recursive: true });
+const serve = join(work, "serve.mjs");
+writeFileSync(serve, `import { createServer } from "node:http";
+import { pathToFileURL } from "node:url";
+const { default: app } = await import(pathToFileURL(process.argv[2]).href);
+createServer(async (req, res) => {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const body = chunks.length > 0 ? Buffer.concat(chunks) : undefined;
+  const answer = await app.fetch(new Request(\`http://\${req.headers.host}\${req.url}\`, { method: req.method, headers: req.headers, body }));
+  res.writeHead(answer.status, Object.fromEntries(answer.headers));
+  res.end(Buffer.from(await answer.arrayBuffer()));
+}).listen(Number(process.env.PORT), "127.0.0.1");
+`);
+await asProduction("on-vercel", { VERCEL: "1", VERCEL_DEPLOYMENT_ID: "dpl_madeup", DATABASE_URL: postgres.url, LINES_TRY: "1", LINES_TRY_SALT: "made-up", LINES_TRY_KEY: "made-up" }, async (base, out) => {
+  const tries = [];
+  for (let i = 0; i < 3; i += 1) tries.push((await fetch(`${base}/eve/v1/try`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "Made up", body: "" }) })).status);
+  const { rows } = await postgres.db.query("SELECT n FROM lines_tries");
+  check("Vercel's build reaches any Postgres by the standard driver, and keeps what it counts", rows.length === 1 && rows[0].n === 3 && postgres.opened() >= 1, `${rows[0]?.n ?? 0} of 3 tries counted, over ${postgres.opened()} connections`);
+  check("and nothing but the Gateway is asked for", out().every((host) => host === "ai-gateway.vercel.sh"), out().join(", "));
+}, [serve, join(onVercel, "index.mjs")]);
+await postgres.close();
+
+finish();

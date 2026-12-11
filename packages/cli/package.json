@@ -1,0 +1,33 @@
+{
+  "name": "@eve-lines/cli",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The lines command: write a rule, accept it, race it, sign its lines, and run the Brief on it.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "lines": "./src/bin.ts"
+  },
+  "exports": {
+    ".": "./src/cli.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "test": "node --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "@eve-lines/lane": "workspace:*",
+    "@eve-lines/race": "workspace:*",
+    "@eve-lines/rules": "workspace:*",
+    "@eve-lines/shapes": "workspace:*",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/pg": "8.23.1",
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

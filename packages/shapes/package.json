@@ -1,0 +1,36 @@
+{
+  "name": "@eve-lines/shapes",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The shapes lanes build against: a schema, its type, and made-up examples. Owned by the engine. A frozen shape changes in one commit, with one line that says what changed and which lane follows.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./rule.schema.json": "./frozen/rule.schema.json",
+    "./ticket.schema.json": "./frozen/ticket.schema.json",
+    "./lines.schema.json": "./frozen/lines.schema.json",
+    "./labels.schema.json": "./frozen/labels.schema.json",
+    "./lists.schema.json": "./frozen/lists.schema.json",
+    "./order.schema.json": "./frozen/order.schema.json",
+    "./yeses.schema.json": "./frozen/yeses.schema.json",
+    "./owner.schema.json": "./frozen/owner.schema.json",
+    "./brief.schema.json": "./frozen/brief.schema.json",
+    "./cases.schema.json": "./frozen/cases.schema.json"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "test": "node --test \"test/*.test.ts\"",
+    "freeze": "node src/freeze.ts"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

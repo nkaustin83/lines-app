@@ -1,0 +1,226 @@
+{
+  "about": "Each decision model's live answer on made-up text, captured by scripts/probe.mjs. No issue's words. The adapter's test reads these.",
+  "capturedAt": "2026-12-08T21:30:25.842Z",
+  "shapes": {
+    "typesafe-ai/jev-1.14.0": {
+      "flags": {
+        "zeroDataRetention": true,
+        "disallowPromptTraining": true
+      },
+      "modelId": "typesafe-ai/jev-1.14.0",
+      "answers": {
+        "type": {
+          "type": "choice",
+          "choice": "bug",
+          "probabilities": {
+            "bug": 0.99,
+            "enhancement": 0.01,
+            "registry-request": 0
+          }
+        }
+      },
+      "providerMetadata": {
+        "typesafe": {
+          "confidence": {
+            "type": 0.98
+          },
+          "legend": {}
+        },
+        "gateway": {
+          "routing": {
+            "originalModelId": "typesafe-ai/jev-1.14.0",
+            "resolvedProvider": "typesafe-ai",
+            "fallbacksAvailable": [],
+            "canonicalSlug": "typesafe-ai/jev-1.14.0",
+            "finalProvider": "typesafe-ai",
+            "modelAttemptCount": 1,
+            "modelAttempts": [
+              {
+                "canonicalSlug": "typesafe-ai/jev-1.14.0",
+                "success": true,
+                "providerAttemptCount": 1,
+                "providerAttempts": [
+                  {
+                    "provider": "typesafe-ai",
+                    "credentialType": "system",
+                    "success": true,
+                    "startTime": 1796765425729,
+                    "endTime": 1796765425877,
+                    "statusCode": 200
+                  }
+                ]
+              }
+            ],
+            "totalProviderAttemptCount": 1
+          },
+          "cost": "0.000016926",
+          "marketCost": "0.000016926",
+          "surchargeCost": "0",
+          "gatewayCost": "0.000016926",
+          "inferenceCost": "0.000016926",
+          "inputInferenceCost": "0.000016926",
+          "outputInferenceCost": "0",
+          "generationId": "gen_01M9BS17WG58TDC3VMZSWYH6BW"
+        }
+      },
+      "usage": {
+        "inputTokens": 403,
+        "outputTokens": 41,
+        "totalTokens": 444
+      }
+    },
+    "openai/gpt-6-luna-decisions": {
+      "flags": {
+        "zeroDataRetention": true,
+        "disallowPromptTraining": true
+      },
+      "modelId": "openai/gpt-6-luna-decisions",
+      "answers": {
+        "type": {
+          "type": "choice",
+          "choice": "bug",
+          "probabilities": {
+            "bug": 0.99,
+            "enhancement": 0.01,
+            "registry-request": 0
+          }
+        }
+      },
+      "providerMetadata": {
+        "openai": {
+          "usage": {
+            "input_tokens": 191,
+            "input_tokens_details": {
+              "cached_tokens": 0,
+              "cache_write_tokens": 0
+            },
+            "output_tokens": 0,
+            "output_tokens_details": {
+              "reasoning_tokens": 0
+            },
+            "total_tokens": 191
+          },
+          "confidence": {
+            "type": 0.99
+          }
+        },
+        "gateway": {
+          "routing": {
+            "originalModelId": "openai/gpt-6-luna-decisions",
+            "resolvedProvider": "openai",
+            "fallbacksAvailable": [],
+            "canonicalSlug": "openai/gpt-6-luna-decisions",
+            "finalProvider": "openai",
+            "modelAttemptCount": 1,
+            "modelAttempts": [
+              {
+                "canonicalSlug": "openai/gpt-6-luna-decisions",
+                "success": true,
+                "providerAttemptCount": 1,
+                "providerAttempts": [
+                  {
+                    "provider": "openai",
+                    "credentialType": "system",
+                    "success": true,
+                    "startTime": 1796765425959,
+                    "endTime": 1796765426118,
+                    "statusCode": 200
+                  }
+                ]
+              }
+            ],
+            "totalProviderAttemptCount": 1
+          },
+          "cost": "0.0000191",
+          "marketCost": "0.0000191",
+          "surchargeCost": "0",
+          "gatewayCost": "0.0000191",
+          "inferenceCost": "0.0000191",
+          "inputInferenceCost": "0.0000191",
+          "outputInferenceCost": "0",
+          "generationId": "gen_01M9BS188W1A93BPVB3QQJHBD3"
+        }
+      },
+      "usage": {
+        "inputTokens": 191,
+        "outputTokens": 0,
+        "totalTokens": 191
+      }
+    },
+    "google/gemini-decision-1": {
+      "flags": {
+        "zeroDataRetention": false,
+        "disallowPromptTraining": true
+      },
+      "modelId": "google/gemini-decision-1",
+      "answers": {
+        "type": {
+          "type": "choice",
+          "choice": "bug",
+          "probabilities": {
+            "enhancement": 0.03616172283998302,
+            "bug": 0.9559476665850917,
+            "registry-request": 0.00789061057492536
+          }
+        }
+      },
+      "providerMetadata": {
+        "google": {
+          "usage": {
+            "total_input_tokens": 172,
+            "total_output_tokens": 0,
+            "total_tokens": 172,
+            "input_tokens_by_modality": [
+              {
+                "modality": "text",
+                "tokens": 172
+              }
+            ]
+          },
+          "confidence": {
+            "type": 0.9559476665850917
+          },
+          "legend": {}
+        },
+        "gateway": {
+          "routing": {
+            "originalModelId": "google/gemini-decision-1",
+            "resolvedProvider": "google",
+            "fallbacksAvailable": [],
+            "canonicalSlug": "google/gemini-decision-1",
+            "finalProvider": "google",
+            "modelAttemptCount": 1,
+            "modelAttempts": [
+              {
+                "canonicalSlug": "google/gemini-decision-1",
+                "success": true,
+                "providerAttemptCount": 1,
+                "providerAttempts": [
+                  {
+                    "provider": "google",
+                    "credentialType": "byok",
+                    "success": true,
+                    "startTime": 1796765426183,
+                    "endTime": 1796765426369,
+                    "statusCode": 200
+                  }
+                ]
+              }
+            ],
+            "totalProviderAttemptCount": 1
+          },
+          "cost": "0",
+          "marketCost": "0.0000172",
+          "surchargeCost": "0",
+          "gatewayCost": "0",
+          "generationId": "gen_01M9BS18FZFXHF9WQMB06S1TDN"
+        }
+      },
+      "usage": {
+        "inputTokens": 172,
+        "outputTokens": 0,
+        "totalTokens": 172
+      }
+    }
+  }
+}

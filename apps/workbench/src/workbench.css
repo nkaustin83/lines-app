@@ -1,0 +1,10 @@
+/* The workbench's styles. Tailwind first, with the WX tokens in its theme, then the parts' own CSS, then the base's
+   page: its full-height box and the page's type and colors, from the look's tokens. Door missing item 5, opened.
+   The base's copy is ignored by git, so Tailwind is told where the parts' classes live. */
+@import "tailwindcss";
+@import "@wxbase/tokens/tailwind.css";
+@import "@wxbase/ui/ui.css";
+@import "@wxbase/shell/shell.css";
+@import "@wxbase/shell/page.css";
+@source "../wxbase/packages/ui/src";
+@source "../wxbase/packages/shell/src";

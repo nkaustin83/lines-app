@@ -1,0 +1,31 @@
+// The export beside each rule: a SKILL.md and an eve mount. Each is written by scripts/export-rules.mjs, and names the
+// rule and nothing it says, so a changed word or a signed line never leaves one stale.
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const at = (path: string) => new URL(`../${path}`, import.meta.url);
+const { mount, skill } = await import(at("scripts/export-rules.mjs").href);
+const folders = readdirSync(at("../../rules/"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+const exported = folders.filter((id) => existsSync(at(`../../rules/${id}/SKILL.md`)));
+
+test("each exported rule's files are the script's, word for word", () => {
+  for (const id of exported) {
+    assert.equal(readFileSync(at(`../../rules/${id}/SKILL.md`), "utf8"), skill(id), id);
+    assert.equal(readFileSync(at(`../../rules/${id}/eve/${id.replace(/-/g, "_")}.ts`), "utf8"), mount(id), id);
+  }
+});
+
+test("a SKILL.md says the package is not on npm, until Nate publishes it", () => {
+  const pack = JSON.parse(readFileSync(at("mount/package.json"), "utf8"));
+  assert.equal(pack.private, true, "publishing is Nate's word alone");
+  assert.equal(pack.name, "@eve-lines/eve");
+  for (const id of exported) assert.match(skill(id), /\*\*not on npm yet\*\*/);
+});
+
+test("the part of the mount that waits holds nothing of Node's: eve's build refuses it", () => {
+  for (const file of ["tools/decide.ts", "lib/run.ts", "lib/card.ts"]) {
+    const text = readFileSync(at(`mount/extension/${file}`), "utf8");
+    assert.doesNotMatch(text, /^import (?!type )[^;]*"(?:node:|@eve-lines|ai\b|\.\.?\/(?:lib\/)?rule")/m, file);
+  }
+});

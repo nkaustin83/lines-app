@@ -1,0 +1,127 @@
+// What Rules shows, through the base's own Collection and floats: the list of every rule, and a read-only float for each
+// rule and each of its options. Each row opens a float, by the base's row S5, and nothing here acts: no view names an
+// action. The words are the rule's own, as its file holds them, and plain words about its fields.
+import type { EntityView, Evidence, Pointer, Ref, Row } from "@wxbase/contracts";
+
+import type { ReadRule } from "./read-rules.ts";
+
+const APP = "lines";
+export const RULES_LIST: Ref = { app: APP, type: "rules", id: "all", label: "Rules" };
+
+const ruleRef = (r: ReadRule): Ref => ({ app: APP, type: "rule", id: r.folder, label: "rule" in r ? r.rule.id : r.file });
+const optionRef = (folder: string, option: string): Ref => ({ app: APP, type: "rule-option", id: `${folder}/${option}`, label: option });
+
+const yesNo = (b: boolean) => (b ? "Yes" : "No");
+
+/** The list's row for a rule: its id, and whether it is accepted, a draft, or does not fit. */
+function rowOf(r: ReadRule): Row {
+  if (!("rule" in r)) return { label: r.folder, value: r.problem, opens: ruleRef(r) };
+  const { rule } = r;
+  return { label: rule.id, value: rule.acceptedBy ? `Accepted by ${rule.acceptedBy}` : "A draft, not accepted", opens: ruleRef(r) };
+}
+
+/** What a rule's file does not hold: its labels, whether its acceptance is in the engine's commit yet, and whether it is off. */
+export type More = (id: string) => { labels: { label: string; value: string }[]; uncommitted: boolean; off: boolean } | undefined;
+
+/** Read the rule files with this time, and answer the base's resolve for Rules, a rule, or an option. */
+export function ruleViews(read: readonly ReadRule[], readAt: string, more: More = () => undefined, how = "as the page was built") {
+  const fromFile = (file: string): Evidence => ({ source: `${file}, ${how}`, asOf: readAt, by: "system", stale: false });
+  const fromAll: Evidence = { source: `rules/*/rule.json, ${how}`, asOf: readAt, by: "system", stale: false };
+
+  const list = (): EntityView => ({
+    ref: RULES_LIST,
+    title: "Rules",
+    crumb: [],
+    badges: [],
+    sections: read.length ? [{ rows: read.map(rowOf) }] : [],
+    actions: [],
+    evidence: [fromAll],
+  });
+
+  const rule = (r: ReadRule): EntityView => {
+    const me = ruleRef(r);
+    if (!("rule" in r)) {
+      return {
+        ref: me,
+        title: r.file,
+        crumb: [RULES_LIST],
+        badges: [{ label: "Does not fit", tone: "failure" }],
+        sections: [{ label: "Its problem", rows: [{ label: "The problem", value: r.problem, opens: me }] }],
+        actions: [],
+        evidence: [fromFile(r.file)],
+      };
+    }
+    const x = r.rule;
+    return {
+      ref: me,
+      title: x.question,
+      crumb: [RULES_LIST],
+      badges: [
+        x.acceptedBy ? { label: "Accepted", tone: "good" } : { label: "A draft", tone: "caution" },
+        ...(more(r.folder)?.uncommitted ? [{ label: "Not committed yet", tone: "caution" } as const] : []),
+        ...(more(r.folder)?.off ? [{ label: "Off" } as const] : []),
+        ...(x.madeUp ? [{ label: "Made up", tone: "caution" } as const] : []),
+        ...(x.outsideEffect ? [{ label: "Reaches outside the app", tone: "caution" } as const] : []),
+      ],
+      sections: [
+        { label: "Options", rows: x.options.map((o) => ({ label: o.id, value: o.sentence, opens: optionRef(r.folder, o.id) })) },
+        {
+          label: "About the rule",
+          rows: [
+            { label: "Its id", value: x.id, opens: me },
+            ...(more(r.folder)?.labels ?? []).map((l) => ({ ...l, opens: me })),
+            { label: "With no signed line", value: x.floor === "ask" ? "It asks about every case." : "It adds nothing.", opens: me },
+            { label: "The way out", value: x.wayOut ?? "None", opens: x.wayOut ? optionRef(r.folder, x.wayOut) : me },
+            { label: "Only asks", value: x.askOnly.length ? x.askOnly.join(", ") : "None", opens: me },
+            { label: "Can be undone", value: yesNo(x.undo), opens: me },
+            { label: "Reaches outside the app", value: yesNo(x.outsideEffect), opens: me },
+            { label: "Drafted by", value: x.draftedBy, opens: me },
+            { label: "Accepted by", value: x.acceptedBy ?? "No one yet", opens: me },
+            { label: "Accepted at", value: x.acceptedAt ?? "Not yet", opens: me },
+          ],
+        },
+      ],
+      actions: [],
+      evidence: [fromFile(r.file)],
+    };
+  };
+
+  const option = (r: ReadRule, id: string): EntityView | null => {
+    if (!("rule" in r)) return null;
+    const o = r.rule.options.find((x) => x.id === id);
+    if (!o) return null;
+    const me = optionRef(r.folder, o.id);
+    return {
+      ref: me,
+      title: o.id,
+      crumb: [RULES_LIST, ruleRef(r)],
+      badges: [...(r.rule.wayOut === o.id ? [{ label: "The way out" }] : []), ...(r.rule.askOnly.includes(o.id) ? [{ label: "Only asks" }] : [])],
+      sections: [
+        {
+          rows: [
+            { label: "Its sentence", value: o.sentence, opens: me },
+            { label: "In the rule", value: r.rule.question, opens: ruleRef(r) },
+          ],
+        },
+      ],
+      actions: [],
+      evidence: [fromFile(r.file)],
+    };
+  };
+
+  /** The view for a pointer, or null when Rules has nothing by that name. */
+  return (p: Pointer): EntityView | null => {
+    if (p.app !== APP) return null;
+    if (p.type === "rules" && p.id === RULES_LIST.id) return list();
+    if (p.type === "rule") {
+      const r = read.find((x) => x.folder === p.id);
+      return r ? rule(r) : null;
+    }
+    if (p.type === "rule-option") {
+      const cut = p.id.indexOf("/");
+      const r = cut > 0 ? read.find((x) => x.folder === p.id.slice(0, cut)) : undefined;
+      return r ? option(r, p.id.slice(cut + 1)) : null;
+    }
+    return null;
+  };
+}

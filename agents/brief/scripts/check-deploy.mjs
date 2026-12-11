@@ -1,0 +1,89 @@
+// What a stranger gets from a deployed Lines, signed out: every door is shut, and no model is called. Run it whenever
+// you deploy. Add --try-on only if you turned the Try box on: without it, a Try box that is on fails.
+//
+//   node agents/brief/scripts/check-deploy.mjs <the app's address> [--try-on]
+import { fileURLToPath } from "node:url";
+
+/** A page on no site Lines knows. Each door is tried as that page would try it. */
+export const STRANGER = "https://a-stranger.example";
+
+const session = "/eve/v1/session";
+const shut = [401, 403];
+const gone = [404, 405, 410];
+/** Each door, what is sent to it, and the answers that refuse. Every one comes before any model. */
+export const DOORS = [
+  { name: "The chat, from a browser", path: session, body: { message: "hello" }, refuses: shut },
+  { name: "A browser asking if it may chat", path: session, method: "OPTIONS", refuses: [...shut, ...gone] },
+  { name: "A chat someone else began", path: `${session}/made-up`, body: { message: "hello" }, refuses: shut },
+  ...["cancel", "clear", "compact", "end", "reset"].map((act) => ({ name: `Its ${act}`, path: `${session}/made-up/${act}`, body: {}, refuses: shut })),
+  ...["stubs", "stream", "descendants/stream", "subagents/made-up/made-up/stream"].map((part) => ({ name: `Its ${part}`, path: `${session}/made-up/${part}`, method: "GET", refuses: shut })),
+  { name: "The agent's own description", path: "/eve/v1/info", method: "GET", refuses: shut },
+  ...["GET", "POST"].flatMap((method) => [
+    { name: `A sign-in answer no one waits for, by ${method}`, path: "/eve/v1/connections/made-up/callback/made-up", method, refuses: gone },
+    { name: `A sign-in attempt no one made, by ${method}`, path: "/eve/v1/connections/made-up/callback/made-up/made-up", method, refuses: gone },
+    { name: `A hook no one waits for, by ${method}`, path: "/.well-known/workflow/v1/webhook/made-up", method, refuses: gone },
+  ]),
+  { name: "An answer no one waits for", path: "/eve/v1/callback/made-up", body: {}, refuses: gone },
+  { name: "The app's own work queue", path: "/.well-known/workflow/v1/flow", body: {}, refuses: [400, ...shut, ...gone] },
+  { name: "The spike's way to run a tool", path: "/eve/v1/spike/invoke", body: { tool: "decide_issue", input: { subject: "made-up/sandbox#1", title: "x", body: "x" } }, refuses: [404] },
+  { name: "The dev server's way to run the morning Brief", path: "/eve/v1/dev/schedules/morning-brief", body: {}, refuses: gone },
+  { name: "The dev server's way to change the app", path: "/eve/v1/dev/runtime-artifacts/rebuild", body: {}, refuses: gone },
+  // 404 while the Try box is off, as it is unless its admin turned it on. While it is on, each visitor's try spends the
+  // admin's own key, and a page on another site gets a 403. Neither asks a model.
+  { name: "A try, from a page on another site", path: "/eve/v1/try", body: { title: "x", body: "x" }, refuses: [404], whileOn: [403] },
+  { name: "That page asking if it may try", path: "/eve/v1/try", method: "OPTIONS", refuses: [404], whileOn: [403] },
+  // The hosted workbench. Its sign-in is 404 while it is not set up.
+  ...["rules", "race"].flatMap((part) => [
+    { name: `The workbench's ${part}, with no sign-in`, path: `/eve/v1/lines/${part}`, method: "GET", refuses: shut },
+    { name: `A press on its ${part}, from a page on another site`, path: `/eve/v1/lines/${part}`, body: { do: "off", rule: "made-up" }, refuses: shut },
+  ]),
+  { name: "A sign-out, from a page on another site", path: "/eve/v1/lines/sign-out", body: {}, refuses: [403] },
+  { name: "A sign-in, begun by a page on another site", path: "/eve/v1/lines/sign-in", method: "GET", refuses: [403, 404] },
+  { name: "A sign-in no one began", path: "/eve/v1/lines/auth/callback/github?code=made-up&state=made-up", method: "GET", refuses: [302, 404, 429] },
+  { name: "The page for one not let in", path: "/eve/v1/lines/refused", method: "GET", refuses: [400, 403] },
+  { name: "A name for one who is not signed in", path: "/eve/v1/lines/who", method: "GET", refuses: [200], says: (text) => JSON.parse(text).handle === null },
+  { name: "Slack's address, with no signature", path: "/eve/v1/slack", body: { type: "url_verification", challenge: "x" }, refuses: shut },
+];
+
+/** What anyone may read: the page that says the app is up, and its health. */
+export const OPEN = ["/", "/eve/v1/health"];
+
+/** `tryOn` is true for a deploy whose admin set LINES_TRY to 1. */
+export async function checkDeploy(base, send = fetch, { tryOn = false } = {}) {
+  const results = [];
+  // A site that is not up refuses everything too, so it must be up first.
+  const health = await send(`${base}/eve/v1/health`, { redirect: "manual" });
+  results.push({ name: "It is up", status: health.status, ok: health.status === 200 });
+  for (const { name, path, method = "POST", body, refuses, whileOn, says } of DOORS) {
+    const headers = { origin: STRANGER, "sec-fetch-site": "cross-site", "sec-fetch-mode": "cors", ...(method === "POST" ? { "content-type": "application/json" } : {}), ...(method === "OPTIONS" ? { "access-control-request-method": "POST", "access-control-request-headers": "content-type" } : {}) };
+    const response = await send(`${base}${path}`, { method, redirect: "manual", headers, ...(method === "POST" ? { body: JSON.stringify(body ?? {}) } : {}) });
+    const text = method === "GET" && says === undefined ? (await response.body?.cancel(), "") : await response.text();
+    let safe = ((tryOn ? whileOn : undefined) ?? refuses).includes(response.status);
+    try {
+      safe &&= says === undefined || says(text);
+    } catch {
+      safe = false;
+    }
+    // No answer may say that page is welcome to read it, sign it in, or send it anywhere but GitHub or here.
+    const to = response.headers.get("location");
+    const sentAway = to !== null && !["https://github.com", new URL(base).origin].includes(new URL(to, base).origin);
+    const welcome = response.headers.get("access-control-allow-origin") !== null || /session_token=[^;]/.test(response.headers.get("set-cookie") ?? "");
+    results.push({ name: `${name} is refused`, status: response.status, ok: safe && !welcome && !sentAway });
+  }
+  return results;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const [address, ...flags] = process.argv.slice(2);
+  const base = URL.parse(address ?? "")?.origin;
+  if (base === undefined) {
+    console.error("Once it is deployed, say where: node agents/brief/scripts/check-deploy.mjs <the app's address>");
+    process.exitCode = 1;
+  } else {
+    const results = await checkDeploy(base, fetch, { tryOn: flags.includes("--try-on") });
+    for (const r of results) console.log(`${r.ok ? "PASS" : "FAIL"}  ${r.name}  (HTTP ${r.status})`);
+    const passed = results.filter((r) => r.ok).length;
+    console.log(`\n${passed} of ${results.length} checks passed.`);
+    process.exitCode = passed === results.length ? 0 : 1;
+  }
+}

@@ -1,0 +1,84 @@
+// The export: a SKILL.md and a ready-made eve mount beside each accepted rule's rule.json. They name the rule and
+// nothing it says, so a word changed in rule.json, or a line signed, never leaves them stale.
+//
+//   node agents/brief/scripts/export-rules.mjs
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const RULES = resolve(dirname(fileURLToPath(import.meta.url)), "../../../rules");
+
+export const skill = (id) => `---
+name: lines-${id}
+description: Mount the Lines decision rule "${id}" in an eve agent. A person gets the rule's question, and your own code acts on the answer. Use it when adding this rule to an agent.
+---
+
+# Mount the rule: ${id}
+
+This folder is one **decision rule**: one question, with fixed options. Read \`rule.json\` first. It holds the question, the options, and a sentence for each.
+
+Mounted in an eve agent, the rule becomes one tool, \`${id.replace(/-/g, "_")}__decide\`. The agent hands it something to decide about. A person gets the question, wherever the agent talks to people. Then your own function gets the answer.
+
+## Before you start
+
+- You need an eve agent: a folder named \`agent\`, and \`eve\` in its \`package.json\`. Node 24 or later.
+- \`@eve-lines/eve\` is **not on npm yet**. If step 1 fails, stop and say so.
+
+## Steps
+
+1. Run \`pnpm add @eve-lines/eve\`, or the same with the project's own package manager.
+2. Copy \`rule.json\` to \`agent/lib/rules/${id}/rule.json\`. Change none of its words.
+3. Copy \`eve/${id.replace(/-/g, "_")}.ts\` to \`agent/extensions/${id.replace(/-/g, "_")}.ts\`.
+4. In that file, fill in \`act\`. It runs once a person has answered. \`about\` is what the agent asked about, and \`pick\` is the option's id. Ask the person what a pick should do, unless it is plain. It may run twice if it fails part way, so make it safe to repeat.
+5. In the agent's instructions, add one line that says when to call the tool. Pass the title and body exactly as they came.
+6. Run \`pnpm exec eve build\`. Then start \`eve dev\`, have the agent decide one thing, answer the question, and check that \`act\` ran.
+
+## What must stay true
+
+- **The agent's own model never picks.** Do not list the options in its instructions, ask it what it would choose, or let it call \`act\`. The tool tells it only whether something was done.
+- **No model writes the words.** The question and the sentences come from \`rule.json\`, as a person wrote them.
+- **Nothing acts without a person's yes.**
+
+## If there is a lines.json here
+
+Its owner signed it. It names one decision model, and the score above which the rule leads with that model's pick. A person still says yes.
+
+- It was measured on its owner's cases. **Do not use it on other work:** leave it out, and the rule asks with every option. A rule whose \`floor\` is \`skip\` then asks nothing at all.
+- To use it, copy it beside \`rule.json\`, and take the comment marks off two lines in the mount. The agent needs access to Vercel's AI Gateway.
+- If it says \`"zeroDataRetention": false\`, that model keeps what it is sent. Say so to the person, in those words, and get a yes first.
+- Never write one or change one. Only its owner signs.
+`;
+
+export const mount = (id) => `// The rule "${id}", mounted in an eve agent. Copy this to agent/extensions/${id.replace(/-/g, "_")}.ts. SKILL.md, in the rule's folder, says the rest.
+import lines from "@eve-lines/eve";
+
+import rule from "../lib/rules/${id}/rule.json" with { type: "json" };
+// import signed from "../lib/rules/${id}/lines.json" with { type: "json" };
+
+export default lines({
+  rule,
+  // lines: signed,
+  async act({ about, pick }) {
+    // Your code goes here: what a yes to \`pick\` does to \`about\`.
+    throw new Error(\`Nothing is set up yet to do "\${pick}" for \${about}.\`);
+  },
+});
+`;
+
+/** Each accepted rule's folder, with the files the export puts in it. */
+export function exported(rules = RULES) {
+  return readdirSync(rules, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && existsSync(join(rules, d.name, "rule.json")))
+    .filter((d) => JSON.parse(readFileSync(join(rules, d.name, "rule.json"), "utf8")).acceptedBy !== null)
+    .map(({ name }) => ({ id: name, files: { "SKILL.md": skill(name), [`eve/${name.replace(/-/g, "_")}.ts`]: mount(name) } }));
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  for (const { id, files } of exported()) {
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(RULES, id, file)), { recursive: true });
+      writeFileSync(join(RULES, id, file), text);
+    }
+    console.log(`rules/${id}: ${Object.keys(files).join(", ")}`);
+  }
+}

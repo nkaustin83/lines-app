@@ -1,0 +1,134 @@
+// The hosted workbench's side in the page: what it asks this Lines' server, and what it tells the admin. The server is made up.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { wordsFingerprint } from "@eve-lines/shapes";
+import { emptyRule } from "../drafts/rule-draft.ts";
+import { RULES } from "../../server/hosted.ts";
+import { RACE } from "../../server/race.ts";
+import { ROUTES } from "../../server/sign-in.ts";
+import { type Host, Refused } from "../ruleset/place.ts";
+import { AT, hostedPlace, whoIsIn } from "./hosted-place.ts";
+
+const rule = { ...emptyRule("A test"), id: "stale", question: "Is it stale?", options: [{ id: "a", sentence: "A." }, { id: "b", sentence: "B." }] };
+const labels = { project: "shop", workflow: "orders", type: "flag", tags: [] };
+const pressed = { id: "stale", state: "accepted", words: `sha256:${"a".repeat(64)}`, rule } as const;
+const URL_ = "https://github.com/ana/lines/commit/new";
+const tags = (host: Host) => host.line(null).bar?.map((t) => t.words);
+const setUp = (how: { at?: string; runs?: string; via?: "commit" | "pr"; status?: number; body?: unknown; running?: () => string; breaks?: boolean; out?: number } = {}) => {
+  const asked: { path: string; method: string; body: unknown }[] = [];
+  const went: string[] = [];
+  const waits: ((v: void) => void)[] = [];
+  const get = (async (path: string, init: RequestInit = {}) => {
+    asked.push({ path, method: init.method ?? "GET", body: init.body ? JSON.parse(String(init.body)) : undefined });
+    if (how.breaks) throw new TypeError("offline");
+    if (path === AT.out) return new Response(null, { status: how.out ?? 204 });
+    if (path === AT.who) return Response.json({ setUp: true, handle: "ana", running: how.running?.() ?? "old" });
+    if (how.status) return Response.json(how.body ?? {}, { status: how.status });
+    return Response.json(init.method === "POST" ? { at: "new", url: URL_, via: how.via ?? "commit" } : { files: { "rules/a.json": "{}" }, at: how.at ?? "x", repo: "ana/lines", branch: "main", via: how.via ?? "commit" });
+  }) as typeof fetch;
+  const host = hostedPlace({ handle: "ana", fetch: get, go: (to) => went.push(to), running: how.runs ?? null, wait: () => new Promise((r) => waits.push(r)) });
+  let heard = 0;
+  host.listen?.(() => heard++);
+  const look = async () => { waits.shift()?.(); for (let i = 0; i < 10; i++) await Promise.resolve(); await new Promise((r) => setImmediate(r)); };
+  return { host, asked, went, look, heard: () => heard, waiting: () => waits.length };
+};
+
+test("the page and the server name the same routes", () => {
+  assert.deepEqual(AT, { rules: RULES, race: RACE, who: ROUTES.who, in: ROUTES.in, another: `${ROUTES.in}?another`, out: ROUTES.out });
+});
+
+test("it reads the rules from the server, and says who is signed in and where a change goes", async () => {
+  const { host } = setUp();
+  assert.deepEqual(host.line(null), { says: "", press: "Sign out", bar: [{ about: "Signed in as", words: "ana" }] });
+  assert.deepEqual(await host.place.read(), { files: { "rules/a.json": "{}" }, answers: null });
+  assert.deepEqual(tags(host), ["ana", "ana/lines", "main"]);
+  assert.deepEqual(host.line("GitHub said no.").says, "GitHub said no.");
+  // The commit on the branch is the one running.
+  const live = setUp({ at: "old", runs: "old" });
+  await live.host.place.read();
+  assert.deepEqual(tags(live.host), ["ana", "ana/lines", "main", "Live"]);
+});
+
+test("each press asks for what it is, and names no one and no time", async () => {
+  const { host, asked } = setUp();
+  await host.place.read();
+  assert.equal(await host.place.convert({ rule, labels }, "now"), `stale is in Rules, accepted, and saved in ana/lines on GitHub. ${URL_}`);
+  for (const what of ["off", "on", "reopen", "undo", "delete"] as const) assert.match(await host.place.press(pressed, what, "now"), /^stale.* https:\/\/github\.com\/ana\/lines\/commit\/new$/);
+  assert.deepEqual(asked.filter((a) => a.method === "POST").map((a) => a.body), [
+    { do: "convert", rule, labels: { kind: "lines-rule-labels", version: 1, ...labels } },
+    { do: "off", rule: "stale" },
+    { do: "on", rule: "stale" },
+    { do: "reopen", rule: "stale" },
+    { do: "undo", rule: "stale", words: await wordsFingerprint(rule) },
+    { do: "delete", rule: "stale", words: await wordsFingerprint(rule) },
+  ]);
+});
+
+test("a commit's deploy is watched until it is the one running, and said", async () => {
+  let running = "old";
+  const { host, look, heard } = setUp({ running: () => running });
+  await host.place.press(pressed, "off", "now");
+  assert.equal(tags(host)?.at(-1), "Deploying");
+  await look();
+  assert.equal(tags(host)?.at(-1), "Deploying");
+  const before = heard();
+  running = "new";
+  await look();
+  assert.equal(tags(host)?.at(-1), "Live");
+  assert.ok(heard() > before, "the page is told");
+});
+
+test("a deploy that never comes stops being watched, and says where to look", async () => {
+  const { host, look, waiting } = setUp();
+  await host.place.press(pressed, "off", "now");
+  for (let i = 0; i < 40; i++) await look();
+  assert.equal(waiting(), 0);
+  assert.equal(tags(host)?.at(-1), "Not live yet");
+  assert.match(host.line(null).bar?.at(-1)?.about ?? "", /Look on Vercel/);
+});
+
+test("with pull requests, a press says it counts once merged, watches no deploy, and the draft is kept", async () => {
+  const { host, waiting } = setUp({ via: "pr" });
+  assert.equal(host.place.waits?.(), false);
+  await host.place.read();
+  assert.equal(host.place.waits?.(), true);
+  assert.equal(await host.place.convert({ rule, labels }, "now"), `Your press for stale is in a pull request: ${URL_} . It counts once that is merged, and not squashed.`);
+  assert.equal(waiting(), 0);
+  assert.deepEqual(tags(host), ["ana", "ana/lines", "main", "by pull request"]);
+});
+
+test("a refusal is the server's own words, and any other failure never says that nothing changed", async () => {
+  for (const status of [400, 401, 403, 409]) {
+    const { host } = setUp({ status, body: { why: "Only the owner's yes counts. Nothing changed." } });
+    await assert.rejects(host.place.press(pressed, "off", "now"), (e) => e instanceof Refused && e.message === "Only the owner's yes counts.", String(status));
+  }
+  for (const how of [{ status: 502, body: { why: "GitHub could not do that." } }, { status: 500 }, { breaks: true }]) {
+    await assert.rejects(setUp(how).host.place.press(pressed, "off", "now"), (e) => e instanceof Error && !(e instanceof Refused) && !/Nothing changed/.test(e.message));
+  }
+});
+
+test("a sign-in that ended says so, and its press goes to sign in again", async () => {
+  const { host, went, asked } = setUp({ status: 401, body: { why: "Sign in first." } });
+  await assert.rejects(host.place.read());
+  assert.equal(host.line("x").press, "Sign in");
+  await host.pressed();
+  assert.deepEqual([went, asked.some((a) => a.path === AT.out)], [[AT.in], false]);
+});
+
+test("Sign out signs out, and one that failed never shows as done", async () => {
+  const good = setUp();
+  await good.host.pressed();
+  assert.deepEqual([good.went, good.asked], [["/"], [{ path: AT.out, method: "POST", body: undefined }]]);
+  for (const how of [{ out: 403 }, { breaks: true }]) {
+    const bad = setUp(how);
+    await assert.rejects(bad.host.pressed(), /still be signed in/);
+    assert.deepEqual(bad.went, []);
+  }
+});
+
+test("who is in: no answer, or one that is not an answer, is no one", async () => {
+  const of = (res: () => Response | Promise<Response>) => whoIsIn((async () => res()) as typeof fetch);
+  assert.deepEqual(await of(() => Response.json({ setUp: true, handle: "ana" })), { setUp: true, handle: "ana" });
+  for (const bad of [() => Response.json({ handle: "ana" }, { status: 500 }), () => new Response("<html>"), () => Promise.reject(new Error("offline")), () => Response.json({ handle: 5 })]) assert.equal((await of(bad)).handle, null);
+});

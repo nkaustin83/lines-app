@@ -1,0 +1,25 @@
+// The mount's kit of checks, its half for a page, by the base's 0.5.0 note. Playwright starts the workbench's own dev
+// server, where the base's door for a planted failure is wired, and runs browser/kit.spec.ts against it, in the machine's
+// own Chrome, as WX's own checks do, so no browser is downloaded.
+// The port is LINES_KIT_PORT, which scripts/workbench-checks.mjs picks free, so two checkouts can run their checks at once.
+import { defineConfig, devices } from "@playwright/test";
+
+const port = Number(process.env["LINES_KIT_PORT"] ?? 4331);
+
+export default defineConfig({
+  testDir: "browser",
+  outputDir: "test-results/out",
+  fullyParallel: true,
+  forbidOnly: true,
+  retries: 0,
+  reporter: [["list"], ["json", { outputFile: "test-results/kit.json" }]],
+  use: { baseURL: `http://localhost:${port}`, trace: "off" },
+  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"], channel: "chrome" } }],
+  webServer: {
+    // Its own port, so a person's own dev server may run beside it: Vite refuses a second dev server without --bypass-lock.
+    command: `pnpm exec vite --port ${port} --strictPort --bypass-lock`,
+    url: `http://localhost:${port}/`,
+    reuseExistingServer: false,
+    timeout: 120_000,
+  },
+});

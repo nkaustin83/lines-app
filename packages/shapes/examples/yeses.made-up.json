@@ -1,0 +1,57 @@
+{
+  "kind": "lines-yeses",
+  "version": 1,
+  "yeses": [
+    {
+      "kind": "accept",
+      "rule": "made-up-size",
+      "by": "made-up-person",
+      "at": "2026-12-09T09:00:00-06:00",
+      "words": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "kind": "sign",
+      "rule": "made-up-size",
+      "by": "made-up-person",
+      "at": "2026-12-09T10:00:00-06:00",
+      "line": {
+        "model": "made-up-vendor/made-up-model-1",
+        "call": 0.9,
+        "file": 0.97,
+        "words": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "kind": "off",
+      "rule": "made-up-size",
+      "by": "made-up-person",
+      "at": "2026-12-09T11:00:00-06:00"
+    },
+    {
+      "kind": "on",
+      "rule": "made-up-size",
+      "by": "made-up-person",
+      "at": "2026-12-09T12:00:00-06:00"
+    },
+    {
+      "kind": "reopen",
+      "rule": "made-up-size",
+      "by": "made-up-person",
+      "at": "2026-12-09T13:00:00-06:00"
+    },
+    {
+      "kind": "undo",
+      "rule": "made-up-size",
+      "by": "made-up-person",
+      "at": "2026-12-09T14:00:00-06:00",
+      "words": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "kind": "delete",
+      "rule": "made-up-size",
+      "by": "made-up-person",
+      "at": "2026-12-09T15:00:00-06:00",
+      "words": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ]
+}

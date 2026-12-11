@@ -1,0 +1,18 @@
+{
+  "id": "tkt_000000000000000000000001",
+  "decisionId": "dec_000000000000000000000001",
+  "rule": "made-up-size",
+  "subject": "made-up/repo#1",
+  "pick": "large",
+  "rank": 1,
+  "probability": 0.3,
+  "confidence": 0.9,
+  "band": "likely",
+  "floor": false,
+  "undo": true,
+  "outsideEffect": false,
+  "modelId": "made-up/decision-1",
+  "createdAt": "2026-12-08T20:00:00.000Z",
+  "state": "open",
+  "madeUp": true
+}

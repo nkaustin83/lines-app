@@ -1,0 +1,62 @@
+{
+  "kind": "lines-rule",
+  "version": 1,
+  "id": "area",
+  "question": "Pick the part of eve this GitHub issue is about. Pick another-area only when no named area fits.",
+  "options": [
+    {
+      "id": "core",
+      "sentence": "The runtime itself: sessions, turns, the agent loop, and its speed, limits, and storage."
+    },
+    {
+      "id": "build",
+      "sentence": "Building, bundling, or deploying an agent, and eve dev's snapshots and watchers."
+    },
+    {
+      "id": "tools",
+      "sentence": "Defining or running tools, a tool's approval settings included."
+    },
+    {
+      "id": "api",
+      "sentence": "The public API or the TypeScript surface, connections defined in code included."
+    },
+    {
+      "id": "hitl",
+      "sentence": "Asking a person: approvals, questions, and sign-in prompts."
+    },
+    {
+      "id": "sandbox",
+      "sentence": "Sandboxes, and running code in them."
+    },
+    {
+      "id": "subagents",
+      "sentence": "Subagents, and handing work to them."
+    },
+    {
+      "id": "channels",
+      "sentence": "Channels such as Slack, the web, or MCP."
+    },
+    {
+      "id": "setup",
+      "sentence": "Installing eve, or starting or setting up a project, with the CLI's setup commands."
+    },
+    {
+      "id": "client",
+      "sentence": "The client SDK and the frontend hooks."
+    },
+    {
+      "id": "another-area",
+      "sentence": "Some other part of eve: connections, evals, skills, schedules, hooks, the CLI, security, speed, or agent runs."
+    }
+  ],
+  "wayOut": "another-area",
+  "floor": "ask",
+  "undo": true,
+  "outsideEffect": false,
+  "askOnly": [
+    "another-area"
+  ],
+  "draftedBy": "Claude, in the Lines engine lane",
+  "acceptedBy": "nkaustin83",
+  "acceptedAt": "2026-12-09T15:36:02-06:00"
+}

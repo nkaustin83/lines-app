@@ -1,0 +1,29 @@
+{
+  "name": "@eve-lines/race",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Race decision models on an accepted rule's labeled cases: what it costs, how often each is right, and the two lines it would propose.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./run": "./src/shape.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "test": "node --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "@eve-lines/lane": "workspace:*",
+    "@eve-lines/shapes": "workspace:*",
+    "ai": "^7.1.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

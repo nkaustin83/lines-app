@@ -1,0 +1,11 @@
+packages:
+  - "packages/*"
+  - "agents/*"
+
+allowBuilds:
+  esbuild: true
+  sharp: false
+
+ignoredOptionalDependencies:
+  - "@mongodb-js/zstd"
+  - "node-liblzma"

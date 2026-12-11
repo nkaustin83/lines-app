@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "madeUp": true,
+  "lines": [
+    {
+      "rule": "made-up-size",
+      "model": "made-up-vendor/made-up-model-1",
+      "file": 0.97,
+      "call": 0.9,
+      "zeroDataRetention": true,
+      "signedBy": "made-up-person",
+      "signedAt": "2026-12-09T20:00:00.000Z",
+      "evidence": {
+        "model": "made-up-vendor/made-up-model-1",
+        "questionFingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "cases": 500,
+        "rightRate": 0.91,
+        "aboveCall": { "cases": 140, "right": 133 },
+        "aboveFile": { "cases": 110, "right": 108 },
+        "askedWith": [],
+        "report": "made up: no report",
+        "measuredAt": "2026-12-09T19:00:00.000Z"
+      }
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "name": "@eve-lines/brief",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The proof agent: a morning Brief of a repo's new issues, in Slack.",
+  "license": "MIT",
+  "type": "module",
+  "imports": {
+    "#*": "./agent/*",
+    "#evals/*": "./evals/*"
+  },
+  "scripts": {
+    "build": "eve build",
+    "deploy": "eve deploy",
+    "dev": "eve dev",
+    "eval": "eve eval",
+    "start": "eve start",
+    "typecheck": "tsc",
+    "test": "node --test \"test/*.test.ts\"",
+    "cards": "node scripts/show-cards.mjs",
+    "prove": "node --no-deprecation scripts/prove-guard.mjs && node --no-deprecation scripts/prove-brief.mjs && node --no-deprecation scripts/prove-try.mjs && node --no-deprecation scripts/prove-deploy.mjs",
+    "prove:mount": "node --no-deprecation scripts/prove-mount.mjs",
+    "log": "node scripts/log.mjs"
+  },
+  "dependencies": {
+    "@eve-lines/lane": "workspace:*",
+    "@eve-lines/race": "workspace:*",
+    "@eve-lines/rules": "workspace:*",
+    "@eve-lines/shapes": "workspace:*",
+    "@neondatabase/serverless": "1.2.2",
+    "@vercel/connect": "2.9.2",
+    "ai": "^7.1.1",
+    "better-auth": "1.7.30",
+    "eve": "1.10.0",
+    "pg": "8.23.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/pg": "8.23.1",
+    "just-bash": "^3.6.2",
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
