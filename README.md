@@ -146,9 +146,9 @@ Your agent gets one tool. A person gets the question, and your function gets the
 |---|---|
 | Rules: write, accept, pause, undo, delete | Works |
 | Cases, the race, and signing, from the command line | Works |
-| The Brief, its taps, Undo, and the stop at 3 undos | Works on a stand-in Slack and GitHub. Not yet run on real ones |
+| The Brief, its taps, Undo, and the stop at 3 undos | Runs on a real Slack and GitHub: it labels by itself on signed lines, and a tap labels. Undo, and the stop at 3, are tested on stand-ins, and not yet on real ones |
 | Connecting Slack from one link | Tested without Slack. Not yet run on a real one |
-| Postgres | Tested with Neon's driver and the standard one, on a Postgres inside the tests |
+| Postgres | Runs on Neon. Tested with Neon's driver and the standard one, on a Postgres inside the tests |
 | Export: a rule's folder, with its mount | Works from packed files. Not on npm |
 | The workbench, on your own machine | Works |
 | The workbench, on the web | Runs on Vercel, and its admin has signed in. Its yes is tested with a stand-in GitHub, and not yet on the real one |

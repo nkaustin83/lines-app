@@ -18,7 +18,7 @@ export function mayApply(principalId: string, owner: string | undefined): TapVer
 export const ONLY_OWNER_TALKS = "Only the owner can talk to Lines. Nothing was done.";
 
 /**
- * What a mention gets. Nate's pick, Dec 9: "Only me, by mention in lines-brief". The owner, there, may talk. Anyone
+ * What a mention gets: only the owner talks to Lines, by a mention in the Brief's channel. The owner, there, may talk. Anyone
  * else there gets a short no. Anywhere else, a bot, or no one known: silence.
  */
 export function answerMention(m: {
