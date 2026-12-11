@@ -8,7 +8,7 @@ import { cpSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { checkDeploy, DOORS, OPEN, STRANGER } from "./check-deploy.mjs";
-import { agentDir, check, finish, freePort, reached, seedCatalog, wait, watcher, work } from "./harness.mjs";
+import { agentDir, check, finish, freePort, reached, seedCatalog, tried, wait, watcher, work } from "./harness.mjs";
 import { postgresHere } from "./postgres-here.mjs";
 
 const SITE = "https://a-listed-site.example";
@@ -28,8 +28,8 @@ for (const file of readdirSync(join(built, "server"), { recursive: true, encodin
 const fits = (route, path) => new RegExp(`^${route.replace(/[.]/g, "\\.").replace(/:[A-Za-z]+/g, "[^/]+")}$`).test(path);
 // A door that fits two routes counts for the one that names it most closely.
 const closest = (path) => [...routes].filter((route) => fits(route, path)).toSorted((a, b) => a.split(":").length - b.split(":").length)[0];
-const tried = new Set([...DOORS.map((d) => d.path.split("?")[0]), ...OPEN].map(closest));
-const untried = [...routes].filter((route) => !tried.has(route));
+const doors = new Set([...DOORS.map((d) => d.path.split("?")[0]), ...OPEN].map(closest));
+const untried = [...routes].filter((route) => !doors.has(route));
 check("Every route in the build is tried", routes.size > 10 && untried.length === 0, untried.length > 0 ? `not tried: ${untried.join(", ")}` : `${routes.size} routes`);
 
 async function asProduction(name, extra, run, start = [join(built, "server", "index.mjs")]) {
@@ -43,7 +43,7 @@ async function asProduction(name, extra, run, start = [join(built, "server", "in
       if ((await fetch(`${base}/eve/v1/health`).catch(() => null)) !== null) break;
       if (Date.now() > end || app.exitCode !== null) throw new Error("the built app did not start");
     }
-    await run(base, () => reached(watch));
+    await run(base, () => reached(watch), () => tried(watch));
   } finally {
     app.kill();
   }
@@ -83,8 +83,8 @@ const postgres = await postgresHere();
 for (const statement of readFileSync(join(agentDir, "tables.sql"), "utf8").replace(/^--.*$/gm, "").split(";")) if (statement.trim() !== "") await postgres.db.query(statement);
 
 // The workbench's sign-in, set up with made-up keys and a database. No one can get past GitHub, which is never reached.
-const SIGN_IN = { DATABASE_URL: postgres.url, BETTER_AUTH_SECRET: "made-up-and-longer-than-32-characters", LINES_GITHUB_CLIENT_ID: "made-up-id", LINES_GITHUB_CLIENT_SECRET: "made-up", LINES_ADMINS: "made-up-admin:1234", LINES_RULES_REPO: "made-up/sandbox", LINES_RULES_BRANCH: "main" };
-await asProduction("with-sign-in", SIGN_IN, async (base, out) => {
+const SIGN_IN = { AI_GATEWAY_API_KEY: "made-up", DATABASE_URL: postgres.url, BETTER_AUTH_SECRET: "made-up-and-longer-than-32-characters", LINES_GITHUB_CLIENT_ID: "made-up-id", LINES_GITHUB_CLIENT_SECRET: "made-up", LINES_ADMINS: "made-up-admin:1234", LINES_RULES_REPO: "made-up/sandbox", LINES_RULES_BRANCH: "main" };
+await asProduction("with-sign-in", SIGN_IN, async (base, out, calls) => {
   stranger(await checkDeploy(base));
   const at = `${base}/eve/v1/lines`;
   const go = await fetch(`${at}/sign-in`, { redirect: "manual" });
@@ -92,15 +92,15 @@ await asProduction("with-sign-in", SIGN_IN, async (base, out) => {
   check("Signing in goes to GitHub, and nowhere else", go.status === 302 && to?.origin + to?.pathname === "https://github.com/login/oauth/authorize" && to.searchParams.get("client_id") === "made-up-id" && to.searchParams.get("redirect_uri") === `${at}/auth/callback/github`, `HTTP ${go.status}`);
   const own = (part, cookie) => fetch(`${at}/${part}`, { method: "POST", headers: { origin: base, "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: JSON.stringify({ do: "off", rule: "made-up" }) });
   check("A press from its own page needs a sign-in", (await own("rules")).status === 401 && (await own("race")).status === 401);
-  // A session in the database, for one who is no longer an admin, and a cookie no secret made.
+  // A session in the database, for one whose account waits for the owner's yes, and a cookie no secret made.
   await postgres.db.query(`insert into lines_user ("id", "name", "email", "emailVerified", "login", "githubId") values ('u', 'made-up', 'made-up@example.com', true, 'made-up-other', '5')`);
   await postgres.db.query(`insert into lines_session ("id", "expiresAt", "token", "updatedAt", "userId") values ('s', now() + interval '1 hour', 'made-up-token', now(), 'u')`);
   const signedWith = (secret, token) => `lines.session_token=${encodeURIComponent(`${token}.${createHmac("sha256", secret).update(token).digest("base64")}`)}`;
   const named = async (cookie) => (await (await fetch(`${at}/who`, { headers: { cookie } })).json()).handle;
   const forged = signedWith("not-the-secret-and-longer-than-32-characters", "made-up-token");
   check("and a sign-in someone made up is none", (await named(forged)) === null && (await own("rules", forged)).status === 401);
-  // A race, pressed every way a page can: by a visitor, by a cookie no secret made, and by someone GitHub knows who is
-  // not on the list.
+  // A race, pressed every way a page can: by a visitor, by a cookie no secret made, and by someone GitHub knows whose
+  // account waits.
   const offList = signedWith(SIGN_IN.BETTER_AUTH_SECRET, "made-up-token");
   const press = (cookie, body, from = base) => fetch(`${at}/race`, { method: "POST", headers: { origin: from, "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: JSON.stringify({ rule: "type", models: ["made-up/model-1"], from: "issues", ...body }) });
   const pressed = [];
@@ -109,7 +109,16 @@ await asProduction("with-sign-in", SIGN_IN, async (base, out) => {
     pressed.push((await fetch(`${at}/race`, { headers: cookie ? { cookie } : {} })).status);
   }
   const begun = async () => (await postgres.db.query("select id from lines_races")).rows.length;
-  check("A visitor, and a login not on the list, start no race and see none", pressed.length === 15 && pressed.every((status) => status === 401) && (await begun()) === 0 && (await named(offList)) === null, pressed.join(" "));
+  check("A visitor, a made-up sign-in, and an account that waits start no race and see none", pressed.length === 15 && pressed.slice(0, 10).every((status) => status === 401) && pressed.slice(10).every((status) => status === 403) && (await begun()) === 0 && (await named(offList)) === "made-up-other", pressed.join(" "));
+  const people = [(await fetch(`${at}/people`, { headers: { cookie: offList } })).status, (await fetch(`${at}/people`, { method: "POST", headers: { origin: base, "content-type": "application/json", cookie: offList }, body: JSON.stringify({ do: "admin", id: "u" }) })).status];
+  const { rows: still } = await postgres.db.query("select role from lines_user where id = 'u'");
+  check("and it cannot say yes to itself, or see who else has an account", people.join() === "403,403" && still[0]?.role == null, people.join(" "));
+  // The chat, asked the same three ways.
+  const chats = async () => (await postgres.db.query("select seq from lines_chats")).rows.length;
+  const ask = (cookie, from = base) => fetch(`${at}/chat`, { method: "POST", headers: { origin: from, "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: JSON.stringify({ turns: [{ by: "person", text: "made up" }], draft: null }) });
+  const turnedAway = [];
+  for (const cookie of ["", forged, offList]) turnedAway.push((await ask(cookie)).status, (await fetch(`${at}/chat`, { headers: cookie ? { cookie } : {} })).status);
+  check("A visitor, a made-up sign-in, and an account that waits start no chat", turnedAway.join() === "401,401,401,401,403,403" && (await chats()) === 0, turnedAway.join(" "));
   const who = await (await fetch(`${at}/who`)).text();
   check("It tells no one who the admins are", who === JSON.stringify({ setUp: true, handle: null }), who);
   check("and nothing left this machine", out().length === 0, out().join(", "));
@@ -128,6 +137,13 @@ await asProduction("with-sign-in", SIGN_IN, async (base, out) => {
   const said = await over.json();
   check("and past it nothing runs without one", over.status === 409 && said.needsYes === true && (await begun()) === 0, `HTTP ${over.status}`);
   check("nor from another site's page, nor once the session is over", (await press(admin, { do: "run", capUsd: 0.01, estimateUsd: 1 }, STRANGER)).status === 403 && (await named(signedWith(SIGN_IN.BETTER_AUTH_SECRET, "made-up-token-3"))) === null && (await begun()) === 0);
+  const chat = await (await fetch(`${at}/chat`, { headers: { cookie: admin } })).json();
+  check("An admin who is signed in may chat, up to 5 cents an ask", chat.can === true && chat.askCapUsd === 0.05 && chat.todayUsd === 0, JSON.stringify(chat));
+  check("and not from another site's page", (await ask(admin, STRANGER)).status === 403 && (await chats()) === 0);
+  const before = calls().length;
+  const answer = await ask(admin);
+  const went = calls().slice(before);
+  check("An ask goes to the Gateway, and to GitHub for the rules, and nowhere else", answer.status === 502 && went.includes("ai-gateway.vercel.sh") && went.every((host) => ["api.github.com", "ai-gateway.vercel.sh"].includes(host)) && (await chats()) === 1, `HTTP ${answer.status}, ${[...new Set(went)].join(", ")}`);
   let last = 0;
   for (let i = 0; i < 12; i += 1) last = (await fetch(`${at}/sign-in`, { redirect: "manual" })).status;
   check("Too many tries are turned away", last === 429, `HTTP ${last}`);

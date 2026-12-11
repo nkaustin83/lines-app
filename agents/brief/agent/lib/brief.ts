@@ -7,7 +7,7 @@ export type Block = Record<string, unknown>;
 /** Slack: "You can include up to 50 blocks in each message". https://docs.slack.dev/reference/block-kit/blocks/ */
 export const MAX_BLOCKS = 50;
 
-/** Blocks a Brief may need besides its cards: its head, a shut file line, Filed for you, the folded group and what is in it, what waits, and the end. */
+/** Blocks a Brief may need besides its cards: its head, a shut file line, what Lines put on, the folded group and what is in it, what waits, and the end. */
 const FRAME = 7;
 /** The most blocks one card takes: its words, and its buttons. */
 const CARD = 2;
@@ -24,6 +24,12 @@ export interface BriefItem {
   readonly labeled?: boolean;
   /** False for a rule that puts no label on an issue, such as a flag. It is told, and never asks. */
   readonly acts?: boolean;
+  /** The owner's signed line for the rule, as the Brief acts on it, or null when none is signed. */
+  readonly line?: { readonly call: number; readonly file: number | null } | null;
+  /** Of the app's last 20 filings for the rule, how many were taken back, as the undo guard counts them. */
+  readonly undos?: number;
+  /** True when the undo guard has shut the rule's file line. */
+  readonly shut?: boolean;
 }
 
 export interface BriefOptions {
@@ -101,51 +107,105 @@ function plain(text: string): Block {
 }
 
 function title(item: BriefItem): string {
-  return item.title === null ? "" : ` ${escape(item.title)}`;
+  return item.title === null ? "" : `, ${escape(item.title)}`;
 }
 
-/** A card that waits: what it leads with, up to three buttons, and every other option behind one list. */
-function openCard(item: BriefItem): Block[] {
+/** A score as a person reads it. */
+const percent = (share: number): string => `${Math.round(share * 100)}%`;
+
+/** The option and its one sentence, as the rule has it. */
+function meaning(item: BriefItem, pick: string): string {
+  const sentence = item.job.options[pick];
+  return sentence === undefined ? `*${pick}*` : `*${pick}*: ${escape(sentence)}`;
+}
+
+/** What Lines thinks, how sure it is, and why it asks: the owner's signed line puts a label on by itself only at its number. */
+function why(item: BriefItem, top: Ticket, shut: readonly string[]): string {
+  const rule = spoken(item.job.id);
+  const line = item.line ?? null;
+  if (top.floor) return line === null ? `No line is signed for ${rule}, so Lines asks you about every issue.` : "Lines has no answer from its model this time, so it asks you.";
+  const thinks = top.probability === null ? `Lines thinks *${top.pick}*, but did not say how sure.` : `Lines thinks *${top.pick}*, ${percent(top.probability)} sure.`;
+  if (item.shut === true || shut.includes(item.job.id)) return `${thinks} ${rule} stopped putting labels on by itself after 3 of its last 20 were taken back, so it asks you.`;
+  if (line === null || line.file === null) return `${thinks} Your signed line for ${rule} never puts a label on by itself, so it asks you.`;
+  return `${thinks} Your signed line for ${rule} puts a label on by itself only at ${percent(line.file)} sure or more, so it asks you.`;
+}
+
+const BUTTONS = "A button puts that label on the issue on GitHub, as you. Undo takes it off.";
+
+/** The name a card goes by: the rule, and the issue. */
+function cardName(item: BriefItem): string {
+  const rule = spoken(item.job.id);
+  return `*${rule.charAt(0).toUpperCase()}${rule.slice(1)} of ${issueNumber(item.subject)}*${title(item)}`;
+}
+
+/**
+ * A card that waits. On the card itself: what Lines thinks and how sure, why it asks, what each option shown means in its
+ * one sentence, a button for each that says which label goes on which issue, and one to leave the issue as it is. Every
+ * other option is behind one list, each with the start of its sentence.
+ */
+function openCard(item: BriefItem, shut: readonly string[]): Block[] {
   const lead = leads(item.tickets);
   const [top] = item.tickets as [Ticket, ...Ticket[]];
+  const number = issueNumber(item.subject);
   const shown = item.tickets.slice(0, lead ? 1 : 3);
-  // Slack keeps 100 options in a list, and one is kept for none of them.
-  const rest = item.tickets.slice(shown.length, shown.length + 99);
-  const about = `The ${spoken(item.job.id)} of *${issueNumber(item.subject)}*${title(item)}`;
-  const text = lead ? `Looks like *${top.pick}*. ${item.job.options[top.pick] ?? ""}\n${about}` : `*Which label fits?* ${about}`;
+  // Slack keeps 100 options in a list.
+  const rest = item.tickets.slice(shown.length, shown.length + 100);
+  const text = [cardName(item), why(item, top, shut), ...shown.map((ticket) => `\u2022 ${meaning(item, ticket.pick)}`), `_${BUTTONS}_`].join("\n");
   return [
     section(text, {
       block_id: `lines:card:${top.decisionId}`,
-      accessory: {
-        type: "static_select",
-        action_id: "lines:pick",
-        placeholder: plain(lead ? "Not this" : rest.length > 0 ? "Something else" : "None fits"),
-        options: [
-          ...rest.map((ticket) => ({ text: plain(`Add ${ticket.pick}`), value: ticket.id })),
-          { text: plain("None of these"), value: `none:${top.decisionId}` },
-        ],
-      },
+      ...(rest.length > 0
+        ? {
+            accessory: {
+              type: "static_select",
+              action_id: "lines:pick",
+              placeholder: plain(`Another ${spoken(item.job.id)}`),
+              options: rest.map((ticket) => ({ text: plain(`${ticket.pick}: ${item.job.options[ticket.pick] ?? ""}`), value: ticket.id })),
+            },
+          }
+        : {}),
     }),
     {
       type: "actions",
       block_id: `lines:${top.decisionId}`,
-      elements: shown.map((ticket) => ({
-        type: "button",
-        action_id: `lines:apply:${ticket.rank}`,
-        text: plain(`Add ${ticket.pick}`),
-        value: ticket.id,
-        ...(lead ? { style: "primary" } : {}),
-      })),
+      elements: [
+        ...shown.map((ticket) => ({
+          type: "button",
+          action_id: `lines:apply:${ticket.rank}`,
+          text: plain(`Put ${ticket.pick} on ${number}`),
+          value: ticket.id,
+          ...(lead ? { style: "primary" } : {}),
+        })),
+        { type: "button", action_id: "lines:pick", text: plain(`Leave ${number} as it is`), value: `none:${top.decisionId}` },
+      ],
     },
   ];
 }
 
-/** A card that is answered: one line, with Undo where there is something to take back. */
+/** A card that is answered: what is on GitHub now, and a button to take it off where there is something to take back. */
 function doneCard(item: BriefItem): Block {
+  const number = issueNumber(item.subject);
+  const rule = spoken(item.job.id);
   const done = item.tickets.find((ticket) => ticket.state === "applied" || ticket.state === "undone");
-  if (done === undefined) return section(`Left the ${spoken(item.job.id)} of ${issueNumber(item.subject)} as it is.${title(item)}`);
+  if (done === undefined) return section(`You left the ${rule} of ${number} as it is. No label went on.${title(item)}`);
+  const byLines = done.appliedBy?.startsWith("lines:") === true;
+  const [top] = item.tickets;
+  let words: string;
+  if (done.state === "undone") {
+    const undos = item.undos ?? 0;
+    words = byLines
+      ? `You took *${done.pick}* off ${number} on GitHub. Lines counts it: ${undos} of ${rule}'s last 20 taken back. At 3, ${rule} stops putting labels on by itself until you reopen it.`
+      : `You took *${done.pick}* off ${number} on GitHub.`;
+  } else if (byLines) {
+    const sure = done.probability === null ? "" : ` ${percent(done.probability)} sure`;
+    const line = item.line?.file != null ? `, and your signed line for ${rule} puts it on at ${percent(item.line.file)} or more` : "";
+    words = `Put *${done.pick}* on ${number}${title(item)}.${sure}${line}.\n_${meaning(item, done.pick)}_`;
+  } else {
+    const thought = top === undefined || top.floor || top.id === done.id ? "" : ` Lines had thought ${top.pick}.`;
+    words = `You put *${done.pick}* on ${number} on GitHub.${thought}\n_${meaning(item, done.pick)}_`;
+  }
   const undo = done.state === "applied" && done.undo;
-  return section(`${doneWords(done)}${title(item)}`, undo ? { accessory: { type: "button", action_id: "lines:undo", text: plain("Undo"), value: done.id } } : {});
+  return section(words, undo ? { accessory: { type: "button", action_id: "lines:undo", text: plain(`Take ${done.pick} off ${number}`), value: done.id } } : {});
 }
 
 /** The cards that need nothing, in one folded group. */
@@ -155,7 +215,7 @@ function nothingGroup(items: readonly BriefItem[], fold: boolean): Block[] {
   for (const item of items) {
     const name = spoken(item.job.id);
     const [top] = item.tickets;
-    const says = item.labeled ? "already labeled" : top === undefined ? "adds nothing" : leads(item.tickets) ? `looks like *${top.pick}*` : "not sure";
+    const says = item.labeled ? "already labeled" : top === undefined ? (item.line ? "adds nothing" : "no line is signed, so it adds nothing") : leads(item.tickets) ? `looks like *${top.pick}*` : "not sure";
     const why = `*${name}*: ${says}.`;
     lines.set(why, [...(lines.get(why) ?? []), issueNumber(item.subject)]);
   }
@@ -183,9 +243,12 @@ export function briefBlocks(repo: string, all: readonly BriefItem[], options: Br
 
   const by = (...states: CardState[]) => items.filter((item) => states.includes(standing(item)));
   const count = by("open").length;
-  const head =
-    count > 0 ? `${count} ${count === 1 ? "decision" : "decisions"}.` : items.length > 0 ? "Nothing left to decide." : "No new issues.";
   const filed = by("filed");
+  const issues = new Set(items.map((item) => item.subject)).size;
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const put = filed.length > 0 ? ` Lines put ${plural(filed.length, "label", "labels")} on by itself, on lines you signed.` : "";
+  const needs = count > 0 ? ` ${plural(count, "question needs", "questions need")} you.` : " Nothing needs you.";
+  const head = items.length > 0 ? `${plural(issues, "issue", "issues")}.${put}${needs}` : "No new issues.";
 
   const blocks: Block[] = [section(`*Brief for ${escape(repo)}.* ${head}`)];
   const shut = options.shut ?? [];
@@ -193,10 +256,10 @@ export function briefBlocks(repo: string, all: readonly BriefItem[], options: Br
     const names = shut.map((rule) => `*${spoken(rule)}*`).join(", ");
     blocks.push(context(`${names} stopped filing by itself: 3 of its last 20 were undone. It asks now, until you reopen it.`));
   }
-  if (filed.length > 0) blocks.push(section("*Filed for you*"), ...filed.map(doneCard));
+  if (filed.length > 0) blocks.push(section("*Lines put these on by itself*"), ...filed.map(doneCard));
   for (const item of items) {
     const state = standing(item);
-    if (state === "open") blocks.push(...openCard(item));
+    if (state === "open") blocks.push(...openCard(item, shut));
     else if (state !== "nothing" && state !== "filed") blocks.push(doneCard(item));
   }
   blocks.push(...nothingGroup(by("nothing"), options.fold ?? true));

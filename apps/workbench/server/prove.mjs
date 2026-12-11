@@ -15,6 +15,7 @@ import { convert, giveYes } from "../../../packages/rules/src/index.ts";
 import { githubRepo } from "../../../packages/rules/src/github.ts";
 import { standInGitHub } from "../../../packages/rules/test/stand-in-github.ts";
 import { hostedRoutes, RULES } from "./hosted.ts";
+import { PEOPLE } from "./people.ts";
 import { madeUpAuth, madeUpGitHub, TOKEN, CLIENT_SECRET } from "./made-up-auth.mjs";
 import { ROUTES, signInOptions } from "./sign-in.ts";
 
@@ -47,7 +48,7 @@ const browse = globalThis.fetch;
 globalThis.fetch = signsIn.fetch;
 const env = {};
 let made;
-const routes = hostedRoutes({ giveYes, convert, githubRepo: (at) => githubRepo({ ...at, send: gitHub.send }) }, { env, auth: () => made?.auth ?? null });
+const routes = hostedRoutes({ giveYes, convert, githubRepo: (at) => githubRepo({ ...at, send: gitHub.send }) }, { env, auth: () => made?.auth ?? null, owner: OWNER, pool: () => made.pool });
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", env.BETTER_AUTH_URL);
@@ -67,6 +68,12 @@ const [{ betterAuth }, { getMigrations }, { PGlite }] = await Promise.all([from(
 made = await madeUpAuth({ betterAuth, getMigrations, PGlite, signInOptions }, env);
 
 const jar = new Map();
+/** Goes on as whoever these cookies are. */
+let owners = new Map();
+const be = (cookies) => {
+  jar.clear();
+  for (const [k, v] of cookies) jar.set(k, v);
+};
 const ask = async (path, { method = "GET", body, origin } = {}) => {
   const res = await browse(ADDRESS + path, { method, redirect: "manual", headers: { ...(jar.size ? { cookie: [...jar].map(([k, v]) => `${k}=${v}`).join("; ") } : {}), ...(origin ? { origin } : {}), ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
   for (const c of res.headers.getSetCookie()) {
@@ -77,8 +84,8 @@ const ask = async (path, { method = "GET", body, origin } = {}) => {
   }
   return res;
 };
-const signIn = async () => {
-  const to = new URL((await ask(ROUTES.in)).headers.get("location"));
+const signIn = async (how = "") => {
+  const to = new URL((await ask(ROUTES.in + how)).headers.get("location"));
   assert.equal(to.origin + to.pathname, "https://github.com/login/oauth/authorize");
   signsIn.challenge = to.searchParams.get("code_challenge");
   return ask(`${ROUTES.back}?code=good&state=${to.searchParams.get("state")}`);
@@ -92,7 +99,7 @@ const STEPS = [
   ["no one signed in reads or changes nothing", async () => {
     assert.deepEqual([(await ask(RULES)).status, (await press({ do: "convert", rule, labels })).status, gitHub.calls.length], [401, 401, 0]);
   }],
-  ["someone who is not an admin is turned away, and not a row is kept of them", async () => {
+  ["someone with no account who only signs in is turned away, and not a row is kept of them", async () => {
     signsIn.says = { ...signsIn.says, login: "someone-else", id: 8, email: "someone@example.com" };
     assert.equal((await signIn()).headers.get("location"), "/admin.html?refused");
     // What that page is told: who they came as, and nothing of who could.
@@ -130,6 +137,36 @@ const STEPS = [
     const res = await press({ do: "on", rule: "proof-of-hosting" });
     assert.equal(res.status, 200, JSON.stringify(await res.json()));
     assert.deepEqual([gitHub.pulls.map((p) => p.base), gitHub.messages().length], [["main"], 3]);
+  }],
+  ["someone else creates an account, and waits: they read nothing until the owner says yes", async () => {
+    owners = new Map(jar);
+    jar.clear();
+    signsIn.says = { ...signsIn.says, login: "someone-else", id: 8, name: "Someone Else", email: "someone@example.com" };
+    await signIn("?create");
+    assert.deepEqual(await (await ask(ROUTES.who)).json(), { setUp: true, handle: "someone-else", role: "waiting" });
+    for (const path of [RULES, PEOPLE]) assert.equal((await ask(path)).status, 403, path);
+    const [, row] = await made.rows("lines_user");
+    assert.deepEqual([row.login, row.name, row.role, JSON.stringify(row).includes("someone@example.com")], ["someone-else", "Someone Else", null, false]);
+  }],
+  ["the owner says yes to a member, who may read, and changes nothing", async () => {
+    const theirs = new Map(jar);
+    be(owners);
+    const { people } = await (await ask(PEOPLE)).json();
+    const id = people.find((p) => p.login === "someone-else").id;
+    assert.equal((await ask(PEOPLE, { method: "POST", body: { do: "member", id }, origin: ADDRESS })).status, 200);
+    be(theirs);
+    assert.equal((await (await ask(ROUTES.who)).json()).role, "member");
+    assert.deepEqual([(await press({ do: "off", rule: "proof-of-hosting" })).status, (await ask(PEOPLE)).status, gitHub.messages().length], [403, 403, 3]);
+  }],
+  ["the owner removes them, and they are signed out, with nothing of them kept", async () => {
+    const theirs = new Map(jar);
+    be(owners);
+    const { people } = await (await ask(PEOPLE)).json();
+    assert.equal((await ask(PEOPLE, { method: "POST", body: { do: "remove", id: people.find((p) => p.login === "someone-else").id }, origin: ADDRESS })).status, 200);
+    be(theirs);
+    assert.equal((await (await ask(ROUTES.who)).json()).handle, null);
+    for (const table of ["lines_user", "lines_account", "lines_session"]) assert.equal((await made.rows(table)).length, 1, table);
+    be(owners);
   }],
   ["signing out ends it", async () => {
     assert.equal((await ask(ROUTES.out, { method: "POST", origin: ADDRESS })).status, 204);

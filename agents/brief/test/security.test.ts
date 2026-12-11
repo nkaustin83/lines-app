@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import "./agent-imports.ts";
 const { DAY_CAP } = await import("../agent/lib/cap.ts");
+const { ASK_CAP_USD } = await import("../agent/lib/chat.ts");
 const { callGitHub, slackFetch, whyNotReal } = await import("../agent/lib/outside.ts");
 const { TRIES_AN_HOUR } = await import("../agent/lib/tries.ts");
 
@@ -23,6 +24,7 @@ test("its numbers are the code's", () => {
   assert.ok(doc.includes(`past ${DAY_CAP.usd * 100} cents or ${DAY_CAP.calls} calls in a day`));
   assert.ok(doc.includes(`${TRIES_AN_HOUR} tries an hour`));
   assert.ok(doc.includes("3 undos in a rule's last 20"));
+  assert.ok(doc.includes(`An ask stops at ${ASK_CAP_USD * 100} cents.`));
 });
 
 test("only production is real, one channel may be posted to, and an issue may be read and labeled but nothing more", async () => {

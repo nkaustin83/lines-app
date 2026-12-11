@@ -1,11 +1,14 @@
-// The workbench on the web, for an admin who is signed in: their rules, read from their own repo on GitHub, and every press saved
-// there. Anyone else meets the page to sign in on, or the one that turns them away. The server holds all of it:
-// server/hosted.ts answers no one who is not signed in, so this page alone does nothing.
-// It holds no way to a model, no folder, and no lab: scripts/check-hosted.mjs.
+// The workbench on the web, for a person who is signed in and let in: the rules, the chat, and, for an admin, every press saved in
+// the rules' own repo on GitHub. Anyone else meets the page to sign in on, the one to wait on, or the one that turns them away.
+// The server holds all of it: server/hosted.ts and server/sign-in.ts answer no one who may not, so this page alone does nothing.
+// It holds no way to a model but this Lines' own chat route, no folder, and no lab: scripts/check-hosted.mjs.
 import { thinkingPort } from "@wxbase/seam";
 
-import { showAlone, SignIn, TurnedAway } from "./hosted/alone.tsx";
+import { showAlone, SignIn, TurnedAway, Waiting } from "./hosted/alone.tsx";
+import { CHAT_UNREAD, chatThink } from "./hosted/chat.ts";
 import { AT, hostedPlace, whoIsIn } from "./hosted/hosted-place.ts";
+import { peopleDoor, waitingIn } from "./hosted/people-door.ts";
+import { PeopleList } from "./hosted/people.tsx";
 import { mountWorkbench, seamOver } from "./mount.tsx";
 import { owner } from "./page.ts";
 import { rulesetFiles } from "./rules/rule-files.ts";
@@ -14,21 +17,40 @@ import { rulesDoor } from "./ruleset/rules-door.ts";
 import type { Looking } from "./who.ts";
 
 const get: typeof fetch = (...a) => fetch(...a);
+/** The chat's own words, door 17, taken at 0.6.6. A phone shows the same, so they name no key. */
+const CHAT_WORDS = { title: "Chat with eve", prompt: "Ask eve what is going on in your rules, or ask it to draft one. A draft lands in Rules, and only the owner accepts it." };
 const go = (to: string) => location.assign(to);
 const home = () => go("/");
-const { setUp, handle, running, cameAs } = await whoIsIn(get);
+const create = () => go(AT.create);
+const { setUp, handle, role, running, cameAs } = await whoIsIn(get);
 
-if (!handle) {
-  if (new URLSearchParams(location.search).has("refused")) showAlone("Ask the owner", <TurnedAway cameAs={cameAs ?? null} go={{ another: () => go(AT.another), home }} />);
-  else showAlone("Sign in to Lines", <SignIn setUp={setUp} go={{ in: () => go(AT.in), home }} />);
+if (!handle || !role) {
+  if (new URLSearchParams(location.search).has("refused")) showAlone("Ask the owner", <TurnedAway cameAs={cameAs ?? null} go={{ create, another: () => go(AT.another), home }} />);
+  else showAlone("Sign in to Lines", <SignIn setUp={setUp} go={{ in: () => go(AT.in), create, home }} />);
+} else if (role === "waiting") {
+  const out = async () => {
+    const res = await get(AT.out, { method: "POST" }).catch(() => null);
+    if (!res?.ok) return "You may still be signed in. Try again.";
+    home();
+    return null;
+  };
+  showAlone("Your account waits", <Waiting handle={handle} go={{ look: () => location.reload(), out }} />);
 } else {
-  // An admin by their own handle. Only the owner's is the owner's, and only the owner accepts.
+  // Known by their own handle. Only the owner's is the owner's, and only the owner accepts.
   const me: Looking = { kind: "person", id: sameHandle(handle, owner) ? owner : handle, name: handle };
   const built = await readRuleset(rulesetFiles, null, owner);
+  const people = role === "owner" ? peopleDoor(get) : null;
+  const more = () => (role === "member" ? [{ about: "What you may do here", words: "member" }] : []);
   // Races, and the signing of their lines: Nate passed the walk, Dec 11, "2. Done."
-  const host = hostedPlace({ handle, fetch: get, go, running: running ?? null, races: true });
+  const host = hostedPlace({ handle, fetch: get, go, running: running ?? null, races: true, more, ...(role === "member" ? { built: rulesetFiles } : {}) });
   const door = rulesDoor({ built, me, owner, store: localStorage, host, drafter: `${handle}, by hand` });
-  const seam = seamOver(door, owner, "on GitHub");
-  const NO_AGENT = "No agent is plugged in here.";
-  mountWorkbench({ door, seam, plug: thinkingPort(seam, async () => ({ says: NO_AGENT }), { plug: "lines", generated: false, unread: NO_AGENT }), me });
+  if (people) door.people = { waiting: () => waitingIn(people.now()).length, listen: people.listen, body: <PeopleList door={people} /> };
+  if (people) {
+    void people.refresh();
+    addEventListener("focus", () => void people.refresh());
+  }
+  const seam = seamOver(door, owner, role === "member" ? "as the page was built" : "on GitHub");
+  // eve is a generative model, so anything it would do waits for a yes. It drafts, and answers in words.
+  const plug = thinkingPort(seam, chatThink({ fetch: get, door, mine: role === "owner" }), { plug: "eve", generated: true, unread: CHAT_UNREAD });
+  mountWorkbench({ door, seam, plug, me, chat: CHAT_WORDS });
 }

@@ -37,6 +37,12 @@ export async function askingFor(job: Job, shut: ReadonlySet<string>, open: Reado
   return line === undefined ? { model: "unsigned", line: null } : { model: line.model, line: asActed(line, shut) };
 }
 
+/** The owner's signed line for a rule, as it was signed, whether the model is on or off. A card says what it files at. */
+export function signedLineOf(job: Job): Line | null {
+  if (process.env.LINES_SPIKE === "1" || process.env.LINES_DECISION_MODEL === "mock") return spikeLine(job, "made-up/model-1");
+  return loaded.open.get(job.id) ?? null;
+}
+
 /** The rules with a signed line that put a label on an issue. */
 export function signedRules(): readonly Job[] {
   const spike = process.env.LINES_SPIKE === "1" || process.env.LINES_DECISION_MODEL === "mock";

@@ -1,10 +1,12 @@
-// Sign in with GitHub, for the admins of one Lines, with Better Auth. Nate's words, Dec 10: "No Auth, means a free for all."
+// Sign in with GitHub, for the people of one Lines, with Better Auth. Nate's words, Dec 10: "No Auth, means a free for all."
 // And: "I've been using betterAuth, it's been very simple to implement." Better Auth does the sign-in at GitHub, with state
-// and PKCE, and keeps each session and each admin's GitHub token in the admin's own Postgres. Lines says who gets in: only the
-// GitHub logins in LINES_ADMINS. Anyone else is told plainly to ask the owner, and not a row is kept of them.
+// and PKCE, and keeps each session and each person's GitHub token in the admin's own Postgres. Lines says who gets in: the
+// GitHub logins in LINES_ADMINS, and whoever the owner has said yes to. Nate's words, Dec 11: "I also noticed we don't have a
+// create account portal or method - that needs to exist." So anyone may create an account, and it waits: it is let in to
+// nothing until the owner says yes, server/people.ts. Someone who only signs in, and has none, is told so, and not a row is kept.
 //
-// Every route that writes, races, or shows a rule's evidence is made with admin(), the one guard. With anything missing from
-// its settings it is closed: no one signs in, and no one is taken for signed in.
+// Every route that writes, races, or shows a rule's evidence is made with one of three guards: member(), admin(), owner().
+// With anything missing from its settings it is closed: no one signs in, and no one is taken for signed in.
 //
 // It imports nothing that is not node's own. Better Auth is handed to it, by the channel that serves it in agents/brief.
 import config from "../../../config/owner.json" with { type: "json" };
@@ -23,13 +25,19 @@ const IN = "/admin.html?layout=canvas";
 const TURNED_AWAY = "/admin.html?refused";
 /** Who was turned away, kept in their own browser for two minutes, so the page can say it and no made-up link can. */
 const CAME_AS = "lines.came-as";
+/** That a person pressed Create an account, kept in their own browser while they are at GitHub. */
+const CREATING = "lines.creating";
+/** That a sign-in is being tried over, so it is tried over once. */
+const OVER = "lines.over";
 
 /** Where Vercel says who is asking. A person cannot set either there. */
 const IP_FROM = ["x-vercel-forwarded-for", "x-forwarded-for"];
 const HOURS_12 = 12 * 60 * 60;
-/** Why a sign-in let no one in, where the page has something to say of it. */
-const NOT_AN_ADMIN = "not_an_admin";
-const NO_EMAIL = "email_not_found";
+/** How long a person may take at GitHub, in seconds. */
+const MINUTES_10 = 10 * 60;
+/** Why a sign-in let no one in, where something is done about it: they have no account, or they took too long. */
+const NO_ACCOUNT = "no_account";
+const TOO_LONG = "state_mismatch";
 
 /** A GitHub login, whatever its letters' size. */
 const isHandle = (login: unknown): login is string => typeof login === "string" && HANDLE.test(login.toLowerCase());
@@ -55,11 +63,23 @@ export function adminsOf(env: Env, owner: string | null = config.github): Readon
   );
 }
 
+/** What GitHub says is a whole account: a login one can have, and its number. */
+const isAccount = (login: unknown, id: unknown): login is string => isHandle(login) && /^[1-9]\d{0,15}$/.test(String(id));
+
 function isAdmin(env: Env, login: unknown, githubId: unknown): boolean {
   if (typeof login !== "string" || !login) return false;
   const want = adminsOf(env).get(login.toLowerCase());
   return want === null || (want !== undefined && want === String(githubId));
 }
+
+/** One cookie of ours, as the browser sent it, whichever way its name is written. */
+const kept = (headers: { get(name: string): string | null } | null | undefined, name: string): string | null =>
+  new RegExp(`(?:^|;\\s*)(?:__Secure-)?${name.replace(".", "\\.")}=([^;]*)`).exec(headers?.get("cookie") ?? "")?.[1] ?? null;
+/** And one to set. No seconds takes it away. */
+const keeps = (name: string, value: string, seconds: number, address: string): string => {
+  const secure = address.startsWith("https:");
+  return `${secure ? "__Secure-" : ""}${name}=${value}; Max-Age=${seconds}; Path=/; HttpOnly${secure ? "; Secure" : ""}; SameSite=Lax`;
+};
 
 /** This Lines' own address, as a browser names it. BETTER_AUTH_URL, or the project's own on Vercel. Null when it is neither. */
 export function addressOf(env: Env): string | null {
@@ -106,17 +126,21 @@ export function signInOptions<D>(env: Env, database: D) {
         clientSecret,
         // A login given up or changed is read afresh each time.
         overrideUserInfoOnSignIn: true,
-        mapProfileToUser: (profile: { login: string; id: number | string }) => ({ name: profile.login, login: profile.login, githubId: String(profile.id) }),
+        // Better Auth wants an email address of everyone, and Lines has no use for one. So it is given GitHub's own address for
+        // that account's number, which reaches no one, and no person's real one is kept.
+        mapProfileToUser: (profile: { login: string; id: number | string; name?: string | null }) => ({ name: (profile.name || profile.login || "").slice(0, 80), login: profile.login, githubId: String(profile.id), email: `${profile.id}@users.noreply.github.com` }),
       },
     },
     user: {
       modelName: "lines_user",
-      additionalFields: { login: { type: "string" as const, required: true }, githubId: { type: "string" as const, required: true } },
+      additionalFields: { login: { type: "string" as const, required: true }, githubId: { type: "string" as const, required: true }, role: { type: "string" as const, required: false, input: false } },
       // Better Auth asks this before it keeps a row of anyone, new or known, with what GitHub says of them now. What it
-      // refuses is not kept, and gets no session.
-      validateUserInfo({ source }: { source: { oauth?: { profile?: Record<string, unknown> | undefined } | undefined } }) {
+      // refuses is not kept, and gets no session. A new one is kept only when it is an admin's, or they pressed Create an account.
+      validateUserInfo({ source }: { source: { action?: string | undefined; oauth?: { profile?: Record<string, unknown> | undefined } | undefined } }, ctx?: { headers?: Headers | undefined } | null) {
         const { login, id } = source.oauth?.profile ?? {};
-        return isAdmin(env, login, id) ? undefined : { error: NOT_AN_ADMIN, errorDescription: isHandle(login) ? login : "" };
+        if (isAdmin(env, login, id)) return undefined;
+        if (isAccount(login, id) && (source.action === "sign-in" || (source.action === "create-user" && kept(ctx?.headers, CREATING) === "1"))) return undefined;
+        return { error: NO_ACCOUNT, errorDescription: isHandle(login) ? login : "" };
       },
     },
     session: { modelName: "lines_session", expiresIn: HOURS_12, disableSessionRefresh: true },
@@ -124,14 +148,18 @@ export function signInOptions<D>(env: Env, database: D) {
       modelName: "lines_account",
       // The GitHub tokens are kept sealed with the secret, so the database alone gives none away.
       encryptOAuthTokens: true,
-      // One GitHub account is one admin: an address in common never makes two of them one.
+      // One GitHub account is one person: nothing in common ever makes two of them one.
       accountLinking: { enabled: false },
     },
     verification: { modelName: "lines_verification" },
     // Ten tries a minute from one place, counted in the database, so every copy of the server counts the same.
     rateLimit: { enabled: true, storage: "database" as const, modelName: "lines_rate_limit", window: 60, max: 60, customRules: { "/sign-in/social": { window: 60, max: 10 }, "/callback/*": { window: 60, max: 10 } } },
     onAPIError: { errorURL: address + ROUTES.refused },
-    advanced: { cookiePrefix: "lines", useSecureCookies: address.startsWith("https:"), ipAddress: { ipAddressHeaders: IP_FROM }, defaultCookieAttributes: { httpOnly: true, sameSite: "lax" as const } },
+    advanced: { cookiePrefix: "lines", useSecureCookies: address.startsWith("https:"), ipAddress: { ipAddressHeaders: IP_FROM },
+      // Better Auth's cookie for a sign-in lasts five minutes, and its row ten. Dec 11, 9:57 a.m.: Nate took longer than five at
+      // GitHub, and the sign-in failed. Both last ten now, and one that still took too long is tried over: callback().
+      cookies: { state: { attributes: { maxAge: MINUTES_10 } } },
+      defaultCookieAttributes: { httpOnly: true, sameSite: "lax" as const } },
     telemetry: { enabled: false },
   };
 }
@@ -146,7 +174,7 @@ export type Auth = {
   };
 };
 /** `auth` gives Better Auth, or null when signInOptions was. It may throw, as when there is no database. */
-export type Outside = { readonly env: Env; auth(): Auth | null };
+export type Outside = { readonly env: Env; auth(): Auth | null; /** The one owner's GitHub login. config/owner.json's, unless it is given. */ readonly owner?: string | null };
 /** Better Auth, when it can be had. With no database there is no sign-in, and the rest of Lines goes on. */
 function authOf({ auth }: Outside): Auth | null {
   try {
@@ -162,25 +190,40 @@ function authOf({ auth }: Outside): Auth | null {
  */
 const atHome = (request: Request, address: string): boolean => (request.headers.get("host") ?? new URL(request.url).host).toLowerCase() === new URL(address).host;
 
-export type Session = { readonly handle: string; readonly id: string };
+/** What a person may do here. The owner: everything. An admin also races. A member reads, chats, and drafts. One who waits: nothing. */
+export type Role = "owner" | "admin" | "member";
+export type Account = { readonly handle: string; readonly id: string; readonly role: Role | "waiting" };
+export type Session = Account & { readonly role: Role };
 
-/** Who is signed in, or null. The admins are read each time, so one taken off the list is out with the next deploy. */
-export async function session(request: Request, outside: Outside): Promise<Session | null> {
-  const { env } = outside;
-  const address = addressOf(env);
+/** LINES_ADMINS comes first, so what let a person in before accounts lets them in now. Then the owner's yes, on their row. */
+export function roleOf({ env, owner = config.github }: Outside, { login, githubId, role }: Record<string, unknown>): Account["role"] {
+  if (isAdmin(env, login, githubId)) return owner && String(login).toLowerCase() === owner.toLowerCase() ? "owner" : "admin";
+  return role === "admin" || role === "member" ? role : "waiting";
+}
+/** Their own LINES_ADMINS says so, and not a row, so it is not for a press to change. */
+export const isNamed = ({ env }: Outside, { login, githubId }: Record<string, unknown>): boolean => isAdmin(env, login, githubId);
+
+/** Who is signed in, let in or still waiting, or null. Read each time, so a person taken off is out at once. */
+export async function account(request: Request, outside: Outside): Promise<Account | null> {
+  const address = addressOf(outside.env);
   const auth = authOf(outside);
   if (!auth || !address || !atHome(request, address)) return null;
   try {
     const got = await auth.api.getSession({ headers: request.headers });
     const { login, githubId } = got?.user ?? {};
-    return isAdmin(env, login, githubId) ? { handle: String(login), id: String(githubId) } : null;
+    return isAccount(login, githubId) ? { handle: login, id: String(githubId), role: roleOf(outside, got?.user ?? {}) } : null;
   } catch {
     // No answer from the database is no one signed in.
     return null;
   }
 }
+/** Who is signed in and let in, or null. */
+export async function session(request: Request, outside: Outside): Promise<Session | null> {
+  const a = await account(request, outside);
+  return a && a.role !== "waiting" ? { ...a, role: a.role } : null;
+}
 
-/** The signed-in admin's own GitHub token, or null when it has ended and cannot be had again. Only the server ever holds it. */
+/** The signed-in person's own GitHub token, or null when it has ended and cannot be had again. Only the server ever holds it. */
 async function tokenOf(request: Request, auth: Auth): Promise<string | null> {
   const { headers } = request;
   // Better Auth asks GitHub for a new one when the old one's 8 hours are up. Two requests at once ask twice, and GitHub takes
@@ -215,22 +258,31 @@ export type Admin = Session & {
   token(): Promise<string | null>;
 };
 
+type Guarded = (route: (request: Request, who: Admin) => Response | Promise<Response>, outside: Outside) => (request: Request) => Promise<Response>;
 /**
- * The one guard. A route made with it runs only for an admin signed in here, and one that could change anything only when the
- * browser says the press came from this page. It answers everyone else itself, so a route cannot forget to look.
+ * A guard. A route made with one runs only for a person signed in here whose role may, and one that could change anything only
+ * when the browser says the press came from this page. It answers everyone else itself, so a route cannot forget to look.
  */
-export function admin(route: (request: Request, who: Admin) => Response | Promise<Response>, outside: Outside): (request: Request) => Promise<Response> {
-  return async (request) => {
+const guard = (may: readonly Role[], why: string): Guarded => (route, outside) =>
+  async (request) => {
     if (fromAnother(request) || (!READS.includes(request.method) && !fromHere(request, outside.env))) return say(403, { why: "That did not come from this page." });
     const auth = authOf(outside);
-    const s = await session(request, outside);
+    const s = await account(request, outside);
     if (!s || !auth) return say(401, { why: "Sign in first." });
-    const got = await route(request, { ...s, token: () => tokenOf(request, auth) });
+    const { role } = s;
+    if (role === "waiting") return say(403, { why: "Your account waits for the owner's yes." });
+    if (!may.includes(role)) return say(403, { why });
+    const got = await route(request, { ...s, role, token: () => tokenOf(request, auth) });
     const headers = new Headers(got.headers);
     for (const [k, v] of Object.entries(NO_STORE)) headers.set(k, v);
     return new Response(got.body, { status: got.status, headers });
   };
-}
+/** For anyone the owner has said yes to. */
+export const member = guard(["owner", "admin", "member"], "");
+/** For an admin, and the owner. */
+export const admin = guard(["owner", "admin"], "Only this Lines' admins can do that.");
+/** For the owner alone. */
+export const owner = guard(["owner"], "Only this Lines' owner can do that.");
 
 const escaped = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 /** A plain page that runs nothing and loads nothing. */
@@ -244,9 +296,7 @@ function page(status: number, title: string, words: string): Response {
 const go = (to: string): Response => new Response(null, { status: 302, headers: { ...NO_STORE, location: to } });
 
 const NOT_SET_UP = "Sign-in is not set up for this Lines yet. Its owner sets it up from their own machine, with lines setup.";
-const NOT_YOU = "Only this Lines' admins can sign in. Ask its owner to add you.";
 const AGAIN = "That sign-in did not finish. Go back to Lines and sign in again.";
-const NO_ADDRESS = "This Lines' GitHub App may not read your email address, which sign-in needs. Its owner gives the App that: Account permissions, Email addresses, read-only.";
 const TOO_MANY = "That is too many tries. Wait a minute, and sign in again.";
 const SKEWED = "Sign-in is off while Vercel's Skew Protection is on for this project, since an old deployment could let back in someone taken off the list. Its owner turns that off in the project's settings, and deploys again.";
 const notSetUp = (env: Env) => (skewed(env) ? page(404, "Sign-in is off", SKEWED) : page(404, "Not set up yet", NOT_SET_UP));
@@ -284,8 +334,13 @@ export async function signIn(request: Request, outside: Outside): Promise<Respon
     const { url } = (await got.json()) as { url?: unknown };
     // Only ever to GitHub's own page.
     if (!got.ok || typeof url !== "string" || !url.startsWith("https://github.com/login/oauth/authorize?")) return again();
+    const asked = new URL(request.url).searchParams;
     // Someone who came as the wrong account is asked which, where GitHub would send them straight back.
-    return withCookies(go(new URL(request.url).searchParams.has("another") ? `${url}&prompt=select_account` : url), got);
+    const to = withCookies(go(asked.has("another") ? `${url}&prompt=select_account` : url), got);
+    // Create an account is a press on this Lines' own page: no link on another site's makes one. A sign-in tried over, by way of
+    // GitHub, is neither, and leaves what was pressed as it was.
+    if (!fromAnother(request)) to.headers.append("set-cookie", asked.has("create") ? keeps(CREATING, "1", MINUTES_10, address) : keeps(CREATING, "", 0, address));
+    return to;
   } catch {
     return again();
   }
@@ -304,26 +359,30 @@ export async function callback(request: Request, outside: Outside): Promise<Resp
     // Home, or the page that says why not. Nothing in the request can send a browser anywhere else.
     if (got.status !== 302 || to.origin !== address) return withCookies(again(), got);
     const why = to.searchParams.get("error") ?? "";
-    if (to.pathname !== HOME && why === NOT_AN_ADMIN) {
+    if (to.pathname !== HOME && why === NO_ACCOUNT) {
       const as = to.searchParams.get("error_description");
       const turned = go(TURNED_AWAY);
-      const secure = address.startsWith("https:");
-      if (isHandle(as)) turned.headers.append("set-cookie", `${secure ? "__Secure-" : ""}${CAME_AS}=${as}; Max-Age=120; Path=/; HttpOnly${secure ? "; Secure" : ""}; SameSite=Lax`);
+      if (isHandle(as)) turned.headers.append("set-cookie", keeps(CAME_AS, as, 120, address));
       return withCookies(turned, got);
     }
-    return withCookies(go(to.pathname === HOME ? IN : ROUTES.refused + (why === NO_EMAIL ? `?error=${why}` : "")), got);
+    // They took too long, or began in two windows. Nothing was let through, so it begins again by itself, once: GitHub, which
+    // they have already said yes to, sends them straight back.
+    if (to.pathname !== HOME && why === TOO_LONG && kept(request.headers, OVER) === null) {
+      const over = go(ROUTES.in);
+      over.headers.append("set-cookie", keeps(OVER, "1", 60, address));
+      return withCookies(over, got);
+    }
+    const done = go(to.pathname === HOME ? IN : ROUTES.refused);
+    if (kept(request.headers, CREATING) !== null) done.headers.append("set-cookie", keeps(CREATING, "", 0, address));
+    return withCookies(done, got);
   } catch {
     // Nothing of what went wrong is said: it could hold the code or the token.
     return again();
   }
 }
 
-/** The page for a sign-in that did not let anyone in. */
-export function refused(request: Request): Response {
-  const why = new URL(request.url).searchParams.get("error");
-  if (why === NOT_AN_ADMIN) return page(403, "Ask the owner", NOT_YOU);
-  return why === NO_EMAIL ? page(400, "GitHub gave no email address", NO_ADDRESS) : page(400, "Sign in again", AGAIN);
-}
+/** The page for a sign-in that did not finish. */
+export const refused = (): Response => page(400, "Sign in again", AGAIN);
 
 /** Signs out this browser, and ends its session in the database. Only from this page, so no other site can sign a person out. */
 export async function signOut(request: Request, outside: Outside): Promise<Response> {
@@ -340,10 +399,11 @@ export async function signOut(request: Request, outside: Outside): Promise<Respo
   }
 }
 
-/** For the page: whether sign-in is set up, and who is signed in. It says nothing of who could be. */
+/** For the page: whether sign-in is set up, who is signed in, and what they may do. It says nothing of who could be. */
 export async function who(request: Request, outside: Outside): Promise<Response> {
-  const s = await session(request, outside);
+  const a = await account(request, outside);
+  const as = a ? null : kept(request.headers, CAME_AS);
   // Which commit is running, so an admin's page can tell when their own change is.
-  const as = s ? null : (new RegExp(`(?:^|;\\s*)(?:__Secure-)?${CAME_AS.replace(".", "\\.")}=([^;]*)`).exec(request.headers.get("cookie") ?? "")?.[1] ?? null);
-  return say(200, { setUp: authOf(outside) !== null && addressOf(outside.env) !== null, handle: s?.handle ?? null, ...(isHandle(as) ? { cameAs: as } : {}), ...(s ? { running: outside.env["VERCEL_GIT_COMMIT_SHA"] ?? null } : {}) });
+  const running = a && a.role !== "waiting" ? { running: outside.env["VERCEL_GIT_COMMIT_SHA"] ?? null } : {};
+  return say(200, { setUp: authOf(outside) !== null && addressOf(outside.env) !== null, handle: a?.handle ?? null, ...(a ? { role: a.role } : {}), ...(isHandle(as) ? { cameAs: as } : {}), ...running });
 }

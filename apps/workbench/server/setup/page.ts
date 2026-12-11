@@ -45,13 +45,13 @@ export function askPage(manifest: Manifest, action: string): string {
   const pulls = manifest.default_permissions["pull_requests"] === "write";
   return page(
     "Set up Sign in with GitHub",
-    `<p>GitHub will make an app named <strong>${escapeHtml(manifest.name)}</strong>. It is yours, and it is private. People use it to sign in to Lines at ${escapeHtml(manifest.url)}, and to save a rule.</p>
+    `<p>GitHub will make an app named <strong>${escapeHtml(manifest.name)}</strong>. It is yours. People use it to sign in to Lines at ${escapeHtml(manifest.url)}, and to save a rule.</p>
 <p>It may do this, and on no repositories but the ones you pick:</p>
 <ul>
 <li>Read and write the files, to save a rule.</li>
-<li>Read the email address of a person who signs in. Nothing is sent to it.</li>
 ${pulls ? "<li>Open a pull request, so a person can look at a rule first.</li>\n" : ""}<li>Read the repository's name and basic details. GitHub gives every app this.</li>
 </ul>
+<p>GitHub calls it public, so a person other than you can sign in through it. You say who gets in: until you do, they can do nothing here.</p>
 <p>Its keys go straight to your own Vercel project. They are never shown, and never saved on this computer.</p>
 <form method="post" action="${escapeHtml(action)}">
 <input type="hidden" name="manifest" value="${escapeHtml(JSON.stringify(manifest))}">

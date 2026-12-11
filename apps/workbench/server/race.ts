@@ -3,10 +3,10 @@
 // the cap they give, and one over this Lines' own cap needs a typed yes. A line is signed by the owner alone, who types the
 // rule's name: packages/rules holds that, and works the line out again from the race's own rows.
 //
-// Every route here is made with admin(), so a visitor starts nothing. A race is kept in the admin's own database: numbers, picks,
+// Every press here is made with admin(), so neither a visitor nor a member starts anything. A member may read what was raced. A race is kept in the admin's own database: numbers, picks,
 // and each case's name, and never a case's words.
 import { answer, bodyOf, no, type Route, repoDoor, type Rules, SLUG, type Texts, timeOf } from "./hosted.ts";
-import { type Admin, admin, AT, type Outside } from "./sign-in.ts";
+import { type Admin, admin, AT, member, type Outside } from "./sign-in.ts";
 
 export const RACE = `${AT}/race`;
 
@@ -170,11 +170,11 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
     return answer(200, { at: saved.at, url: saved.url ?? null, via: repo.via });
   };
 
-  const look = admin(async () => {
+  const look = member(async (_request, a) => {
     const models = await kit.listModels().catch(() => []);
     try {
       const races = await query("select id, rule, by, started_at, ended_at, why, run from lines_races order by started_at desc limit 20");
-      return answer(200, { models, capUsd: capOf(env), mostUsd: MOST_CAP, repo: env["LINES_REPO"] ?? null, taps: kit.taps !== undefined, can: kit.ask !== null, races: races.map(asRead) });
+      return answer(200, { models, capUsd: capOf(env), mostUsd: MOST_CAP, repo: env["LINES_REPO"] ?? null, taps: kit.taps !== undefined, can: kit.ask !== null, may: a.role !== "member", races: races.map(asRead) });
     } catch {
       return no(503, NO_DATABASE);
     }

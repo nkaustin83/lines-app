@@ -32,14 +32,19 @@ const draw = (items: BriefItem[], options = {}) => briefBlocks("made-up/sandbox"
 const buttons = (blocks: any[]) => blocks.filter((b) => b.type === "actions");
 const words = (blocks: any[]) => JSON.stringify(blocks);
 
-test("the count is the decisions shown", () => {
+test("the header counts the issues, what Lines put on by itself, and the questions that need you", () => {
   for (const n of [1, 2, 3]) {
     const blocks = draw(Array.from({ length: n }, (_, i) => issue(i + 1)).flat());
-    const said = Number(/ (\d+) decisions?\./.exec(blocks[0].text.text)?.[1]);
+    const said = Number(/ (\d+) questions? needs? you\./.exec(blocks[0].text.text)?.[1]);
     assert.equal(said, buttons(blocks).length, `${n} issues`);
+    assert.match(blocks[0].text.text, new RegExp(`\\* ${n} issues?\\.`));
+    // Each card says what its buttons do.
+    for (const b of buttons(blocks)) assert.ok(blocks[blocks.indexOf(b) - 1].text.text.endsWith("_A button puts that label on the issue on GitHub, as you. Undo takes it off._"));
   }
-  assert.match(draw([item("type", tickets("type", 2, ["bug", "enhancement"]))])[0].text.text, / 1 decision\./);
-  assert.match(draw([])[0].text.text, /No new issues\./);
+  assert.match(draw([item("type", tickets("type", 2, ["bug", "enhancement"]))])[0].text.text, /\* 1 issue\. 1 question needs you\.$/);
+  const filed = { state: "applied" as const, appliedBy: "lines:morning-brief", appliedAt: "2026-12-10T00:00:00.000Z" };
+  assert.match(draw([item("type", tickets("type", 2, ["bug"], "sure", filed))])[0].text.text, /1 issue\. Lines put 1 label on by itself, on lines you signed\. Nothing needs you\.$/);
+  assert.match(draw([])[0].text.text, /No new issues\.$/);
 });
 
 test("no Brief goes over Slack's 50 blocks, and one with more says how many issues wait", () => {
@@ -54,35 +59,52 @@ test("no Brief goes over Slack's 50 blocks, and one with more says how many issu
   assert.ok(issuesThatFit(3) * 3 * 2 <= MAX_BLOCKS);
 });
 
-test("an unsure card offers three, and every other option behind one list", () => {
+test("an unsure card offers three, every other option behind one list, and a way to leave it", () => {
   const area = jobs.find((job) => job.id === "area")!;
   const all = tickets("area", 2, Object.keys(area.options));
   const blocks = draw([item("area", all)]);
-  assert.equal(buttons(blocks)[0].elements.length, 3);
-  const list = blocks[1].accessory;
-  assert.equal(list.type, "static_select");
-  const offered = [...buttons(blocks)[0].elements.map((e: any) => e.value), ...list.options.map((o: any) => o.value)];
-  assert.deepEqual(offered.slice(0, -1), all.map((t) => t.id), "every option, once each, in order");
-  assert.equal(offered.at(-1), `none:${all[0]!.decisionId}`);
+  const [card, actions] = [blocks[1], buttons(blocks)[0]];
+  assert.deepEqual(actions.elements.map((e: any) => e.text.text), [...all.slice(0, 3).map((t) => `Put ${t.pick} on #2`), "Leave #2 as it is"]);
+  assert.equal(card.accessory.type, "static_select");
+  const offered = [...actions.elements.slice(0, 3).map((e: any) => e.value), ...card.accessory.options.map((o: any) => o.value)];
+  assert.deepEqual(offered, all.map((t) => t.id), "every option, once each, in order");
+  assert.equal(actions.elements.at(-1).value, `none:${all[0]!.decisionId}`);
+  // Each option in the list says what it means.
+  for (const [i, o] of card.accessory.options.entries()) assert.ok(o.text.text.startsWith(`${all[i + 3]!.pick}: ${area.options[all[i + 3]!.pick]!.slice(0, 20)}`));
 });
 
-test("a likely card leads with its pick, and offers every other option behind Not this", () => {
+test("a card says what Lines thinks, how sure, why it asks you, and what each option means", () => {
+  const priority = jobs.find((job) => job.id === "priority")!;
+  const [p2, p1, p0] = tickets("priority", 1, ["p2", "p1", "p0"], "unsure", { floor: false, probability: 0.66 });
+  const asked = (line: BriefItem["line"], shut: string[] = []) => draw([{ ...item("priority", [p2!, p1!, p0!], "Export to CSV drops the last row"), subject: "made-up/sandbox#1", line }], { shut }).find((b) => b.text?.text.startsWith("*Priority of")).text.text as string;
+  const text = asked({ call: 0.81, file: 0.85 });
+  assert.match(text, /^\*Priority of #1\*, Export to CSV drops the last row\n/);
+  assert.match(text, /Lines thinks \*p2\*, 66% sure\. Your signed line for priority puts a label on by itself only at 85% sure or more, so it asks you\./);
+  for (const pick of ["p2", "p1", "p0"]) assert.ok(text.includes(`\u2022 *${pick}*: ${priority.options[pick]}`), pick);
+  assert.match(asked({ call: 0.95, file: null }), /Your signed line for priority never puts a label on by itself, so it asks you\./);
+  assert.match(asked({ call: 0.81, file: 0.85 }, ["priority"]), /priority stopped putting labels on by itself after 3 of its last 20 were taken back, so it asks you\./);
+  const floor = tickets("priority", 1, ["p0", "p1", "p2"]);
+  assert.match(draw([{ ...item("priority", floor), line: null }])[1].text.text, /No line is signed for priority, so Lines asks you about every issue\./);
+});
+
+test("a likely card leads with its pick, every other option behind its list, and a way to leave it", () => {
   const all = tickets("type", 2, ["enhancement", "bug", "registry-request"], "likely");
-  const [, card, actions] = draw([item("type", all)]);
-  assert.ok(card.text.text.startsWith("Looks like *enhancement*."));
-  assert.deepEqual(actions.elements.map((e: any) => e.text.text), ["Add enhancement"]);
-  assert.equal(card.accessory.placeholder.text, "Not this");
-  assert.deepEqual(card.accessory.options.map((o: any) => o.text.text), ["Add bug", "Add registry-request", "None of these"]);
+  const blocks = draw([item("type", all)]);
+  const [card, actions] = [blocks[1], buttons(blocks)[0]];
+  assert.deepEqual(actions.elements.map((e: any) => [e.text.text, e.style]), [["Put enhancement on #2", "primary"], ["Leave #2 as it is", undefined]]);
+  assert.equal(card.accessory.placeholder.text, "Another type");
+  assert.deepEqual(card.accessory.options.map((o: any) => o.text.text.split(":")[0]), ["bug", "registry-request"]);
 });
 
-test("each card leads with a call or a question, and has one verb", () => {
+test("each card names its rule and its issue, and each button says which label goes on which issue", () => {
   const blocks = draw([...issue(1), item("type", tickets("type", 2, ["bug", "enhancement"], "likely"))]);
-  const verbs = buttons(blocks).map((b) => new Set(b.elements.map((e: any) => e.text.text.split(" ")[0])));
-  assert.ok(verbs.length >= 4);
-  for (const v of verbs) assert.deepEqual([...v], ["Add"]);
-  for (const b of buttons(blocks)) assert.match(blocks[blocks.indexOf(b) - 1].text.text, /^(Looks like \*|\*Which label fits\?\*)/);
-  // Which rule a card is for is on the card: three cards on one issue do not read alike.
-  const heads = buttons(blocks).slice(0, 3).map((b) => blocks[blocks.indexOf(b) - 1].text.text);
+  assert.ok(buttons(blocks).length >= 4);
+  for (const b of buttons(blocks)) {
+    const number = /#\d+/.exec(blocks[blocks.indexOf(b) - 1].text.text)![0];
+    for (const e of b.elements) assert.match(e.text.text, new RegExp(`^(Put [a-z0-9-]+ on|Leave) ${number}( as it is)?$`));
+  }
+  // Three cards on one issue do not read alike.
+  const heads = buttons(blocks).slice(0, 3).map((b) => blocks[blocks.indexOf(b) - 1].text.text.split("\n")[0]);
   assert.equal(new Set(heads).size, 3);
 });
 
@@ -92,33 +114,44 @@ test("cards that need nothing sit in one folded group", () => {
   assert.equal(groups.length, 1);
   assert.deepEqual([groups[0].is_collapsible, groups[0].default_collapsed], [true, true]);
   assert.match(groups[0].title.text, /: 3$/);
-  assert.match(words(groups), /has proof\*: adds nothing\. #1, #2/);
+  assert.match(words(groups), /has proof\*: no line is signed, so it adds nothing\. #1, #2/);
   assert.match(words(groups), /type\*: already labeled\. #2/);
   assert.equal(draw([...issue(1)], { fold: false }).filter((b) => b.type === "container").length, 0);
 });
 
 test("cards open in the order they are given, which is the Brief's list's", () => {
-  const order = (items: BriefItem[]) => draw(items).flatMap((b) => /The ([a-z ]+) of \*#1\*/.exec(b.text?.text ?? "")?.[1] ?? []);
+  const order = (items: BriefItem[]) => draw(items).flatMap((b) => /^\*([A-Za-z ]+) of #1\*/.exec(b.text?.text ?? "")?.[1]?.toLowerCase() ?? []);
   const asks = jobs.filter((job) => job.floor === "ask").map((job) => job.id.replace(/-/g, " "));
   assert.deepEqual(order(issue(1)), asks);
   assert.deepEqual(order(issue(1).toReversed()), asks.toReversed());
 });
 
-test("an answered card says what was done, with Undo, and an undone one says so", () => {
-  const added = draw([item("type", tickets("type", 2, ["bug", "enhancement"], "likely", { state: "applied", appliedBy: "slack:T:U", appliedAt: "2026-12-10T00:00:00.000Z" }))]);
-  assert.match(added[1].text.text, /^Added \*bug\* to #2\./);
-  assert.deepEqual([added[1].accessory.text.text, added[1].accessory.action_id], ["Undo", "lines:undo"]);
+test("an answered card says what is on GitHub now, with a button to take it off, and an undone one says so", () => {
+  const mine = { state: "applied" as const, appliedBy: "slack:T:U", appliedAt: "2026-12-10T00:00:00.000Z" };
+  const added = draw([item("type", tickets("type", 2, ["bug", "enhancement"], "likely", mine))]);
+  assert.equal(added[1].text.text, "You put *bug* on #2 on GitHub.\n_*bug*: Something is broken or behaves the wrong way._");
+  assert.deepEqual([added[1].accessory.text.text, added[1].accessory.action_id], ["Take bug off #2", "lines:undo"]);
   assert.equal(buttons(added).length, 0);
-  assert.match(added[0].text.text, /Nothing left to decide/);
-  const undone = draw([item("type", tickets("type", 2, ["bug"], "likely", { state: "undone", appliedBy: "x", appliedAt: "2026-12-10T00:00:00.000Z", undoneBy: "x", undoneAt: "2026-12-10T00:00:00.000Z" }))]);
-  assert.match(undone[1].text.text, /^Took \*bug\* off #2\./);
+  assert.match(added[0].text.text, /Nothing needs you/);
+  // A pick that was not Lines' own says what Lines had thought.
+  const other = tickets("type", 2, ["bug", "enhancement"], "likely");
+  const picked = draw([item("type", [other[0]!, { ...other[1]!, ...mine }])]);
+  assert.match(picked[1].text.text, /^You put \*enhancement\* on #2 on GitHub\. Lines had thought bug\./);
+  const undone = draw([item("type", tickets("type", 2, ["bug"], "likely", { ...mine, state: "undone", undoneBy: "x", undoneAt: "2026-12-10T00:00:00.000Z" }))]);
+  assert.equal(undone[1].text.text, "You took *bug* off #2 on GitHub.");
   assert.equal(undone[1].accessory, undefined);
+  const left = draw([item("type", tickets("type", 2, ["bug"]).map((t) => ({ ...t, state: "superseded" as const })))]);
+  assert.equal(left[1].text.text, "You left the type of #2 as it is. No label went on., A title");
 });
 
-test("what the app filed sits under Filed for you, with Undo", () => {
-  const blocks = draw([item("type", tickets("type", 2, ["bug"], "sure", { state: "applied", appliedBy: "lines:morning-brief", appliedAt: "2026-12-10T00:00:00.000Z" }))]);
-  assert.equal(blocks[1].text.text, "*Filed for you*");
-  assert.equal(blocks[2].accessory.text.text, "Undo");
+test("what Lines put on by itself says how sure, the line that let it, what it means, and Undo; an undo of it says the guard's count", () => {
+  const filed = { state: "applied" as const, appliedBy: "lines:morning-brief", appliedAt: "2026-12-10T00:00:00.000Z", probability: 1, floor: false };
+  const blocks = draw([{ ...item("type", tickets("type", 1, ["bug"], "sure", filed), "Export to CSV drops the last row"), subject: "made-up/sandbox#1", line: { call: 0.5, file: 0.91 } }]);
+  assert.equal(blocks[1].text.text, "*Lines put these on by itself*");
+  assert.equal(blocks[2].text.text, "Put *bug* on #1, Export to CSV drops the last row. 100% sure, and your signed line for type puts it on at 91% or more.\n_*bug*: Something is broken or behaves the wrong way._");
+  assert.deepEqual([blocks[2].accessory.text.text, blocks[2].accessory.action_id], ["Take bug off #1", "lines:undo"]);
+  const undone = draw([{ ...item("type", tickets("type", 1, ["bug"], "sure", { ...filed, state: "undone", undoneBy: "x", undoneAt: "2026-12-10T00:00:01.000Z" })), subject: "made-up/sandbox#1", undos: 1 }]);
+  assert.equal(undone[1].text.text, "You took *bug* off #1 on GitHub. Lines counts it: 1 of type's last 20 taken back. At 3, type stops putting labels on by itself until you reopen it.");
 });
 
 test("a rule that adds no label never asks: what it found sits in the folded group", () => {
@@ -126,7 +159,7 @@ test("a rule that adds no label never asks: what it found sits in the folded gro
   const blocks = draw([flag("likely")]);
   assert.equal(buttons(blocks).length, 0);
   assert.match(words(blocks), /has proof\*: looks like \*shows\*\. #2/);
-  assert.match(blocks[0].text.text, /Nothing left to decide/);
+  assert.match(blocks[0].text.text, /Nothing needs you/);
   assert.match(words(draw([flag("unsure")])), /has proof\*: not sure\. #2/);
 });
 

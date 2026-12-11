@@ -166,10 +166,10 @@ const LEAST = (port: string) => ({
   url: ADDRESS,
   redirect_url: `http://127.0.0.1:${port}/made`,
   callback_urls: [ADDRESS + ROUTES.back],
-  public: false,
+  public: true,
   hook_attributes: { url: ADDRESS, active: false },
   // As GitHub took them for the first real app, Dec 11.
-  default_permissions: { contents: "write", emails: "read", metadata: "read" },
+  default_permissions: { contents: "write", metadata: "read" },
   default_events: [],
   request_oauth_on_install: false,
 });
@@ -179,7 +179,7 @@ test("the manifest asks for the least, and for pull requests only when rules go 
     const at = begin({ via });
     const { manifest, text } = await at.ask();
     const least = LEAST(new URL(await at.opened).port);
-    assert.deepEqual(manifest, via === "pr" ? { ...least, default_permissions: { contents: "write", emails: "read", metadata: "read", pull_requests: "write" } } : least);
+    assert.deepEqual(manifest, via === "pr" ? { ...least, default_permissions: { contents: "write", metadata: "read", pull_requests: "write" } } : least);
     assert.equal(text.includes("Open a pull request"), via === "pr");
     await at.press();
     await at.run;

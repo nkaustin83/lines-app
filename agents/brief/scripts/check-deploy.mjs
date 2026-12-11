@@ -33,10 +33,13 @@ export const DOORS = [
   { name: "A try, from a page on another site", path: "/eve/v1/try", body: { title: "x", body: "x" }, refuses: [404], whileOn: [403] },
   { name: "That page asking if it may try", path: "/eve/v1/try", method: "OPTIONS", refuses: [404], whileOn: [403] },
   // The hosted workbench. Its sign-in is 404 while it is not set up.
-  ...["rules", "race"].flatMap((part) => [
+  ...["rules", "race", "chat"].flatMap((part) => [
     { name: `The workbench's ${part}, with no sign-in`, path: `/eve/v1/lines/${part}`, method: "GET", refuses: shut },
     { name: `A press on its ${part}, from a page on another site`, path: `/eve/v1/lines/${part}`, body: { do: "off", rule: "made-up" }, refuses: shut },
   ]),
+  // Who has an account, and the owner's yes or no to each. The owner's alone.
+  { name: "Who has an account, with no sign-in", path: "/eve/v1/lines/people", method: "GET", refuses: shut },
+  { name: "A yes to someone, from a page on another site", path: "/eve/v1/lines/people", body: { do: "admin", id: "made-up-id" }, refuses: shut },
   { name: "A sign-out, from a page on another site", path: "/eve/v1/lines/sign-out", body: {}, refuses: [403] },
   { name: "A sign-in, begun by a page on another site", path: "/eve/v1/lines/sign-in", method: "GET", refuses: [403, 404] },
   { name: "A sign-in no one began", path: "/eve/v1/lines/auth/callback/github?code=made-up&state=made-up", method: "GET", refuses: [302, 404, 429] },

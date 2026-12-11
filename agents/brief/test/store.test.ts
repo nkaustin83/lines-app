@@ -68,17 +68,19 @@ test("the whole Brief runs on Postgres: it posts, takes a tap, undoes one, and a
 
   let now: any[] = before;
   const tap = (actionId: string, value: string) => answerTap({ actionId, value, messageTs: "1.2", userId: "U0NATE", principalId: OWNER }, { channelId: "C0", request: async (op, body: any) => (op === "chat.update" && (now = body.blocks), { ok: true }) });
-  const add = before.filter((b: any) => b.type === "actions").flatMap((b: any) => b.elements).find((e: any) => e.text.text === "Add enhancement");
+  const add = before.filter((b: any) => b.type === "actions").flatMap((b: any) => b.elements).find((e: any) => e.text.text.startsWith("Put enhancement on #"));
   await tap(add.action_id, add.value);
   assert.equal(cards(now), cards(before) - 1);
   assert.equal((await store.get(add.value))?.state, "applied");
   const undo = now.find((b) => b.accessory?.action_id === "lines:undo" && b.text.text.includes("#2")).accessory;
   await tap("lines:undo", undo.value);
   assert.equal((await store.get(add.value))?.state, "undone");
-  assert.match(JSON.stringify(now), /Took \*enhancement\* off #2/);
-  const card = now.find((b) => b.accessory?.action_id === "lines:pick" && /priority of \*#2\*/.test(b.text.text));
-  await tap("lines:pick", card.accessory.options.at(-1).value);
-  assert.match(JSON.stringify(now), /Left the priority of #2 as it is/);
+  assert.match(JSON.stringify(now), /You took \*enhancement\* off #2/);
+  const card = now.findIndex((b) => /^\*Priority of #2\*/.test(b.text?.text ?? ""));
+  const leave = now[card + 1].elements.at(-1);
+  assert.equal(leave.text.text, "Leave #2 as it is");
+  await tap(leave.action_id, leave.value);
+  assert.match(JSON.stringify(now), /You left the priority of #2 as it is/);
   assert.deepEqual((await store.labeledCases()).map((c) => c.how), ["undo", "not-this"]);
 
   await postBrief(send);

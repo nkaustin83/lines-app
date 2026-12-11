@@ -54,11 +54,11 @@ test("the whole walk: refused, signed in, converted, raced, signed, the commit, 
   const seen = await open(page);
   await expect(step(page)).toHaveText("Step 1 of 7");
   await button(page, "Sign in").click();
-  await expect(page.getByText("Admins sign in here to change a rule.")).toBeVisible();
+  await expect(page.getByText("Sign in, or create an account to ask to join.")).toBeVisible();
   await expect(step(page)).toHaveText("Step 2 of 7");
   await button(page, "Sign in with GitHub").click();
   await button(page, /^mallory/).click();
-  await expect(page.getByText("Only this Lines' admins can sign in. Ask its owner to add you.")).toBeVisible();
+  await expect(page.getByText("You have no account here yet.")).toBeVisible();
   await expect(page.getByText("You came from GitHub as mallory")).toBeVisible();
   await button(page, "Try another account").click();
   await button(page, /, the owner$/).click();

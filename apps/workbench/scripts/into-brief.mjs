@@ -8,7 +8,7 @@ import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "no
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { getBase } from "./get-base.mjs";
+import { prepare } from "./get-base.mjs";
 
 const bench = fileURLToPath(new URL("..", import.meta.url));
 const output = resolve(process.argv[2] ?? join(bench, "..", "..", "agents", "brief", ".vercel", "output"));
@@ -25,21 +25,19 @@ const files = routes.findIndex((r) => r.handle === "filesystem");
 const catchAll = routes.findIndex((r) => typeof r.src === "string" && new RegExp(r.src).test("/admin.html") && r.dest && !r.continue);
 if (files < 0 || (catchAll >= 0 && catchAll < files)) stop("eve's build no longer serves files before its own routes, so the workbench would never be met. Nothing was added.");
 
-// The base's copy is not in git, so on Vercel it is fetched, at the commit the lock names.
+const run = (command) => {
+  const r = spawnSync(command, { cwd: bench, shell: true, stdio: "inherit" });
+  if (r.status !== 0) stop(`${command} failed, with exit code ${r.status}.`);
+};
+// The base's copy is not in git, so on Vercel it is fetched, at the commit the lock names, and installed over it.
 try {
-  if ((await getBase(bench, console.log)) === "nowhere") {
+  if ((await prepare(bench, run, console.log)) === "nowhere") {
     console.log("No workbench page in this deployment: there is no copy of the base, and its lock does not say where one is. The Brief goes out as it is.");
     process.exit(0);
   }
 } catch (e) {
   stop(e instanceof Error ? e.message : String(e));
 }
-const run = (command) => {
-  const r = spawnSync(command, { cwd: bench, shell: true, stdio: "inherit" });
-  if (r.status !== 0) stop(`${command} failed, with exit code ${r.status}.`);
-};
-// With what it is built with, whatever the machine says of production.
-if (!existsSync(join(bench, "node_modules"))) run("pnpm install --frozen-lockfile --prod=false");
 run("pnpm run build");
 
 const dist = join(bench, "dist");

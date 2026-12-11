@@ -22,13 +22,17 @@ type Given = {
   eveSays: boolean;
 };
 
+/** What an ask to accept is answered with, by code and with no model. Null when it is not one. */
+export function acceptSays(words: string, all: readonly Pick<RulesetItem, "needs">[], mine = true): string | null {
+  if (!ASKS_TO_ACCEPT.test(words)) return null;
+  const ready = all.filter((d) => !d.needs).length;
+  const waits = all.length ? `Rules holds ${all.length} ${all.length === 1 ? "draft" : "drafts"}, ${ready} ready to convert.` : "Rules holds no drafts now.";
+  return `Only ${mine ? "your" : "the owner's"} press of Convert accepts a rule, so I cannot. ${waits}`;
+}
+
 export const rulesThink = ({ eve, drafts, start, eveSays }: Given): Think => async (ask, signal) => {
-  if (ASKS_TO_ACCEPT.test(ask.words)) {
-    const all = drafts();
-    const ready = all.filter((d) => !d.needs).length;
-    const waits = all.length ? `Rules holds ${all.length} ${all.length === 1 ? "draft" : "drafts"}, ${ready} ready to convert.` : "Rules holds no drafts now.";
-    return { says: `Only your press of Convert accepts a rule, so I cannot. ${waits}` };
-  }
+  const code = acceptSays(ask.words, drafts());
+  if (code) return { says: code };
   const got = await eve(ask.words, signal);
   if (!got) return null;
   const rule = formOf(got.fields, EVE_DRAFTED_BY);

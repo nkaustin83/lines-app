@@ -4,6 +4,7 @@
 //
 // It imports nothing that is not node's own: packages/rules is handed to it, by the channel that serves it in agents/brief.
 import type { Admin, Env, Outside } from "./sign-in.ts";
+import { peopleRoutes, type PeoplePool } from "./people.ts";
 import { type RaceKit, raceRoutes } from "./race.ts";
 import { admin, AT, callback, refused, ROUTES, signIn, signOut, who } from "./sign-in.ts";
 
@@ -100,8 +101,8 @@ export function repoDoor(rules: Rules, env: Env) {
   return { at, trouble };
 }
 
-/** Everything the hosted workbench answers. The channel in agents/brief serves each as it is. `race` is there where there is a database to keep one in. */
-export function hostedRoutes(rules: Rules, outside: Outside & { now?: () => number; race?: RaceKit }): Route[] {
+/** Everything the hosted workbench answers. The channel in agents/brief serves each as it is. `race` and `pool` are there where there is a database. */
+export function hostedRoutes(rules: Rules, outside: Outside & { now?: () => number; race?: RaceKit; pool?: () => PeoplePool }): Route[] {
   const { env, now = () => Date.now() } = outside;
   const { at, trouble } = repoDoor(rules, env);
 
@@ -136,14 +137,16 @@ export function hostedRoutes(rules: Rules, outside: Outside & { now?: () => numb
     }
   }, outside);
 
+  const pool = outside.pool ?? outside.race?.pool;
   return [
     { method: "GET", path: ROUTES.in, handler: (r) => signIn(r, outside) },
     { method: "GET", path: ROUTES.back, handler: (r) => callback(r, outside) },
-    { method: "GET", path: ROUTES.refused, handler: async (r) => refused(r) },
+    { method: "GET", path: ROUTES.refused, handler: async () => refused() },
     { method: "POST", path: ROUTES.out, handler: (r) => signOut(r, outside) },
     { method: "GET", path: ROUTES.who, handler: (r) => who(r, outside) },
     { method: "GET", path: RULES, handler: read },
     { method: "POST", path: RULES, handler: press },
+    ...(pool ? peopleRoutes(pool, outside) : []),
     ...(outside.race ? raceRoutes(outside.race, rules, { ...outside, now }) : []),
   ];
 }

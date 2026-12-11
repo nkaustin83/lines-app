@@ -121,7 +121,7 @@ test("what is sure is filed on the issue, and Undo takes it back", async () => {
 test("a GitHub that does not answer changes nothing, and the one who tapped is told", async () => {
   issues = [issue("A theme")];
   const blocks = await draw(await morningBrief());
-  const add = buttons(blocks).flatMap((b) => b.elements).find((e: any) => e.text.text === "Add enhancement");
+  const add = buttons(blocks).flatMap((b) => b.elements).find((e: any) => e.text.text.startsWith("Put enhancement on #"));
   broken = true;
   const said: any[] = [];
   await answerTap({ actionId: "lines:apply:0", value: add.value, messageTs: "1.2", userId: "U0NATE", principalId: "slack:T0LINES:U0NATE" }, { channelId: "C0", request: async (op, body) => (said.push([op, body]), { ok: true }) });
@@ -158,7 +158,7 @@ test("at the third undo a rule's file line shuts by itself, the Brief says so, a
   issues = [issue("A third crash")];
   const blocks = await draw(await morningBrief());
   assert.deepEqual(labels(issues[0]!), [], "nothing was filed");
-  assert.match(JSON.stringify(blocks), /Looks like \*bug\*/, "it leads with its pick, and asks");
+  assert.match(JSON.stringify(blocks), /Lines thinks \*bug\*, \d+% sure\. type stopped putting labels on by itself after 3 of its last 20 were taken back, so it asks you\./, "it leads with its pick, and asks, and says why");
 
   // A ticket judged sure before the line shut asks too, if a chat applies it.
   const sure = { ...ticketStore().list().find((t) => t.state === "undone")!, id: newTicketId(), state: "open" as const };
@@ -178,8 +178,8 @@ test("with the model off, every card asks, and nothing is filed", async () => {
   const brief = await morningBrief();
   const blocks = await draw(brief);
   assert.equal(buttons(blocks).length, 2 * ASKS.length);
-  for (const b of buttons(blocks)) assert.match(blocks[blocks.indexOf(b) - 1].text.text, /^\*Which label fits\?\*/);
-  assert.doesNotMatch(JSON.stringify(blocks), /Filed for you|Looks like/);
+  for (const b of buttons(blocks)) assert.match(blocks[blocks.indexOf(b) - 1].text.text, /^\*(Type|Priority|Area) of #\d+\*, [^\n]+\nLines has no answer from its model this time, so it asks you\./);
+  assert.doesNotMatch(JSON.stringify(blocks), /Lines put these on by itself|Lines thinks/);
   assert.deepEqual(issues.map(labels), [[], []]);
   assert.ok(!asked.some((a) => !a.startsWith("GET")), "nothing was written");
   const tickets = ticketStore().list().filter((t) => brief.cards.some((c) => c.decisionId === t.decisionId));

@@ -38,7 +38,9 @@ const places: MountPlace[] = [
   { id: "rules", name: "Rules", layout: "canvas", scope: "Every rule", back: "Rules", surface: "rules" },
 ];
 
-export function mountWorkbench({ door, seam, plug, me }: { door: RulesDoor; seam: ReturnType<typeof seamOver>; plug: ComponentProps<typeof AppMount>["plug"]; me: Looking }): void {
+type Chat = ComponentProps<typeof AppMount>["chat"];
+/** `chat` is the dock's chat: false where no agent answers, or its own words. Door 17, opened at 0.6.6. */
+export function mountWorkbench({ door, seam, plug, me, chat }: { door: RulesDoor; seam: ReturnType<typeof seamOver>; plug: ComponentProps<typeof AppMount>["plug"]; me: Looking; chat?: Chat }): void {
   // What another window or program changed is read when this page is looked at again.
   addEventListener("focus", () => void door.refresh());
   addEventListener("storage", () => door.draftsElsewhere());
@@ -52,7 +54,7 @@ export function mountWorkbench({ door, seam, plug, me }: { door: RulesDoor; seam
   createRoot(root).render(
     <StrictMode>
       <ShellPage>
-        <AppMount app={{ id: "lines", name: "Lines", scope: project ? `${project}'s issues` : "Decision rules", mark: { image: MARK } }} me={me} seam={seam} plug={plug} agent="eve" places={places} surfaces={surfaces} looks={looks} defaults={defaults} plant={plant} />
+        <AppMount app={{ id: "lines", name: "Lines", scope: project ? `${project}'s issues` : "Decision rules", mark: { image: MARK } }} me={me} seam={seam} plug={plug} agent="eve" chat={chat} places={places} surfaces={surfaces} looks={looks} defaults={defaults} plant={plant} />
       </ShellPage>
     </StrictMode>,
   );

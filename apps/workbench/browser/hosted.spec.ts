@@ -1,4 +1,4 @@
-// The hosted workbench, from a visitor's first look to an admin's commit: the built pages, this Lines' own routes, and a
+// The hosted workbench, from a visitor's first look, to an account that waits, to an admin's commit: the built pages, this Lines' own routes, and a
 // browser. GitHub is made up, at both ends: its sign-in page, and the repo the rules are in.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -19,7 +19,8 @@ import { type StandIn, standInGitHub } from "../../../packages/rules/test/stand-
 import { yesesFor } from "../src/ruleset/made-up-folder.ts";
 import { hostedRoutes } from "../server/hosted.ts";
 import { madeUpAuth, madeUpGitHub, TOKEN, CLIENT_SECRET } from "../server/made-up-auth.mjs";
-import { type Auth, signInOptions } from "../server/sign-in.ts";
+import type { PeoplePool } from "../server/people.ts";
+import { type Auth, member, signInOptions } from "../server/sign-in.ts";
 
 const ROOT = new URL("../../../", import.meta.url);
 const text = (path: string) => readFileSync(new URL(path, ROOT), "utf8");
@@ -37,6 +38,10 @@ const signsInAs = (login: string, id: number) => void (signsIn.says = { login, i
 let via = "commit";
 let deployed = "old";
 let gitHub: StandIn;
+// The runs lane's chat, made up: what it was asked, and what it answers.
+let chats: { turns: { by: string; text: string }[]; draft: { id: string } | null }[] = [];
+let says: { status?: number; body: unknown } = { body: {} };
+let made: Awaited<ReturnType<typeof madeUpAuth>>;
 const file = (path: string) => gitHub.files()[path] ?? "null";
 const env: Record<string, string> = {};
 
@@ -53,7 +58,12 @@ test.beforeAll(async () => {
 
   const rules = { giveYes, convert, githubRepo: (at: Parameters<typeof githubRepo>[0]) => githubRepo({ ...at, send: gitHub.send }) };
   globalThis.fetch = signsIn.fetch;
-  const routes = hostedRoutes(rules, { env, auth: () => auth });
+  const routes = hostedRoutes(rules, { env, auth: () => auth, pool: () => made.pool as PeoplePool });
+  routes.push({
+    method: "POST",
+    path: "/eve/v1/lines/chat",
+    handler: member(async (r) => (chats.push((await r.json()) as (typeof chats)[number]), Response.json(says.body, { status: says.status ?? 200 })), { env, auth: () => auth }),
+  });
   const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".ico": "image/x-icon" };
   server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", address);
@@ -83,7 +93,8 @@ test.beforeAll(async () => {
   const at = server.address();
   address = `http://localhost:${typeof at === "object" && at ? at.port : 0}`;
   Object.assign(env, { BETTER_AUTH_URL: address, BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: `${owner},ana`, LINES_RULES_REPO: `${owner}/lines`, LINES_RULES_BRANCH: "main" });
-  auth = (await madeUpAuth({ betterAuth, getMigrations, PGlite, signInOptions }, env)).auth;
+  made = await madeUpAuth({ betterAuth, getMigrations, PGlite, signInOptions }, env);
+  auth = made.auth;
 });
 test.afterAll(() => {
   globalThis.fetch = realFetch;
@@ -94,6 +105,8 @@ test.beforeEach(async () => {
   signsInAs(owner, 7);
   via = "commit";
   deployed = "old";
+  chats = [];
+  for (const t of ["lines_user", "lines_rate_limit"]) await made.db.query(`delete from "${t}"`);
   const files: Record<string, string> = { "rules/lists.json": text("rules/lists.json"), "config/owner.json": text("config/owner.json"), "README.md": "not a rule" };
   for (const id of ["area", "has-proof", "priority", "type"]) for (const f of ["rule.json", "labels.json"]) files[`rules/${id}/${f}`] = text(`rules/${id}/${f}`);
   Object.assign(files, await yesesFor(...["area", "has-proof", "priority", "type"].map((id) => text(`rules/${id}/rule.json`))));
@@ -182,10 +195,10 @@ test("off and on are commits, and another admin may look and change nothing", as
   expect(gitHub.messages().length).toBe(writes);
 });
 
-test("someone who is not an admin is told to ask the owner, and is not let in", async ({ page }) => {
+test("someone with no account is told so, and is not let in", async ({ page }) => {
   signsInAs("mallory", 9);
   await signIn(page);
-  await expect(page.getByText("Only this Lines' admins can sign in. Ask its owner to add you.")).toBeVisible();
+  await expect(page.getByText("You have no account here yet. Create one with GitHub, and this Lines' owner says yes or no.")).toBeVisible();
   await expect(page.getByText("You came from GitHub as mallory")).toBeVisible();
   // Nor does it say who could.
   await expect(page.getByText(new RegExp(`${owner}|ana`, "i"))).toHaveCount(0);
@@ -253,4 +266,111 @@ test("a press over rules that moved since is refused, and what moved is kept", a
   await button(page, "Turn it off").click();
   await expect(page.getByText(/rules changed since this page read them/).first()).toBeVisible();
   expect(gitHub.messages()[0]).toBe("Someone else's");
+});
+
+// Accounts and the chat. Nate's words, Dec 11: "The user needs to have the ability to chat about what's going on in Lines and
+// iterate with the agent to craft the rules they want. I also noticed we don't have a create account portal or method".
+const SHOTS = process.env["LINES_SHOTS"];
+const shot = async (page: Page, name: string) => void (SHOTS && (await page.screenshot({ path: join(SHOTS, `${name}.png`) })));
+const ask = async (page: Page, words: string) => {
+  await page.getByLabel("Ask or direct the work").fill(words);
+  await page.getByLabel("Ask or direct the work").press("Enter");
+};
+const DRAFT = { kind: "lines-rule", version: 1, id: "has-steps", question: "Pick whether this GitHub issue says how to make the problem happen again.", options: [{ id: "has-steps", sentence: "It gives steps." }, { id: "no-steps", sentence: "It gives none." }], wayOut: null, floor: "ask", undo: true, outsideEffect: false, askOnly: [], draftedBy: "x", acceptedBy: null, acceptedAt: null };
+const COSTS = { costUsd: 0.0004, todayUsd: 0.002 };
+
+test("a person creates an account and waits, the owner says yes, and they are in as a member", async ({ browser }) => {
+  const theirs = await (await browser.newContext()).newPage();
+  signsInAs("mallory", 9);
+  await theirs.goto(`${address}/admin.html`);
+  await shot(theirs, "accounts-1-sign-in");
+  await button(theirs, "Create an account").click();
+  await expect(theirs.getByRole("heading", { name: "Your account is made" })).toBeVisible();
+  await expect(theirs.getByText("Signed in as mallory")).toBeVisible();
+  await shot(theirs, "accounts-2-waiting");
+  await expect(theirs.locator("[data-ruleset]")).toHaveCount(0);
+  expect(await theirs.evaluate(async () => [(await fetch("/eve/v1/lines/rules")).status, (await fetch("/eve/v1/lines/people")).status, (await fetch("/eve/v1/lines/chat", { method: "POST", body: "{}" })).status])).toEqual([403, 403, 403]);
+
+  const page = await (await browser.newContext()).newPage();
+  signsInAs(owner, 7);
+  await signIn(page);
+  await inRules(page);
+  await expect(tags(page)).toHaveText([owner, `${owner}/lines`, "main"]);
+  await page.getByRole("button", { name: "People 1 waiting" }).click();
+  const people = page.locator("[data-people]");
+  await expect(people.getByRole("region", { name: "Waiting for your yes: 1" })).toContainText("mallory");
+  await shot(page, "accounts-3-people");
+  // The owner's own row holds no way to lock themself out.
+  await expect(people.locator(`[data-person="${owner}"]`).getByRole("button")).toHaveCount(0);
+  await people.getByRole("button", { name: "Member: mallory" }).click();
+  await expect(people.getByRole("status")).toHaveText("mallory is a member.");
+  await expect(people.getByRole("region", { name: "In: 2" })).toContainText("mallory");
+
+  await button(theirs, "Look again").click();
+  await expect(bar(theirs)).toBeVisible();
+  await expect(tags(theirs)).toHaveText(["mallory", "member"]);
+  await expect(row(theirs, "type")).toBeVisible();
+  await expect(theirs.getByRole("button", { name: /^People/ })).toHaveCount(0);
+  await shot(theirs, "accounts-4-member");
+  // They write a draft, and cannot accept it.
+  await write(theirs);
+  await button(theirs, "Convert").click();
+  await expect(theirs.getByText("Only Lines' owner can accept. Nothing changed.").first()).toBeVisible();
+  expect(gitHub.messages()).toHaveLength(1);
+
+  await people.getByRole("button", { name: "Remove: mallory" }).click();
+  await people.getByRole("button", { name: "Remove them: mallory" }).click();
+  await expect(people.locator('[data-person="mallory"]')).toHaveCount(0);
+  await theirs.reload();
+  await expect(theirs.getByRole("heading", { name: "Sign in to Lines" })).toBeVisible();
+  await theirs.context().close();
+  await page.context().close();
+});
+
+test("a no leaves nothing of them", async ({ browser, page }) => {
+  const theirs = await (await browser.newContext()).newPage();
+  signsInAs("mallory", 9);
+  await theirs.goto(`${address}/admin.html?refused`);
+  await button(theirs, "Create an account").click();
+  await expect(theirs.getByRole("heading", { name: "Your account is made" })).toBeVisible();
+  signsInAs(owner, 7);
+  await signIn(page);
+  await inRules(page);
+  await page.getByRole("button", { name: /^People/ }).click();
+  await page.getByRole("button", { name: "No: mallory" }).click();
+  await expect(page.locator("[data-people]").getByRole("status")).toContainText("You said no to mallory");
+  expect((await made.rows("lines_user")).map((u) => u["login"])).toEqual([owner]);
+  await button(theirs, "Look again").click();
+  await expect(button(theirs, "Create an account")).toBeVisible();
+  await theirs.context().close();
+});
+
+test("a person chats, a draft lands in Rules, the next ask changes it, and each answer says its cost", async ({ page }) => {
+  await signIn(page);
+  await inRules(page);
+  says = { body: { says: "priority has no signed line above 0.9.", draft: null, changes: false, advice: [], note: null, ...COSTS } };
+  await ask(page, "Why does priority ask so often?");
+  await expect(page.getByText("priority has no signed line above 0.9. This ask cost 0.04 cents. Today: 0.2 cents.").first()).toBeVisible();
+  says = { body: { says: "Here is one.", draft: DRAFT, changes: false, advice: [], note: null, ...COSTS } };
+  await ask(page, "Draft a rule for issues with no steps");
+  await expect(row(page, "has-steps")).toContainText("Draft");
+  await button(page, "Chat").click();
+  // Door 17, taken at 0.6.6: the chat's own words.
+  await expect(page.locator("[data-chat]")).toHaveAttribute("aria-label", "Chat with eve");
+  await shot(page, "chat-1-draft");
+  // The form is open on it, and changes under the person's eye.
+  await row(page, "has-steps").getByRole("button", { name: /has-steps|Edit|Open/ }).first().click();
+  says = { body: { says: "Plainer now.", draft: { ...DRAFT, options: [DRAFT.options[0], { id: "no-steps", sentence: "It does not say how." }] }, changes: true, advice: [], note: null, ...COSTS } };
+  await ask(page, "Make option 2 plainer");
+  await expect(page.locator('[data-rule-option="1"]').getByLabel("Sentence")).toHaveValue("It does not say how.");
+  await shot(page, "chat-2-changed");
+  expect(chats.map((c) => [c.turns.length, c.draft?.id ?? null])).toEqual([[1, null], [3, null], [5, "has-steps"]]);
+  // Nothing was accepted, and nothing was written.
+  expect(gitHub.messages()).toHaveLength(1);
+  await ask(page, "accept it");
+  await expect(page.getByText("Only your press of Convert accepts a rule, so I cannot.").first()).toBeVisible();
+  expect(chats).toHaveLength(3);
+  says = { status: 409, body: { why: "This Lines may not call a model here." } };
+  await ask(page, "One more");
+  await expect(page.getByText("This Lines may not call a model here.").first()).toBeVisible();
 });

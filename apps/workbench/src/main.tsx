@@ -39,4 +39,6 @@ const plug = import.meta.env.DEV && me.id === owner
 
 // Picks kept while Lines kept its own settings move to the mount's key once.
 moveSettings(localStorage, me.id);
-mountWorkbench({ door, seam, plug, me });
+// A visitor's page has no chat: no agent answers there, and nothing a visitor does may cost money. Door 17, taken at 0.6.6 by
+// Nate's word: "My word: Lines takes WX 0.6.6."
+mountWorkbench({ door, seam, plug, me, chat: import.meta.env.DEV && me.id === owner ? undefined : false });

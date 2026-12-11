@@ -9,7 +9,7 @@
 import type { Rule } from "@eve-lines/shapes";
 import { Mention, type MountSurface } from "@wxbase/shell";
 import { Button, cx, Notice, Tag } from "@wxbase/ui";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 
 import { RULE_SURFACE_CSS } from "../drafts/rule-surface-css.ts";
 import { RuleFields } from "../drafts/rule-surface.tsx";
@@ -57,7 +57,8 @@ export type RulesetDoor = {
   openFolder(): Promise<void>;
   /** Rules to read, and nothing to write: a built page. */
   readOnly: boolean;
-  save(key: string, rule: Rule, labels: Labels): void;
+  /** `advice` is what eve says of it now, when eve is who changed it. */
+  save(key: string, rule: Rule, labels: Labels, advice?: readonly string[]): void;
   remove(key: string): void;
   add(list: ListName, slug: string): void;
   convert(key: string): Promise<Converted>;
@@ -65,6 +66,8 @@ export type RulesetDoor = {
   change(key: string, change: Change, yes: boolean): Promise<Converted>;
   /** Races, and the signing of their lines, where there is a server to run one. */
   race?: RaceDoor | undefined;
+  /** For the owner on the web: People, opened from Rules, since the base has one Canvas place, door 18. How many wait for a yes. */
+  people?: { waiting(): number; listen(heard: () => void): () => void; body: ReactNode } | undefined;
   /** How Rules was left, so coming back finds it that way. */
   left: LeftAt;
   /** One line under the title, when what is shown is not all real. */
@@ -561,8 +564,24 @@ function Bar({ at, onPress }: { at: Where; onPress: () => void }) {
   );
 }
 
+/** People, in place of the list, with the way back to it. */
+function PeopleHere({ door, onBack }: { door: RulesetDoor; onBack: () => void }) {
+  return (
+    <>
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={onBack}>Back to Rules</Button>
+      </div>
+      {door.people?.body}
+    </>
+  );
+}
+const noPeople = () => () => {};
+const none = () => 0;
+
 function Rules({ door }: { door: RulesetDoor }) {
   const ruleset = useSyncExternalStore(door.listen, door.now);
+  const waiting = useSyncExternalStore(door.people?.listen ?? noPeople, door.people?.waiting ?? none);
+  const [people, setPeople] = useState(false);
   const [writing, setWritingNow] = useState<string | null>(() => door.left.read().writing);
   const [said, setSaid] = useState<string | null>(null);
   const [root, setRoot] = useState<HTMLElement | null>(null);
@@ -580,7 +599,17 @@ function Rules({ door }: { door: RulesetDoor }) {
     <div ref={setRoot} data-ruleset="" className="[overflow-anchor:none] text-text">
       {ruleset.folder?.bar ? <Bar at={ruleset.folder} onPress={() => void door.openFolder()} /> : null}
       <div className="mx-auto grid w-full max-w-[60rem] content-start gap-4 p-4">
-      {item ? (
+      {door.people && !item ? (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button aria-pressed={people} onClick={() => setPeople(!people)}>
+            People
+            {waiting ? <Tag tone="caution" className="ml-2">{`${waiting} waiting`}</Tag> : null}
+          </Button>
+        </div>
+      ) : null}
+      {people && !item ? (
+        <PeopleHere door={door} onBack={() => setPeople(false)} />
+      ) : item ? (
         <Write
           key={item.key}
           item={item}

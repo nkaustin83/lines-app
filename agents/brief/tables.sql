@@ -4,12 +4,15 @@ CREATE TABLE IF NOT EXISTS lines_calls (seq bigint GENERATED ALWAYS AS IDENTITY 
 CREATE TABLE IF NOT EXISTS lines_briefs (seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, body jsonb NOT NULL);
 CREATE TABLE IF NOT EXISTS lines_cases (seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, body jsonb NOT NULL);
 CREATE TABLE IF NOT EXISTS lines_tries (visitor text NOT NULL, hour text NOT NULL, n integer NOT NULL, PRIMARY KEY (visitor, hour));
+CREATE TABLE IF NOT EXISTS lines_chats (seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, at timestamptz NOT NULL DEFAULT now(), most_usd double precision NOT NULL, cost_usd double precision);
 CREATE INDEX IF NOT EXISTS lines_calls_at ON lines_calls (((body ->> 'at') COLLATE "C"));
 
 -- The hosted workbench's tables, as apps/workbench/server/tables.sql has them.
 -- The sign-in's five, as Better Auth 1.7.30 makes them, by npx auth@latest migrate. sign-in.test.ts holds the two the same.
 
-create table if not exists "lines_user" ("id" text not null primary key, "name" text not null, "email" text not null unique, "emailVerified" boolean not null, "image" text, "createdAt" timestamptz default CURRENT_TIMESTAMP not null, "updatedAt" timestamptz default CURRENT_TIMESTAMP not null, "login" text not null, "githubId" text not null);
+create table if not exists "lines_user" ("id" text not null primary key, "name" text not null, "email" text not null unique, "emailVerified" boolean not null, "image" text, "createdAt" timestamptz default CURRENT_TIMESTAMP not null, "updatedAt" timestamptz default CURRENT_TIMESTAMP not null, "login" text not null, "githubId" text not null, "role" text);
+
+alter table "lines_user" add column if not exists "role" text;
 
 create table if not exists "lines_session" ("id" text not null primary key, "expiresAt" timestamptz not null, "token" text not null unique, "createdAt" timestamptz default CURRENT_TIMESTAMP not null, "updatedAt" timestamptz not null, "ipAddress" text, "userAgent" text, "userId" text not null references "lines_user" ("id") on delete cascade);
 

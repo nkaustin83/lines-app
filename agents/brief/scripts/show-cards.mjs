@@ -43,23 +43,21 @@ async function taps(blocks, all) {
   }
   return now;
 }
-const button = (text) => (blocks) => blocks.filter((b) => b.type === "actions").flatMap((b) => b.elements).find((e) => e.text.text === text);
-const option = (text, about) => (blocks) => {
-  const card = blocks.find((b) => b.accessory?.options && b.text.text.includes(about));
-  return { action_id: card.accessory.action_id, value: card.accessory.options.find((o) => o.text.text === text).value };
-};
+const button = (start) => (blocks) => blocks.filter((b) => b.type === "actions").flatMap((b) => b.elements).find((e) => e.text.text.startsWith(start));
+/** A card's button to leave its issue as it is. */
+const leave = (about) => (blocks) => blocks[blocks.findIndex((b) => b.text?.text.startsWith(about)) + 1].elements.at(-1);
 
 const shown = [];
 const add = (name, why, blocks) => shown.push({ name, why, blocks });
 // With the model off, each rule returns its floor, as one with no signed line does: the cards are the same.
 const today = await morning("off", titles.map((t) => [t]));
-add("With the model off", "Every card asks. It offers the rule's first three options, in the rule's own order, and the rest behind Something else. A rule with no signed line asks the same way.", today.blocks);
+add("With the model off", "Every card asks, and says why. It shows the rule's first three options, each with its sentence, in the rule's own order, and the rest in a list. Each button says which label goes on which issue, and one leaves the issue as it is.", today.blocks);
 const signed = await morning("mock", [[titles[0]], [titles[1]], [titles[2], "bug"]]);
-add("With your signed lines", "A sure one is filed, with Undo. A likely one leads with its pick, with Not this beside it. An unsure one asks. The third issue already had a type label, so type asks nothing there.", signed.blocks);
-add("After your taps", "Three taps on the Brief above: yes to the likely card, then Undo on the filed one, then None of these on a priority card. Each answers its own card, and the count follows.", await taps(signed.blocks, [
-  button("Add enhancement"),
+add("With your signed lines", "A sure one is put on by itself, with how sure and the line that let it, and a button to take it off. A likely one leads with its pick. An unsure one asks, and says how sure Lines was and the number it files at. The third issue already had a type label, so type asks nothing there.", signed.blocks);
+add("After your taps", "Three taps on the Brief above: yes to the likely card, then taking back the one put on by itself, then leaving a priority as it is. Each answers its own card, says what is on GitHub now, and the count follows.", await taps(signed.blocks, [
+  button("Put enhancement on #"),
   (blocks) => blocks.find((b) => b.accessory?.action_id === "lines:undo").accessory,
-  option("None of these", "priority of *#" + (number - 2)),
+  leave("*Priority of #" + (number - 2)),
 ]));
 add("When Undo gets too common", "At 3 undos in the last 20 it filed, a rule stops filing by itself, and the Brief says so. Only you can start it again.", briefBlocks(today.brief.repo, today.items, { shut: ["type"] }).blocks);
 const busy = await morning("off", Array.from({ length: 12 }, (_, i) => [`Made-up issue ${i + 1}`]));

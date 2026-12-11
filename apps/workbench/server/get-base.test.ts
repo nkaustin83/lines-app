@@ -3,14 +3,15 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const bench = fileURLToPath(new URL("..", import.meta.url));
-const { getBase } = (await import(new URL("../scripts/get-base.mjs", import.meta.url).href)) as { getBase(bench: string, say?: (line: string) => void): Promise<"here" | "got" | "nowhere"> };
+type Got = "here" | "got" | "nowhere";
+const { getBase, prepare, INSTALL } = (await import(new URL("../scripts/get-base.mjs", import.meta.url).href)) as { getBase(bench: string, say?: (line: string) => void): Promise<Got>; prepare(bench: string, run: (command: string) => void, say?: (line: string) => void): Promise<Got>; INSTALL: string };
 const COPY = join(bench, "wxbase");
 type Lock = { base: { commit: string; from?: string; release?: string; packages: Record<string, string> }; files: Record<string, string> };
 const REAL = JSON.parse(readFileSync(join(COPY, "wxbase.lock.json"), "utf8")) as Lock;
@@ -23,6 +24,8 @@ let commit = "";
 const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=A test", "-c", "user.email=test@example.com", "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", ...args], { cwd: repo, encoding: "utf8" }).trim();
 const put = (root: string, path: string, bytes: Buffer | string) => {
   mkdirSync(dirname(join(root, path)), { recursive: true });
+  // The pull leaves its files read only.
+  if (existsSync(join(root, path))) chmodSync(join(root, path), 0o644);
   writeFileSync(join(root, path), bytes);
 };
 before(() => {
@@ -63,10 +66,47 @@ test("with no copy here, the base is fetched at the lock's commit, and every fil
   assert.equal(await getBase(at), "here");
 });
 
-test("a copy that is here is left as it is, and nothing is fetched", { skip }, async () => {
-  const { at } = clone((l) => (l.base.from = "https://nowhere.invalid/x.git"));
-  put(at, "wxbase/packages/a.txt", "here");
+test("a copy that is the lock's is left as it is, and nothing is fetched", { skip }, async () => {
+  const { at } = clone();
+  assert.equal(await getBase(at), "got");
+  // From here on, a fetch would fail.
+  const lockFile = join(at, "wxbase", "wxbase.lock.json");
+  chmodSync(lockFile, 0o644);
+  writeFileSync(lockFile, readFileSync(lockFile, "utf8").replace(repo.replaceAll("\\", "\\\\"), "https://nowhere.invalid/x.git"));
   assert.equal(await getBase(at), "here");
+});
+
+// Dec 11: Vercel's build cache kept the copy of 0.6.5 under a lock of 0.6.6, and it was taken as here.
+test("a copy that is not the lock's, as a build cache keeps one, is cleared and fetched again", { skip }, async () => {
+  const one = "packages/shell/src/chat.tsx";
+  const stale: [string, (at: string) => void][] = [
+    ["a file of another release", (at) => put(at, `wxbase/${one}`, "export const old = 1;\n")],
+    ["a file the lock does not name", (at) => put(at, "wxbase/packages/shell/src/old.ts", "export {};\n")],
+    ["a file that is gone", (at) => rmSync(join(at, "wxbase", one))],
+    ["only some of it", (at) => rmSync(join(at, "wxbase", "packages", "seam"), { recursive: true })],
+  ];
+  for (const [what, plant] of stale) {
+    const { at } = clone();
+    assert.equal(await getBase(at), "got", what);
+    chmodSync(join(at, "wxbase", "packages", "shell", "src"), 0o755);
+    plant(at);
+    // What an install made is not the base's, and is never a reason to fetch.
+    put(at, "wxbase/packages/shell/node_modules/x/index.js", "1");
+    const said: string[] = [];
+    assert.equal(await getBase(at, (l) => said.push(l)), "got", what);
+    assert.match(said[0] ?? "", /^The copy here is not the lock's: .*It is fetched again\.$/, what);
+    assert.ok(!existsSync(join(at, "wxbase", "packages", "shell", "src", "old.ts")), what);
+    assert.equal(await getBase(at), "here", what);
+  }
+  // One that cannot be fetched again leaves nothing stale to build from.
+  const { at, left } = clone();
+  await getBase(at);
+  put(at, `wxbase/${one}`, "export const old = 1;\n");
+  const lockFile = join(at, "wxbase", "wxbase.lock.json");
+  chmodSync(lockFile, 0o644);
+  writeFileSync(lockFile, readFileSync(lockFile, "utf8").replace(repo.replaceAll("\\", "\\\\"), join(dir, "nothing.git").replaceAll("\\", "\\\\")));
+  await assert.rejects(getBase(at), /cannot be reached|could not be fetched/);
+  assert.deepEqual(left(), ["wxbase.lock.json"]);
 });
 
 test("a lock that does not say where the base is fetches nothing, and says so", { skip }, async () => {
@@ -101,4 +141,24 @@ test("a base that has moved on since gives the lock's own commit, not its newest
   const { at } = clone();
   assert.equal(await getBase(at), "got");
   assert.ok(!existsSync(join(at, "wxbase", "packages", "shell", "src", "new.ts")));
+});
+
+// Dec 11: Vercel's build cache kept node_modules linked to the copy of 0.6.5, and the install was skipped because it was there.
+test("the workbench's packages are installed over the base every time, a stale node_modules or none", { skip }, async () => {
+  for (const [what, plant] of [["none", () => {}], ["one linked to another release", (at: string) => put(at, "node_modules/@wxbase/seam/package.json", '{"version":"0.6.5"}')]] as const) {
+    const { at } = clone();
+    plant(at);
+    for (const want of ["got", "here"]) {
+      const ran: string[] = [];
+      assert.equal(await prepare(at, (c) => void ran.push(c)), want, what);
+      assert.deepEqual(ran, [INSTALL], `${what}, ${want}`);
+    }
+  }
+  // An install that fails stops the build, and with no base to fetch nothing is installed.
+  const { at } = clone();
+  await assert.rejects(prepare(at, () => { throw new Error("install failed"); }), /install failed/);
+  const none = clone((l) => void delete l.base.from);
+  const ran: string[] = [];
+  assert.equal(await prepare(none.at, (c) => void ran.push(c)), "nowhere");
+  assert.deepEqual(ran, []);
 });

@@ -105,11 +105,12 @@ export function manifestFor({ origin, owner, via, port }: { origin: string; owne
     redirect_url: `http://127.0.0.1:${port}/made`,
     // Where Better Auth takes a sign-in back: sign-in.ts holds the same, and setup.test.ts holds the two together.
     callback_urls: [`${origin}/eve/v1/lines/auth/callback/github`],
-    public: false,
+    // GitHub lets only a private app's own account sign in through it, so a second person could not create an account. Public, anyone
+    // may try, and the owner says who gets in: sign-in.ts.
+    public: true,
     hook_attributes: { url: origin, active: false },
-    // Better Auth's GitHub sign-in reads the person's email address. A manifest calls that permission emails, where GitHub's
-    // REST docs call it email_addresses, which GitHub refuses here: found making the first real app, Dec 11.
-    default_permissions: { contents: "write", emails: "read", metadata: "read", ...(via === "pr" ? { pull_requests: "write" as const } : {}) },
+    // No email address: Lines keeps none.
+    default_permissions: { contents: "write", metadata: "read", ...(via === "pr" ? { pull_requests: "write" as const } : {}) },
     default_events: [],
     request_oauth_on_install: false,
   };

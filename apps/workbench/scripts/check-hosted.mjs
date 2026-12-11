@@ -2,8 +2,9 @@
 //
 // The page anyone may read has no way to start a model call or to write a rule. Nate's words on wb-eve, Dec 8: "It runs on my
 // machine only. The hosted page has no route that starts a model call." main.tsx takes the agent and the folder only under
-// import.meta.env.DEV, so a build drops both, and this proves it. The page an admin signs in to may ask this Lines' own
-// routes, under /eve/v1/lines, and no other, and may keep a draft. Everything else that is refused in the one is in the other.
+// import.meta.env.DEV, so a build drops both, and this proves it. The page a person signs in to may ask this Lines' own
+// routes, each by name below, and no other, and may keep a draft. One of them, the chat, may start a model call, behind the
+// sign-in: Nate's words, Dec 11, "The user needs to have the ability to chat". Everything else refused in the one is in the other.
 //   node scripts/check-hosted.mjs [folder]
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -12,7 +13,7 @@ import { fileURLToPath } from "node:url";
 const dist = resolve(process.argv[2] ?? fileURLToPath(new URL("../dist", import.meta.url)));
 /** No page built may hold one. */
 const EVERYWHERE = [
-  [/\/eve\/v1(?!\/lines\/)/, "eve's routes"],
+  [/\/eve\/v1(?!\/lines\/(?:rules|race|who|people|chat|sign-in\?another|sign-in\?create|sign-in|sign-out)(?=["'`]))/, "a route it may not ask"],
   [/eve\/client/, "eve's client"],
   [/sessions\.create/, "eve's client"],
   [/127\.0\.0\.1:4328/, "the agent's dev port"],
@@ -30,6 +31,7 @@ const EVERYWHERE = [
 const VISITOR = [
   [/\/eve\/v1/, "this Lines' own routes"],
   [/ruleset-drafts/, "an admin's drafts"],
+  [/What you may do here|Waiting for your yes/, "the page a person signs in to"],
 ];
 /** The admin's own files. One by any other name is held to the stricter list. */
 const ADMINS = /^(admin\.html|assets\/admin-[\w-]+\.js)$/;
@@ -55,4 +57,4 @@ if (found.length) {
   console.log(`A built page holds what it may not:\n${found.join("\n")}`);
   process.exit(1);
 }
-console.log("The page anyone may read holds no way to a model, no lab, no route, and no way to write a rule. The admin's holds only this Lines' own routes.");
+console.log("The page anyone may read holds no way to a model, no lab, no route, and no way to write a rule. The one a person signs in to holds only this Lines' own routes, and the chat alone may start a model call.");

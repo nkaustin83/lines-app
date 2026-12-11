@@ -28,14 +28,14 @@ try {
   await withEve("brief", { SLACK_API_BASE_URL: slack.url, GITHUB_API_BASE_URL: github.url }, async ({ base, out }) => {
     const { status, sessions, posts, ts, blocks } = await postBrief(base, slack);
     check("The schedule posts one Brief, with no agent turn", status === 200 && posts.length === 1 && sessions?.length === 0, `HTTP ${status}, ${posts.length} post`);
-    const said = Number(/ (\d+) decisions?\./.exec(blocks[0].text.text)?.[1]);
-    check("The count is the decisions shown", said === cards(blocks).size, `says ${said}, shows ${cards(blocks).size}`);
+    const said = Number(/ (\d+) questions? needs? you\./.exec(blocks[0].text.text)?.[1]);
+    check("The count is the questions shown", said === cards(blocks).size, `says ${said}, shows ${cards(blocks).size}`);
     check("It stays inside Slack's 50 blocks", blocks.length <= 50, `${blocks.length} blocks`);
     check("Cards that need nothing sit in one folded group", blocks.filter((b) => b.type === "container" && b.default_collapsed).length === 1);
     check("It ends and says so", text([blocks.at(-1)]).includes("That is all of it."));
-    check("The sure one was filed: its label is on the issue", github.calls.some((c) => c.method === "POST" && c.url === `/repos/${REPO}/issues/1/labels`) && text(blocks).includes("Filed for you"));
+    check("The sure one was filed: its label is on the issue", github.calls.some((c) => c.method === "POST" && c.url === `/repos/${REPO}/issues/1/labels`) && text(blocks).includes("Lines put these on by itself"));
 
-    const add = buttons(blocks).find((b) => b.text.text === "Add enhancement" && b.style === "primary");
+    const add = buttons(blocks).find((b) => b.text.text === "Put enhancement on #2" && b.style === "primary");
     await sendTap(base, add, ts, "U0OTHER");
     await wait(1500);
     check("Someone else's tap changes nothing", slack.messages.get(ts) === blocks && !github.calls.some((c) => c.url.includes("/issues/2/labels")) && slack.calls.some((c) => c.method === "chat.postEphemeral" && c.body.user === "U0OTHER"));
@@ -45,18 +45,18 @@ try {
     const after = slack.messages.get(ts);
     const [was, now] = [cards(blocks), cards(after)];
     check("A tap answers only its own card", now.size === was.size - 1 && !now.has(add.block_id) && [...now].every(([id, card]) => was.get(id) === card), `${was.size} cards, then ${now.size}`);
-    check("and its label is on the issue", github.calls.some((c) => c.method === "POST" && c.url === `/repos/${REPO}/issues/2/labels`) && text(after).includes("Added *enhancement* to #2."));
+    check("and its label is on the issue", github.calls.some((c) => c.method === "POST" && c.url === `/repos/${REPO}/issues/2/labels`) && text(after).includes("You put *enhancement* on #2 on GitHub."));
 
     const undo = after.find((b) => b.accessory?.action_id === "lines:undo" && b.text.text.includes("#2"))?.accessory;
     await sendTap(base, undo, ts);
-    await until(() => text(slack.messages.get(ts)).includes("Took *enhancement* off #2."), 8000);
-    check("Undo takes the label back", github.calls.some((c) => c.method === "DELETE" && c.url === `/repos/${REPO}/issues/2/labels/enhancement`) && text(slack.messages.get(ts)).includes("Took *enhancement* off #2."));
+    await until(() => text(slack.messages.get(ts)).includes("You took *enhancement* off #2 on GitHub."), 8000);
+    check("Undo takes the label back", github.calls.some((c) => c.method === "DELETE" && c.url === `/repos/${REPO}/issues/2/labels/enhancement`) && text(slack.messages.get(ts)).includes("You took *enhancement* off #2 on GitHub."));
 
-    const list = blocks.find((b) => b.accessory?.options?.some((o) => o.text.text === "Add another-area"))?.accessory;
-    const picked = list?.options.find((o) => o.text.text === "Add another-area")?.value;
+    const list = blocks.find((b) => b.accessory?.options?.some((o) => o.text.text.startsWith("another-area: ")))?.accessory;
+    const picked = list?.options.find((o) => o.text.text.startsWith("another-area: "))?.value;
     await sendTap(base, { action_id: "lines:pick", picked }, ts);
-    await until(() => text(slack.messages.get(ts)).includes("Added *another-area*"), 8000);
-    check("A pick past the first three is added", text(slack.messages.get(ts)).includes("Added *another-area*"));
+    await until(() => text(slack.messages.get(ts)).includes("You put *another-area* on"), 8000);
+    check("A pick past the first three is added", text(slack.messages.get(ts)).includes("You put *another-area* on"));
     check("The stand-in GitHub never got the token", github.calls.length > 0 && github.calls.every((c) => c.auth === "Bearer stand-in"));
     covered(slack);
     check("Nothing tried to reach Slack or GitHub", out().every((h) => !OUTSIDE.test(h)), out().join(", "));
@@ -71,8 +71,8 @@ try {
     const { status, posts, blocks } = await postBrief(base, slack);
     check("The Brief still posts", status === 200 && posts.length === 1);
     const asks = blocks.filter((b) => b.type === "actions").map((b) => blocks[blocks.indexOf(b) - 1].text.text);
-    check("Every card asks", asks.length === 9 && asks.every((t) => t.startsWith("*Which label fits?*")), `${asks.length} cards`);
-    check("Nothing is filed", !text(blocks).includes("Filed for you") && github.calls.every((c) => c.method === "GET"));
+    check("Every card asks, and says why", asks.length === 9 && asks.every((t) => t.includes("Lines has no answer from its model this time, so it asks you.")), `${asks.length} cards`);
+    check("Nothing is filed", !text(blocks).includes("Lines put these on by itself") && github.calls.every((c) => c.method === "GET"));
     check("No model was asked", !existsSync(join(storeDir, "calls.jsonl")));
     check("Nothing tried to reach Slack or GitHub", out().every((h) => !OUTSIDE.test(h)));
   });
@@ -101,7 +101,7 @@ try {
     check("The owner asks in the Brief's channel: one Brief, in that channel", posts().length === 1 && post.body.channel === BRIEF_CHANNEL && post.body.thread_ts === undefined && text(post.body.blocks).includes("That is all of it."));
     check("and no chat turn starts, so no model read the mention", tries() === before, `${tries() - before} calls out`);
 
-    const add = buttons(post.body.blocks).find((b) => b.text.text === "Add enhancement");
+    const add = buttons(post.body.blocks).find((b) => b.text.text.startsWith("Put enhancement on #"));
     await sendTap(base, add, [...slack.messages.keys()].at(-1));
     await until(() => github.calls.some((c) => c.method === "POST"), 8000);
     check("Its cards answer a tap", github.calls.some((c) => c.method === "POST" && c.url === `/repos/${REPO}/issues/1/labels`));

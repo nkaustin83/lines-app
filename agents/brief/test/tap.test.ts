@@ -50,25 +50,29 @@ beforeEach(async () => {
   before = briefBlocks(brief.repo, await itemsOf(brief)).blocks;
   assert.ok(cards(before).size >= 6);
 });
-const button = (text: string) => before.filter((b) => b.type === "actions").map((b) => ({ block: b.block_id, ...b.elements.find((e: any) => e.text.text === text) })).find((e) => e.value)!;
+/** The first card's button that puts this label on its issue. */
+const button = (pick: string) => before.filter((b) => b.type === "actions").map((b) => ({ block: b.block_id, ...b.elements.find((e: any) => e.text.text.startsWith(`Put ${pick} on #`)) })).find((e) => e.value)!;
+/** The first card that leads with a pick, and its list of the rest. */
+const leadCard = (rule: string) => before.find((b) => b.accessory?.placeholder?.text === `Another ${rule}` && before[before.indexOf(b) + 1].elements.length === 2);
+const listed = (card: any, pick: string) => card.accessory.options.find((o: any) => o.text.text.startsWith(`${pick}: `));
 
 test("a tap answers its own card, and every other card stays as it was", async () => {
-  const add = button("Add enhancement");
+  const add = button("enhancement");
   await tap(add.action_id, add.value);
   const was = cards(before);
   const now = cards(updated());
   assert.equal(now.size, was.size - 1);
   assert.equal(now.has(add.block), false);
   for (const [id, card] of now) assert.equal(card, was.get(id), id);
-  assert.match(JSON.stringify(updated()), /Added \*enhancement\* to #2\./);
-  assert.match(updated()[0].text.text, new RegExp(` ${was.size - 1} decisions\\.`));
+  assert.match(JSON.stringify(updated()), /You put \*enhancement\* on #2 on GitHub\./);
+  assert.match(updated()[0].text.text, new RegExp(` ${was.size - 1} questions need you\\.`));
 });
 
 test("a tap that is refused leaves every card, and says why to the one who tapped", async () => {
   await tap("lines:apply:0", "tkt_000000000000000000000000");
   assert.deepEqual(told(), ["No such ticket."]);
   assert.equal(updated(), undefined);
-  const add = button("Add enhancement");
+  const add = button("enhancement");
   await tap(add.action_id, add.value);
   calls = [];
   await tap(add.action_id, add.value);
@@ -77,13 +81,13 @@ test("a tap that is refused leaves every card, and says why to the one who tappe
 });
 
 test("two taps at once both show", async () => {
-  const [a, b] = [button("Add enhancement"), button("Add p0")];
+  const [a, b] = [button("enhancement"), button("p0")];
   await Promise.all([tap(a.action_id, a.value), tap(b.action_id, b.value)]);
   assert.equal(cards(updated()).size, cards(before).size - 2);
 });
 
 test("someone else's tap does nothing, whatever it taps, and says why", async () => {
-  const add = button("Add enhancement");
+  const add = button("enhancement");
   const was = JSON.stringify(ticketStore().list());
   for (const [action, value] of [[add.action_id, add.value], ["lines:pick", add.value], ["lines:undo", add.value], ["lines:pick", `none:${add.block.slice(6)}`]]) {
     await tap(action, value, "slack:T0LINES:U0OTHER");
@@ -95,13 +99,13 @@ test("someone else's tap does nothing, whatever it taps, and says why", async ()
 });
 
 test("Undo takes the label back and saves a case", async () => {
-  const add = button("Add enhancement");
+  const add = button("enhancement");
   await tap(add.action_id, add.value);
   const undo = updated().find((b) => b.accessory?.action_id === "lines:undo" && b.text.text.includes("#2"));
   await tap("lines:undo", undo.accessory.value);
   const ticket = ticketStore().get(add.value)!;
   assert.deepEqual([ticket.state, ticket.undoneBy], ["undone", OWNER]);
-  assert.match(JSON.stringify(updated()), /Took \*enhancement\* off #2\./);
+  assert.match(JSON.stringify(updated()), /You took \*enhancement\* off #2 on GitHub\./);
   const saved = labeledCases().at(-1)!;
   assert.deepEqual([saved.how, saved.rule, saved.subject, saved.label, saved.not], ["undo", "type", "made-up/sandbox#2", null, "enhancement"]);
   const count = labeledCases().length;
@@ -111,29 +115,31 @@ test("Undo takes the label back and saves a case", async () => {
   assert.equal(labeledCases().length, count, "a second Undo saves nothing more");
 });
 
-test("another option behind Not this is added, and saved as a case: what was wrong, and what is right", async () => {
-  const card = before.find((b) => b.accessory?.placeholder?.text === "Not this");
-  const pick = card.accessory.options.find((o: any) => o.text.text === "Add bug");
+test("another option in the list is added, and saved as a case: what was wrong, and what is right", async () => {
+  const card = leadCard("type");
+  const pick = listed(card, "bug");
   await tap("lines:pick", pick.value);
   assert.equal(ticketStore().get(pick.value)?.state, "applied");
   const saved = labeledCases().at(-1)!;
   assert.deepEqual([saved.how, saved.label, saved.not], ["not-this", "bug", "enhancement"]);
 });
 
-test("None of these adds nothing, closes the card, and saves a case", async () => {
-  const card = before.find((b) => b.accessory?.placeholder?.text === "Not this");
-  const none = card.accessory.options.at(-1).value;
+test("Leave it as it is adds nothing, closes the card, and saves a case", async () => {
+  const card = leadCard("type");
+  const leave = before[before.indexOf(card) + 1].elements.at(-1);
+  assert.deepEqual([leave.text.text, leave.action_id], ["Leave #2 as it is", "lines:pick"]);
+  const none = leave.value;
   const count = labeledCases().length;
   await tap("lines:pick", none);
-  assert.match(JSON.stringify(updated()), /Left the type of #2 as it is\./);
+  assert.match(JSON.stringify(updated()), /You left the type of #2 as it is\. No label went on\./);
   assert.deepEqual([labeledCases().at(-1)!.label, labeledCases().at(-1)!.not], [null, "enhancement"]);
   await tap("lines:pick", none);
   assert.equal(labeledCases().length, count + 1, "a second tap saves nothing more");
 });
 
 test("a pick from a card that asked is saved as a case, the options past three included", async () => {
-  const area = before.find((b) => b.accessory?.options?.some((o: any) => o.text.text === "Add another-area"));
-  const pick = area.accessory.options.find((o: any) => o.text.text === "Add another-area");
+  const area = before.find((b) => b.accessory?.options?.some((o: any) => o.text.text.startsWith("another-area: ")));
+  const pick = listed(area, "another-area");
   await tap("lines:pick", pick.value);
   const saved = labeledCases().at(-1)!;
   assert.deepEqual([saved.how, saved.rule, saved.label, saved.not], ["short-list", "area", "another-area", null]);
@@ -141,7 +147,7 @@ test("a pick from a card that asked is saved as a case, the options past three i
 
 test("a plain yes to a card's own pick saves no case", async () => {
   const count = labeledCases().length;
-  const add = button("Add enhancement");
+  const add = button("enhancement");
   await tap(add.action_id, add.value);
   assert.equal(labeledCases().length, count);
 });
@@ -153,7 +159,7 @@ test("no case holds an issue's words", () => {
 
 test("a Slack that refuses the folding block still gets its Brief", async () => {
   refuseBlocks = true;
-  const add = button("Add enhancement");
+  const add = button("enhancement");
   await tap(add.action_id, add.value);
   assert.ok(!JSON.stringify(updated()).includes('"container"'));
   assert.match(JSON.stringify(updated()), /Needs nothing from you/);

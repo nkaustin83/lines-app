@@ -67,6 +67,20 @@ pnpm --dir apps/workbench dev
 
 To check that a stranger can reach nothing: `node agents/brief/scripts/check-deploy.mjs <your app's address>`.
 
+#### Who else gets in
+
+Anyone can make an account: at `<your app's address>/admin`, they press **Create an account** and sign in with GitHub. The account then waits. In **People**, you give it a yes, as an admin or a member, or a no, which deletes it. **Remove** ends someone's sessions and deletes them. Anyone `LINES_ADMINS` names is in already. `lines setup` makes your GitHub App public, so that people other than you can sign in with it.
+
+| | You, the owner | An admin | A member |
+|---|---|---|---|
+| Read the rules, the Brief, and the races | Yes | Yes | Yes |
+| Chat, and draft rules with the agent | Yes | Yes | Yes |
+| Start a race, which spends your money | Yes | Yes | No |
+| Accept a rule, and sign its lines | Yes | No | No |
+| Say yes or no to people, and remove them | Yes | No | No |
+
+An account that waits can do none of these, and a visitor who is not signed in starts nothing. Every ask in the chat spends your project's AI Gateway, up to 5 cents an ask, whoever asks it.
+
 ### 3. Write a rule
 
 ```sh
@@ -101,6 +115,7 @@ Commit, push, and let Vercel deploy. Then, in your channel, mention Lines with t
 - **Undo** is on each card it files. After 3 undos in a rule's last 20, the rule stops filing by itself. `pnpm lines reopen size` starts it again.
 - **`pnpm lines off size`** pauses a rule, and `on` brings it back.
 - **`pnpm lines status`** shows what each rule may do.
+- **Ask about it.** In the workbench, the chat says how your rules are doing, and drafts new ones with you. Only you accept a draft. It spends your AI Gateway, up to 5 cents an ask, so put a budget on the Gateway.
 - **Every morning at 8:** set `LINES_MORNING` to `1` in Vercel, and `LINES_ZONE` to your time zone.
 
 **The Try box** lets a visitor try your rules. It is off unless you set `LINES_TRY` to `1` and give it a key of your own, in `LINES_TRY_KEY`. Every visitor's try spends that key, so put a budget on it.
@@ -136,7 +151,7 @@ Your agent gets one tool. A person gets the question, and your function gets the
 | Postgres | Tested with Neon's driver and the standard one, on a Postgres inside the tests |
 | Export: a rule's folder, with its mount | Works from packed files. Not on npm |
 | The workbench, on your own machine | Works |
-| The workbench, on the web | Tested with a stand-in GitHub. Not yet run on Vercel |
+| The workbench, on the web | Runs on Vercel, and its admin has signed in. Its yes is tested with a stand-in GitHub, and not yet on the real one |
 
 To watch the Brief run, with real taps on the stand-ins: `pnpm --dir agents/brief prove`.
 

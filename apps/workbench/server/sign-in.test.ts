@@ -10,7 +10,7 @@ import { getMigrations } from "better-auth/db/migration";
 
 import config from "../../../config/owner.json" with { type: "json" };
 import { CLIENT_SECRET, madeUpAuth, madeUpGitHub, TOKEN } from "./made-up-auth.mjs";
-import { type Admin, admin, addressOf, adminsOf, type Auth, callback, type Env, fromHere, type Outside, refused, ROUTES, session, signIn, signInOptions, signOut, who } from "./sign-in.ts";
+import { account, type Admin, admin, addressOf, adminsOf, type Auth, callback, type Env, fromHere, member, type Outside, owner, refused, ROUTES, session, signIn, signInOptions, signOut, who } from "./sign-in.ts";
 
 const ADDRESS = "https://lines.example";
 const SECRET = "a made-up Secret 4 the tests, long enough";
@@ -83,6 +83,14 @@ const browser = (outside: Outside = { env: ENV, auth: () => made.auth }) => {
       return b.come(`${ROUTES.back}?code=good&state=${to.searchParams.get("state")}`);
     },
     who: () => session(ask("/"), outside),
+    account: () => account(ask("/"), outside),
+    /** Create an account, pressed on this Lines' own page. */
+    create: async () => {
+      const r = take(await signIn(ask(`${ROUTES.in}?create`, { headers: { "sec-fetch-site": "same-origin" } }), outside));
+      const to = new URL(r.headers.get("location") ?? ADDRESS);
+      gitHub.challenge = to.searchParams.get("code_challenge") ?? "";
+      return b.come(`${ROUTES.back}?code=good&state=${to.searchParams.get("state")}`);
+    },
     token: async () => {
       let got: string | null | undefined;
       await admin(async (_r, a: Admin) => ((got = await a.token()), Response.json({})), outside)(ask("/"));
@@ -97,31 +105,26 @@ test("an admin signs in, and is known by the next request, by their own login, w
   const b = browser();
   const r = await b.full();
   assert.deepEqual([r.status, r.headers.get("location")], [302, "/admin.html?layout=canvas"]);
-  assert.deepEqual(await b.who(), { handle: "Ana", id: "42" });
+  assert.deepEqual(await b.who(), { handle: "Ana", id: "42", role: "admin" });
   assert.equal(await b.token(), TOKEN);
-  assert.deepEqual(await (await who(b.ask(ROUTES.who), b.outside)).json(), { setUp: true, handle: "Ana", running: null });
+  assert.deepEqual(await (await who(b.ask(ROUTES.who), b.outside)).json(), { setUp: true, handle: "Ana", role: "admin", running: null });
   const { running } = (await (await who(b.ask(ROUTES.who), { ...b.outside, env: { ...ENV, VERCEL_GIT_COMMIT_SHA: "abc" } })).json()) as { running: string };
   assert.equal(running, "abc");
   assert.deepEqual(await counts(), { lines_user: 1, lines_account: 1, lines_session: 1 });
 });
 
-test("someone not on the list is refused, told to ask the owner, and not a row is kept of them", async () => {
+test("someone with no account who only signs in is refused, and not a row is kept of them", async () => {
   for (const login of ["mallory", "ana2", "an", "-ana", "ana ", "аna", "ana​", "bo,ana", "", 5, null, ["ana"], { toLowerCase: 1 }]) {
     gitHub.says = { ...gitHub.says, login, id: 99 };
     const b = browser();
     const r = await b.full();
     const to = r.headers.get("location") ?? "";
     assert.ok(r.status === 302 ? to === "/admin.html?refused" || to.startsWith(ROUTES.refused) : r.status === 502, `${inspect(login)}: ${r.status} ${to}`);
-    assert.deepEqual([await b.who(), [...b.jar.keys()].filter((k) => k !== CAME_AS), await counts()], [null, [], { lines_user: 0, lines_account: 0, lines_session: 0 }], inspect(login));
+    assert.deepEqual([await b.who(), [...b.jar.keys()].filter((k) => k !== CAME_AS && !k.endsWith("lines.over")), await counts()], [null, [], { lines_user: 0, lines_account: 0, lines_session: 0 }], inspect(login));
   }
   gitHub.says = { ...gitHub.says, login: "mallory", id: 99 };
   const r = await browser().full();
   assert.equal(r.headers.get("location"), "/admin.html?refused");
-  const said = refused(new Request(`${ADDRESS}${ROUTES.refused}?error=not_an_admin`));
-  const words = await said.text();
-  assert.equal(said.status, 403);
-  assert.match(words, /Ask its owner to add you/);
-  assert.ok(!/\b(ana|bo)\b/i.test(words), "it names an admin");
 });
 
 test("someone turned away is told which account they came as, and only what GitHub said of it", async () => {
@@ -167,8 +170,9 @@ test("a stranger with an admin's own email address is not that admin", async () 
   gitHub.says = { ...gitHub.says, login: "bo", id: 8 };
   const c = browser();
   await c.full();
-  assert.equal(await c.who(), null);
-  assert.deepEqual((await made.rows("lines_user")).map((u) => u.login), ["ana"]);
+  assert.deepEqual(await c.who(), { handle: "bo", id: "8", role: "admin" });
+  // And no one's own address is kept.
+  assert.deepEqual((await made.rows("lines_user")).map((u) => [u.login, u.email]), [["ana", "7@users.noreply.github.com"], ["bo", "8@users.noreply.github.com"]]);
 });
 
 test("an admin named with GitHub's number keeps out whoever takes their login after", async () => {
@@ -183,12 +187,12 @@ test("an admin named with GitHub's number keeps out whoever takes their login af
   for (const bad of ["ana:", "ana:x", "ana:7:8", "ana:07", "ana:-7", "ana:7.0"]) assert.deepEqual([...adminsOf({ LINES_ADMINS: bad })], [], bad);
 });
 
-test("an admin who was known, and has changed their login to one not on the list, is refused", async () => {
+test("an admin who was known, and has changed their login to one not on the list, is an admin no more", async () => {
   await browser().full();
   gitHub.says = { ...gitHub.says, login: "ana-was" };
   const b = browser();
-  assert.equal((await b.full()).headers.get("location"), "/admin.html?refused");
-  assert.equal(await b.who(), null);
+  await b.full();
+  assert.deepEqual([await b.who(), (await b.account())?.role], [null, "waiting"]);
 });
 
 test("an admin who changes their login to another on the list is known by the new one", async () => {
@@ -196,7 +200,7 @@ test("an admin who changes their login to another on the list is known by the ne
   gitHub.says = { ...gitHub.says, login: "Bo" };
   const b = browser();
   await b.full();
-  assert.deepEqual(await b.who(), { handle: "Bo", id: "7" });
+  assert.deepEqual(await b.who(), { handle: "Bo", id: "7", role: "admin" });
   assert.equal((await made.rows("lines_user")).length, 1);
 });
 
@@ -204,7 +208,9 @@ test("a login taken off the list is out, whatever its cookie says", async () => 
   const b = browser();
   await b.full();
   assert.ok(await b.who());
-  assert.equal(await session(b.ask("/"), under({ ...ENV, LINES_ADMINS: "bo" })), null);
+  const off = under({ ...ENV, LINES_ADMINS: "bo" });
+  assert.equal(await session(b.ask("/"), off), null);
+  for (const guard of [member, admin, owner]) assert.equal((await guard(() => assert.fail("let in"), off)(b.ask("/x"))).status, 403);
 });
 
 test("it asks GitHub with state and PKCE, for this Lines' own way back, and no secret goes to the browser", async () => {
@@ -227,7 +233,7 @@ test("a way back that this browser did not begin does nothing: GitHub is not ask
     const b = browser();
     for (const [k, v] of a.jar) b.jar.set(k, v);
     const r = await b.come(`${ROUTES.back}?${q}`);
-    assert.ok((r.headers.get("location") ?? ROUTES.refused).startsWith(ROUTES.refused), q);
+    assert.ok(([ROUTES.refused, ROUTES.in] as string[]).includes(r.headers.get("location") ?? ROUTES.refused), q);
     assert.deepEqual([gitHub.calls, await b.who()], [[], null], q);
   }
   // Another person's browser, with the right state and none of its cookie: the state alone signs no one in.
@@ -342,7 +348,7 @@ test("an admin cannot change their own login, even through Better Auth's own rou
   await b.full();
   const r = await made.auth.handler(b.ask("/eve/v1/lines/auth/update-user", { method: "POST", origin: ADDRESS, headers: { "content-type": "application/json" }, body: JSON.stringify({ login: "bo", githubId: "8" }) }));
   assert.equal(r.status, 404);
-  assert.deepEqual(await b.who(), { handle: "ana", id: "7" });
+  assert.deepEqual(await b.who(), { handle: "ana", id: "7", role: "admin" });
 });
 
 test("another site's page reads nothing, does nothing, and cannot use up a person's tries", async () => {
@@ -458,18 +464,18 @@ test("GitHub failing signs no one in, keeps no one, and says nothing it knows", 
   }
 });
 
-test("a GitHub App that may not read an email address is said plainly", async () => {
+test("a GitHub App that may not read an email address signs people in all the same: Lines keeps none", async () => {
   gitHub.says.email = null;
-  const r = await browser().full();
-  assert.equal(r.headers.get("location"), `${ROUTES.refused}?error=email_not_found`);
-  assert.match(await refused(new Request(ADDRESS + r.headers.get("location"))).text(), /Email addresses, read-only/);
+  const b = browser();
+  await b.full();
+  assert.ok(await b.who());
 });
 
 test("what GitHub or anyone puts in the address is never shown, and never sends a browser anywhere else", async () => {
   const bad = "error=<script>alert(1)</script>&error_description=%22%3E%3Cimg%20src=x%20onerror=alert(1)%3E";
-  const words = await refused(new Request(`${ADDRESS}${ROUTES.refused}?${bad}`)).text();
+  const words = await refused().text();
   assert.ok(!/script|onerror|alert/.test(words));
-  const r = refused(new Request(ADDRESS + ROUTES.refused));
+  const r = refused();
   assert.match(r.headers.get("content-security-policy") ?? "", /default-src 'none'/);
   assert.equal(r.headers.get("x-frame-options"), "DENY");
   const b = browser();
@@ -523,4 +529,121 @@ test("the tables are the ones in tables.sql, and it makes them by itself", async
   const shape = `select table_name, column_name, data_type, is_nullable from information_schema.columns where table_schema = 'public' and table_name <> 'lines_races' order by 1, 2`;
   assert.deepEqual((await db.query(shape)).rows, (await made.db.query(shape)).rows);
   await db.close();
+});
+
+// Accounts. Nate's words, Dec 11: "I also noticed we don't have a create account portal or method - that needs to exist."
+const MALLORY = { login: "Mallory", id: 99, name: "Mallory M", email: "mallory@example.com" };
+
+test("Create an account keeps a login and a name, marked waiting, and lets no one in to anything", async () => {
+  Object.assign(gitHub.says, MALLORY);
+  const b = browser();
+  const r = await b.create();
+  assert.deepEqual([r.status, r.headers.get("location")], [302, "/admin.html?layout=canvas"]);
+  assert.deepEqual([await b.who(), await b.account()], [null, { handle: "Mallory", id: "99", role: "waiting" }]);
+  assert.deepEqual(await (await who(b.ask("/"), b.outside)).json(), { setUp: true, handle: "Mallory", role: "waiting" });
+  for (const guard of [member, admin, owner]) {
+    const got = await guard(() => assert.fail("let in"), b.outside)(b.ask("/x"));
+    assert.deepEqual([got.status, await got.json()], [403, { why: "Your account waits for the owner's yes." }]);
+  }
+  const [row] = await made.rows("lines_user");
+  assert.deepEqual([row!.login, row!.name, row!.role], ["Mallory", "Mallory M", null]);
+  assert.ok(!JSON.stringify(await made.rows("lines_user")).includes("mallory@example.com"));
+  assert.equal([...b.jar.keys()].some((k) => k.includes("creating")), false);
+  // They are known the next time they only sign in, and still wait.
+  const again = browser();
+  await again.full();
+  assert.equal((await again.account())?.role, "waiting");
+  assert.equal((await counts())["lines_user"], 1);
+});
+
+test("no link on another site's page makes an account, and a plain sign-in takes the press back", async () => {
+  Object.assign(gitHub.says, MALLORY);
+  const go = async (b: ReturnType<typeof browser>, path: string, site: string) => {
+    const r = b.take(await signIn(b.ask(path, { headers: { "sec-fetch-site": site, "sec-fetch-dest": "document" } }), b.outside));
+    const to = new URL(r.headers.get("location")!);
+    gitHub.challenge = to.searchParams.get("code_challenge")!;
+    return () => b.come(`${ROUTES.back}?code=good&state=${to.searchParams.get("state")}`);
+  };
+  for (const site of ["cross-site", "same-site"]) {
+    const back = await go(browser(), `${ROUTES.in}?create`, site);
+    assert.equal((await back()).headers.get("location"), "/admin.html?refused", site);
+  }
+  const b = browser();
+  await go(b, `${ROUTES.in}?create`, "same-origin");
+  const back = await go(b, ROUTES.in, "same-origin");
+  assert.equal((await back()).headers.get("location"), "/admin.html?refused");
+  assert.deepEqual(await counts(), { lines_user: 0, lines_account: 0, lines_session: 0 });
+});
+
+test("only a whole GitHub account makes one here", async () => {
+  for (const says of [{ login: "a b" }, { login: "-x" }, { login: "" }, { login: 5 }, { id: 0 }, { id: "x" }]) {
+    Object.assign(gitHub.says, MALLORY, says);
+    await browser().create();
+    assert.deepEqual(await counts(), { lines_user: 0, lines_account: 0, lines_session: 0 }, inspect(says));
+  }
+});
+
+test("each role may do what it may, and no more", async () => {
+  const on = { ...under(ENV), owner: "Ana" };
+  const ran = async (b: ReturnType<typeof browser>) => Promise.all([member, admin, owner].map(async (guard) => (await guard((_r, w: Admin) => Response.json(w.role), on)(b.ask("/x"))).status));
+  const ana = browser(on);
+  await ana.full();
+  assert.deepEqual([await ran(ana), (await ana.who())?.role], [[200, 200, 200], "owner"]);
+  Object.assign(gitHub.says, { login: "bo", id: 8 });
+  const bo = browser(on);
+  await bo.full();
+  assert.deepEqual([await ran(bo), (await bo.who())?.role], [[200, 200, 403], "admin"]);
+  Object.assign(gitHub.says, MALLORY);
+  const m = browser(on);
+  await m.create();
+  for (const [role, want] of [["member", [200, 403, 403]], ["admin", [200, 200, 403]], ["owner", [403, 403, 403]], ["waiting", [403, 403, 403]], ["", [403, 403, 403]], [null, [403, 403, 403]]] as const) {
+    await made.db.query(`update "lines_user" set "role" = $1 where "login" = 'Mallory'`, [role]);
+    assert.deepEqual(await ran(m), want, String(role));
+  }
+  // No owner named is no owner.
+  for (const none of [null, ""]) assert.equal((await owner(() => Response.json({}), { ...on, owner: none })(ana.ask("/x"))).status, 403);
+});
+
+// Dec 11, 9:57 a.m.: "State mismatch: State not persisted correctly." Nate pressed Authorize more than five minutes after the
+// sign-in began, when the browser had dropped its cookie and the database still had its row.
+test("a person who takes long at GitHub gets ten minutes, and past that it begins again by itself, once", async () => {
+  const b = browser();
+  const { to } = await b.begin();
+  assert.match(b.set.find((c) => /lines\.state=/.test(c))!, /Max-Age=600;/);
+  // The browser drops the cookie, as it does when its time is up.
+  b.jar.delete("__Secure-lines.state");
+  const late = await b.come(`${ROUTES.back}?code=good&state=${to.searchParams.get("state")}`);
+  assert.deepEqual([late.status, late.headers.get("location"), gitHub.calls], [302, ROUTES.in, []]);
+  // The browser follows, by way of GitHub, which sends it straight back.
+  const r = b.take(await signIn(b.ask(ROUTES.in, { headers: { "sec-fetch-site": "cross-site", "sec-fetch-dest": "document" } }), b.outside));
+  const anew = new URL(r.headers.get("location")!);
+  gitHub.challenge = anew.searchParams.get("code_challenge")!;
+  assert.equal((await b.come(`${ROUTES.back}?code=good&state=${anew.searchParams.get("state")}`)).headers.get("location"), "/admin.html?layout=canvas");
+  assert.ok(await b.who());
+  // A browser that keeps no cookie for it is told, and never sent round and round.
+  const c = browser();
+  const first = await c.come(`${ROUTES.back}?code=good&state=x`);
+  const second = await c.come(`${ROUTES.back}?code=good&state=x`);
+  assert.deepEqual([first.headers.get("location"), second.headers.get("location")], [ROUTES.in, ROUTES.refused]);
+});
+
+test("two windows: the one begun first is sent round again, and signs in", async () => {
+  const b = browser();
+  const { to: first } = await b.begin();
+  await b.begin();
+  assert.equal((await b.come(`${ROUTES.back}?code=good&state=${first.searchParams.get("state")}`)).headers.get("location"), ROUTES.in);
+  await b.full();
+  assert.ok(await b.who());
+});
+
+test("creating an account that took too long still creates it", async () => {
+  Object.assign(gitHub.says, MALLORY);
+  const b = browser();
+  b.take(await signIn(b.ask(`${ROUTES.in}?create`, { headers: { "sec-fetch-site": "same-origin" } }), b.outside));
+  await b.come(`${ROUTES.back}?code=good&state=x`);
+  const r = b.take(await signIn(b.ask(ROUTES.in, { headers: { "sec-fetch-site": "cross-site", "sec-fetch-dest": "document" } }), b.outside));
+  const to = new URL(r.headers.get("location")!);
+  gitHub.challenge = to.searchParams.get("code_challenge")!;
+  await b.come(`${ROUTES.back}?code=good&state=${to.searchParams.get("state")}`);
+  assert.equal((await b.account())?.role, "waiting");
 });

@@ -10,7 +10,7 @@ import { capToBegin, dollars, lastOf, linesInWords, money, percent, type Race, t
 const FIELD = "rounded-sm border border-border-2 bg-bg px-2 py-1 text-sm text-text";
 const reveal = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
 
-type Step = { at: "wait" } | { at: "pick" } | { at: "cost"; want: RaceWant; plan: RacePlan } | { at: "racing"; want: RaceWant; plan: RacePlan } | { at: "found"; race: Race };
+type Step = { at: "wait" } | { at: "none" } | { at: "pick" } | { at: "cost"; want: RaceWant; plan: RacePlan } | { at: "racing"; want: RaceWant; plan: RacePlan } | { at: "found"; race: Race };
 type Props = { rule: string; race: RaceDoor; onDone: () => void; onSaid: (words: string) => void };
 
 export function RacePanel({ rule, race, onDone, onSaid }: Props) {
@@ -25,7 +25,7 @@ export function RacePanel({ rule, race, onDone, onSaid }: Props) {
       if ("why" in got) return setTold(got.why);
       const last = lastOf(got.races, rule);
       setLook(got);
-      setStep(last ? { at: "found", race: last } : { at: "pick" });
+      setStep(last ? { at: "found", race: last } : { at: got.may === false ? "none" : "pick" });
     });
     return () => {
       here = false;
@@ -58,10 +58,10 @@ export function RacePanel({ rule, race, onDone, onSaid }: Props) {
           Racing: {step.plan.calls} calls. This can take a few minutes, so leave this page open.
         </p>
       ) : null}
-      {step.at === "found" ? <Found race={step.race} door={race} onAgain={() => setStep({ at: "pick" })} onDone={onDone} onSaid={onSaid} /> : null}
-      {step.at === "wait" ? (
+      {step.at === "found" ? <Found race={step.race} door={race} may={look?.may !== false} onAgain={() => setStep({ at: "pick" })} onDone={onDone} onSaid={onSaid} /> : null}
+      {step.at === "wait" || step.at === "none" ? (
         <div className="flex flex-wrap items-center gap-2">
-          {told ? null : <p className="m-0 flex-1 text-sm text-text-2">Reading the models there are.</p>}
+          {step.at === "none" ? <p className="m-0 flex-1 text-sm text-text-2">No race of {rule} yet. An admin starts one.</p> : told ? null : <p className="m-0 flex-1 text-sm text-text-2">Reading the models there are.</p>}
           <Button tone="quiet" onClick={onDone}>
             Close
           </Button>
@@ -158,7 +158,7 @@ function Cost({ plan, onGo, onBack }: { plan: RacePlan; onGo: (capUsd: number, t
   );
 }
 
-function Found({ race, door, onAgain, onDone, onSaid }: { race: Race; door: RaceDoor; onAgain: () => void; onDone: () => void; onSaid: (words: string) => void }) {
+function Found({ race, door, may, onAgain, onDone, onSaid }: { race: Race; door: RaceDoor; may: boolean; onAgain: () => void; onDone: () => void; onSaid: (words: string) => void }) {
   const [signing, setSigning] = useState<string | null>(null);
   if (!race.run) return null;
   const { run } = race;
@@ -169,11 +169,11 @@ function Found({ race, door, onAgain, onDone, onSaid }: { race: Race; door: Race
       </p>
       <ul className="m-0 grid list-none gap-2 p-0">
         {run.models.map((m) => (
-          <FoundModel key={m.id} model={m} race={race} door={door} signing={signing === m.id} onSign={(on) => setSigning(on ? m.id : null)} onSaid={onSaid} />
+          <FoundModel key={m.id} may={may} model={m} race={race} door={door} signing={signing === m.id} onSign={(on) => setSigning(on ? m.id : null)} onSaid={onSaid} />
         ))}
       </ul>
       <div className="flex flex-wrap gap-2">
-        <Button onClick={onAgain}>Race again</Button>
+        {may ? <Button onClick={onAgain}>Race again</Button> : null}
         <Button tone="quiet" onClick={onDone}>
           Close
         </Button>
@@ -182,7 +182,7 @@ function Found({ race, door, onAgain, onDone, onSaid }: { race: Race; door: Race
   );
 }
 
-function FoundModel({ model, race, door, signing, onSign, onSaid }: { model: RacedModel; race: Race; door: RaceDoor; signing: boolean; onSign: (on: boolean) => void; onSaid: (words: string) => void }) {
+function FoundModel({ may, model, race, door, signing, onSign, onSaid }: { may: boolean; model: RacedModel; race: Race; door: RaceDoor; signing: boolean; onSign: (on: boolean) => void; onSaid: (words: string) => void }) {
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [told, setTold] = useState<string | null>(null);
@@ -206,7 +206,7 @@ function FoundModel({ model, race, door, signing, onSign, onSaid }: { model: Rac
       </div>
       <p className="m-0 text-sm text-text-2">{line ? linesInWords(line) : (model.why ?? "It proposes no lines.")}</p>
       {told ? <Notice kind="warning">{told}</Notice> : null}
-      {line && !signing ? (
+      {line && may && !signing ? (
         <div>
           <Button tone="primary" onClick={() => onSign(true)}>
             Sign these lines

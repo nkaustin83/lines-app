@@ -106,6 +106,17 @@ test("a visitor's dock says in words that no agent is plugged in, and nothing le
   expect(sent).toEqual([]);
 });
 
+test("a visitor's page has no chat: no Chat button, and a tag opens none", async ({ page }) => {
+  const sent = await open(page);
+  await expect(page.locator("[data-chat-toggle]")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Chat", exact: true })).toHaveCount(0);
+  await page.locator("[data-ask-box] input").fill("@eve what rules are here?");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("No agent is plugged in here. This page shows Lines' rules, to read.")).toBeVisible();
+  await expect(page.locator("[data-chat]")).toHaveCount(0);
+  expect(sent).toEqual([]);
+});
+
 test("every button in Rules, pressed, asks for no folder, sends nothing, and changes no rule", async ({ page }) => {
   const sent = await open(page);
   // All but Sign in, which leaves the page: the next check.

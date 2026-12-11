@@ -35,7 +35,7 @@ const setUp = (how: { at?: string; runs?: string; via?: "commit" | "pr"; status?
 };
 
 test("the page and the server name the same routes", () => {
-  assert.deepEqual(AT, { rules: RULES, race: RACE, who: ROUTES.who, in: ROUTES.in, another: `${ROUTES.in}?another`, out: ROUTES.out });
+  assert.deepEqual(AT, { rules: RULES, race: RACE, who: ROUTES.who, in: ROUTES.in, another: `${ROUTES.in}?another`, create: `${ROUTES.in}?create`, out: ROUTES.out });
 });
 
 test("it reads the rules from the server, and says who is signed in and where a change goes", async () => {

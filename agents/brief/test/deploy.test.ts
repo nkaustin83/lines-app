@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import { POSTGRES_INDEXES, POSTGRES_TABLES } from "@eve-lines/lane";
 
+import { CHATS_TABLE } from "../agent/lib/chat.ts";
 import { TRIES_TABLE } from "../agent/lib/tries.ts";
 
 const here = (path: string) => new URL(`../${path}`, import.meta.url);
@@ -16,7 +17,7 @@ const agent = readdirSync(here("agent/"), { recursive: true, encoding: "utf8" })
 test("tables.sql makes the tables the code uses and what makes them quick, and nothing else", () => {
   const statements = (url: URL) => readFileSync(url, "utf8").replace(/^--.*$/gm, "").split(/;\s*$/m).map((one) => one.trim()).filter(Boolean);
   // The Brief's own, then the workbench's, word for word.
-  assert.deepEqual(statements(here("tables.sql")), [...POSTGRES_TABLES, TRIES_TABLE, ...POSTGRES_INDEXES, ...statements(new URL("../../../apps/workbench/server/tables.sql", import.meta.url))]);
+  assert.deepEqual(statements(here("tables.sql")), [...POSTGRES_TABLES, TRIES_TABLE, CHATS_TABLE, ...POSTGRES_INDEXES, ...statements(new URL("../../../apps/workbench/server/tables.sql", import.meta.url))]);
 });
 
 test("the spike's way to run a tool is shut on Vercel, whatever is set there", () => {

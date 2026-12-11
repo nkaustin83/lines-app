@@ -20,7 +20,8 @@
     "cards": "node scripts/show-cards.mjs",
     "prove": "node --no-deprecation scripts/prove-guard.mjs && node --no-deprecation scripts/prove-brief.mjs && node --no-deprecation scripts/prove-try.mjs && node --no-deprecation scripts/prove-deploy.mjs",
     "prove:mount": "node --no-deprecation scripts/prove-mount.mjs",
-    "log": "node scripts/log.mjs"
+    "log": "node scripts/log.mjs",
+    "prove:member": "node --no-deprecation scripts/prove-member.mjs"
   },
   "dependencies": {
     "@eve-lines/lane": "workspace:*",

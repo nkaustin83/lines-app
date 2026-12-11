@@ -206,7 +206,7 @@ export function rulesDoor({ built, me, owner, store, drafter, folder, placeOf, h
       const same = drafts.list().find((d) => d.rule.id === inFolder.rule.id && words(d.rule) === words(inFolder.rule));
       return same?.key ?? door.start(inFolder.rule, inFolder.labels);
     },
-    save: (k, rule, labels) => drafts.save({ key: k, rule, labels, savedAt: localTime() }),
+    save: (k, rule, labels, advice) => drafts.save({ key: k, rule, labels, savedAt: localTime(), advice }),
     remove: (k) => drafts.remove(k),
     add(list, slug) {
       const all = withAdded({ project: [], workflow: [], type: [] }, added());

@@ -1,5 +1,6 @@
 export { readChoice, readCost } from "./adapter.ts";
 export { askModel, type Asked } from "./ask.ts";
+export { askWords, type Worded } from "./words.ts";
 export { band } from "./band.ts";
 export { decide, type Decision, type DecideArgs } from "./decide.ts";
 export { shutFileLines, UNDO_GUARD } from "./guard.ts";

@@ -5,8 +5,8 @@ import { apply, appMayApply, decide, type BriefCard, type BriefRecord, type Job,
 import { issuesThatFit, type BriefItem } from "./brief";
 import { dayStarts, underCap } from "./cap";
 import { repoIssues, type Issue, type Issues } from "./github";
-import { shutRules } from "./act";
-import { addsLabel, askingFor, jobs } from "./lane";
+import { shutRules, undosCounted } from "./act";
+import { addsLabel, askingFor, jobs, signedLineOf } from "./lane";
 import { labelIssue } from "./label";
 import { gitHubIsOpen } from "./outside";
 import { spikeIssues, SPIKE_REPO } from "./spike";
@@ -84,7 +84,12 @@ export async function morningBrief(now = new Date()): Promise<BriefRecord> {
 export async function itemsOf(brief: BriefRecord): Promise<BriefItem[]> {
   const titles = await issuesSource().titles(brief.cards.map((card) => card.subject)).catch(() => new Map<string, string>());
   const byDecision = new Map<string, Ticket[]>();
-  for (const ticket of await (await theStore()).list()) byDecision.set(ticket.decisionId, [...(byDecision.get(ticket.decisionId) ?? []), ticket]);
+  const tickets = await (await theStore()).list();
+  for (const ticket of tickets) byDecision.set(ticket.decisionId, [...(byDecision.get(ticket.decisionId) ?? []), ticket]);
+  const undos = undosCounted(tickets);
+  const shut = shutRules(tickets);
+  // Each rule's signed line, as it was signed: a card says the number it files at, and a shut one says so apart.
+  const lines = new Map(jobs.map((job) => [job.id, signedLineOf(job)] as const));
   return brief.cards.map((card) => ({
     // A rule turned off since keeps its card, without its sentences.
     job: jobs.find((job) => job.id === card.rule) ?? { id: card.rule, options: {}, floor: "ask" },
@@ -93,6 +98,9 @@ export async function itemsOf(brief: BriefRecord): Promise<BriefItem[]> {
     tickets: (card.decisionId === null ? [] : (byDecision.get(card.decisionId) ?? [])).toSorted((a, b) => a.rank - b.rank),
     labeled: card.labeled,
     acts: addsLabel(card.rule),
+    line: lines.get(card.rule) ?? null,
+    undos: undos.get(card.rule) ?? 0,
+    shut: shut.has(card.rule),
   }));
 }
 

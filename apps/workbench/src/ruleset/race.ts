@@ -8,7 +8,7 @@ export type RacePlan = { cases: number; byOption: Readonly<Record<string, number
 export type RaceLine = { call: number; file: number | null };
 export type RacedModel = { id: string; asked: number; failed: number; right: number; rightRate: number | null; lowestRate: number | null; spentUsd: number; line: RaceLine | null; why: string | null };
 export type Race = { id: string; rule: string; by: string; startedAt: string; endedAt: string | null; why: string | null; run: { models: readonly RacedModel[]; spentUsd: number; capUsd: number; stopped: string | null; cases: Readonly<Record<string, number>> } | null };
-export type RaceLook = { models: readonly RaceModel[]; capUsd: number; mostUsd: number; repo: string | null; taps: boolean; can: boolean; races: readonly Race[] };
+export type RaceLook = { models: readonly RaceModel[]; capUsd: number; mostUsd: number; repo: string | null; taps: boolean; can: boolean; /** Who looks may start one. A member may only read. */ may?: boolean; races: readonly Race[] };
 export type Refusal = { why: string };
 
 export type RaceDoor = {

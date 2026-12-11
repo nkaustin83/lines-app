@@ -69,12 +69,12 @@ test("a Brief Slack refuses loses nothing: the next one asks again, and lists wh
 
   answer = { ok: true };
   await ask();
-  assert.match(words(), /Filed for you/);
+  assert.match(words(), /Lines put these on by itself/);
   assert.match(words(), /"lines:undo"/);
-  assert.match(words(), /The priority of/);
-  assert.match(words(), / 2 decisions\./);
+  assert.match(words(), /Priority of #/);
+  assert.match(words(), / 2 questions need you\./);
   await ask();
-  assert.doesNotMatch(words(), /Filed for you/, "and it is listed once");
+  assert.doesNotMatch(words(), /Lines put these on by itself/, "and it is listed once");
 });
 
 test("a GitHub that refuses is told by its number, and none of its words", async () => {

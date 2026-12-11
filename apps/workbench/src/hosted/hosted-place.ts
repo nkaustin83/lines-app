@@ -4,7 +4,7 @@ import type { Race, RaceDoor, RaceLook, RacePlan, Refusal } from "../ruleset/rac
 import { asLabels, askOf, type BarTag, DID, type Host, type Place, Refused } from "../ruleset/place.ts";
 
 /** server/hosted.ts and server/sign-in.ts hold the same two. hosted-place.test.ts holds them together. */
-export const AT = { rules: "/eve/v1/lines/rules", race: "/eve/v1/lines/race", who: "/eve/v1/lines/who", in: "/eve/v1/lines/sign-in", another: "/eve/v1/lines/sign-in?another", out: "/eve/v1/lines/sign-out" };
+export const AT = { rules: "/eve/v1/lines/rules", race: "/eve/v1/lines/race", who: "/eve/v1/lines/who", in: "/eve/v1/lines/sign-in", another: "/eve/v1/lines/sign-in?another", create: "/eve/v1/lines/sign-in?create", out: "/eve/v1/lines/sign-out" };
 
 type Got = { files: Record<string, string>; at?: string; repo: string; branch: string; via: "commit" | "pr" };
 type Saved = { at: string; url: string | null; via: "commit" | "pr" };
@@ -17,6 +17,10 @@ type Given = {
   running?: string | null;
   /** Races show on a rule's row. */
   races?: boolean;
+  /** The rules as the page was built, for a member, whose own GitHub may not open the repo they are in. */
+  built?: Record<string, string>;
+  /** More for the bar to say, after who is signed in. */
+  more?(): readonly BarTag[];
   /** Waits, between two looks for the deploy. */
   wait?(ms: number): Promise<void>;
 };
@@ -25,18 +29,20 @@ const NO_ANSWER = "This Lines did not answer. Check that you are online, and try
 const LOOKS = 40;
 const EVERY_MS = 15_000;
 
-/** Who is signed in, and whether anyone could be. No answer reads as no sign-in here. */
-export async function whoIsIn(get: typeof fetch): Promise<{ setUp: boolean; handle: string | null; running?: string; cameAs?: string }> {
+export type Role = "owner" | "admin" | "member" | "waiting";
+const ROLES: readonly unknown[] = ["owner", "admin", "member", "waiting"] satisfies Role[];
+/** Who is signed in, what they may do, and whether anyone could be. No answer reads as no sign-in here. */
+export async function whoIsIn(get: typeof fetch): Promise<{ setUp: boolean; handle: string | null; role?: Role; running?: string; cameAs?: string }> {
   try {
     const res = await get(AT.who, { headers: { accept: "application/json" } });
-    const b = (await res.json()) as { setUp?: unknown; handle?: unknown; running?: unknown; cameAs?: unknown };
-    return res.ok ? { setUp: b.setUp === true, handle: typeof b.handle === "string" ? b.handle : null, ...(typeof b.running === "string" ? { running: b.running } : {}), ...(typeof b.cameAs === "string" ? { cameAs: b.cameAs } : {}) } : { setUp: false, handle: null };
+    const b = (await res.json()) as { setUp?: unknown; handle?: unknown; role?: unknown; running?: unknown; cameAs?: unknown };
+    return res.ok ? { setUp: b.setUp === true, handle: typeof b.handle === "string" ? b.handle : null, ...(ROLES.includes(b.role) ? { role: b.role as Role } : {}), ...(typeof b.running === "string" ? { running: b.running } : {}), ...(typeof b.cameAs === "string" ? { cameAs: b.cameAs } : {}) } : { setUp: false, handle: null };
   } catch {
     return { setUp: false, handle: null };
   }
 }
 
-export function hostedPlace({ handle, fetch: get, go, running = null, races = false, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }: Given): Host {
+export function hostedPlace({ handle, fetch: get, go, running = null, races = false, built, more, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }: Given): Host {
   let now: Got | null = null;
   let ended = false;
   let deploy: "waits" | "live" | "slow" | null = null;
@@ -96,7 +102,7 @@ export function hostedPlace({ handle, fetch: get, go, running = null, races = fa
   };
 
   const place: Place = {
-    read: async () => ({ files: (await read()).files, answers: null }),
+    read: async () => ({ files: built ?? (await read()).files, answers: null }),
     convert: (draft) => press(draft.rule.id, "convert", { do: "convert", rule: draft.rule, labels: asLabels(draft.labels) }),
     press: async (rule, what) => {
       const { kind, rule: id, ...more } = await askOf(rule, what);
@@ -129,6 +135,7 @@ export function hostedPlace({ handle, fetch: get, go, running = null, races = fa
     place,
     line(trouble) {
       const bar: BarTag[] = [{ about: "Signed in as", words: handle }];
+      bar.push(...(more?.() ?? []));
       if (ended) return { says: "Your GitHub sign-in has ended. Sign in again to read and change your rules.", press: "Sign in", bar };
       if (now) bar.push({ about: "A change is saved in", words: now.repo }, { about: "On the branch", words: now.branch });
       if (now?.via === "pr") bar.push({ about: "A change waits for you to merge it", words: "by pull request" });
