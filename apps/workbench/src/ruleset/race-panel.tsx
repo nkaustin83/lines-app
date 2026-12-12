@@ -73,14 +73,15 @@ export function RacePanel({ rule, race, onDone, onSaid }: Props) {
 
 const MOSTS = [50, 150, 300, 500];
 function PickRace({ rule, look, onCost, onDone }: { rule: string; look: RaceLook; onCost: (want: RaceWant) => Promise<void>; onDone: () => void }) {
-  const froms = [...(look.repo ? [{ value: "issues", words: `Closed issues of ${look.repo}` }] : []), ...(look.taps ? [{ value: "taps", words: "Your taps in the Brief" }] : [])];
+  const mine = look.labeled?.[rule] ?? 0;
+  const froms = [...(mine && look.repo ? [{ value: "labels", words: `Your labels on ${look.repo}, ${mine} ${mine === 1 ? "case" : "cases"}` }] : []), ...(look.repo ? [{ value: "issues", words: `Closed issues of ${look.repo}` }] : []), ...(look.taps ? [{ value: "taps", words: "Your taps in the Brief" }] : [])];
   const [from, setFrom] = useState(froms[0]?.value ?? "issues");
   const [most, setMost] = useState(150);
   const [models, setModels] = useState<readonly string[]>([]);
   const [busy, setBusy] = useState(false);
   const cost = async () => {
     setBusy(true);
-    await onCost({ rule, models, from: from === "taps" ? "taps" : "issues", most });
+    await onCost({ rule, models, from: from === "taps" || from === "labels" ? from : "issues", most });
     setBusy(false);
   };
   return (
@@ -92,7 +93,7 @@ function PickRace({ rule, look, onCost, onDone }: { rule: string; look: RaceLook
           <Pick label="At most" value={String(most)} choices={MOSTS.map((n) => ({ value: String(n), words: `${n} cases` }))} onPick={(v) => setMost(Number(v))} />
         </div>
       ) : (
-        <Notice kind="warning">There are no cases to race on. The owner of this Lines sets LINES_REPO on Vercel, to race on that repo's closed issues.</Notice>
+        <Notice kind="warning">There are no cases to race on. The owner of this Lines sets LINES_CASES_REPO on Vercel, to race on that repo's closed issues.</Notice>
       )}
       <fieldset className="m-0 grid gap-1 border-0 p-0">
         <legend className="p-0 pb-1 text-xs text-text-2">Models</legend>

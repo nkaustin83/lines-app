@@ -113,6 +113,8 @@ test("a stranger's whole path: it is theirs, a rule written, accepted, raced, si
   r = await c.lines("race size --cases mine --go --cap 0");
   assert.equal(r.code, 0, r.said);
   assert.match(r.said, /To sign: lines sign size/);
+  // Each model says how long its calls took, read from the race's own rows.
+  assert.match(r.said, /A call took \d+\.\d s at the middle, and \d+\.\d s in all\./);
 
   r = await c.lines("sign size", ["size"]);
   assert.equal(r.code, 0, r.said);
@@ -406,4 +408,13 @@ test("the command itself runs, and takes what is piped in at each question", () 
   const r = spawnSync(process.execPath, [bin, "accept", "no-such-rule-anywhere"], { encoding: "utf8", input: "no-such-rule-anywhere\n" });
   assert.equal(r.status, 1);
   assert.equal(r.stderr, "");
+});
+
+test("a race says how long each model's calls took, at the middle and in all, from its own rows", async () => {
+  const { timeOf } = await import("../src/race.ts");
+  const row = (model: string, ms: number) => ({ case: "1", model, truth: "a", pick: "a", p: 1, usd: 0, ms, answeredBy: model, error: null });
+  const rows = [row("x/one", 300), row("x/one", 100), row("x/one", 2000), row("x/two", 50)];
+  assert.equal(timeOf({ rows }, "x/one"), "A call took 0.3 s at the middle, and 2.4 s in all.");
+  assert.equal(timeOf({ rows }, "x/two"), "A call took 0.1 s at the middle, and 0.1 s in all.");
+  assert.equal(timeOf({ rows }, "x/none"), "No call was timed.");
 });

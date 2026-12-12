@@ -21,6 +21,14 @@ create index if not exists "lines_account_userId_idx" on "lines_account" ("userI
 
 create index if not exists "lines_verification_identifier_idx" on "lines_verification" ("identifier");
 
+-- Drafts a member sent to the owner, each by who sent it and their own browser's key for it: a draft sent again takes its place.
+-- Never accepted here. The owner takes one as their own draft, and it goes.
+create table if not exists "lines_drafts" ("id" text not null primary key, "by" text not null, "key" text not null, "rule" jsonb not null, "labels" jsonb not null, "sent_at" timestamptz default CURRENT_TIMESTAMP not null, unique ("by", "key"));
+
+-- wb-14: a person's labels on a rule's cases, the closed issues of LINES_CASES_REPO, by each issue's name, owner/name#12. Never
+-- an issue's words. One label for each rule and issue: a later one takes its place.
+create table if not exists "lines_labels" ("rule" text not null, "subject" text not null, "label" text not null, "by" text not null, "at" timestamptz default CURRENT_TIMESTAMP not null, primary key ("rule", "subject"));
+
 -- The hosted races, each kept whole: numbers, picks, and each case's name, and never a case's words. One runs at a time: the
 -- index lets only one be unended.
 create table if not exists "lines_races" ("id" text not null primary key, "rule" text not null, "by" text not null, "started_at" timestamptz default CURRENT_TIMESTAMP not null, "ended_at" timestamptz, "cap_usd" double precision not null, "why" text, "run" jsonb);

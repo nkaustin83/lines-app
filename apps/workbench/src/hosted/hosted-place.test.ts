@@ -5,7 +5,8 @@ import { test } from "node:test";
 import { wordsFingerprint } from "@eve-lines/shapes";
 import { emptyRule } from "../drafts/rule-draft.ts";
 import { RULES } from "../../server/hosted.ts";
-import { RACE } from "../../server/race.ts";
+import { DRAFTS } from "../../server/drafts.ts";
+import { LABELS, RACE } from "../../server/race.ts";
 import { ROUTES } from "../../server/sign-in.ts";
 import { type Host, Refused } from "../ruleset/place.ts";
 import { AT, hostedPlace, whoIsIn } from "./hosted-place.ts";
@@ -35,7 +36,7 @@ const setUp = (how: { at?: string; runs?: string; via?: "commit" | "pr"; status?
 };
 
 test("the page and the server name the same routes", () => {
-  assert.deepEqual(AT, { rules: RULES, race: RACE, who: ROUTES.who, in: ROUTES.in, another: `${ROUTES.in}?another`, create: `${ROUTES.in}?create`, out: ROUTES.out });
+  assert.deepEqual(AT, { rules: RULES, race: RACE, who: ROUTES.who, in: ROUTES.in, another: `${ROUTES.in}?another`, create: `${ROUTES.in}?create`, drafts: DRAFTS, labels: LABELS, out: ROUTES.out });
 });
 
 test("it reads the rules from the server, and says who is signed in and where a change goes", async () => {

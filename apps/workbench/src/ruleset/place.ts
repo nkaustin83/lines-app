@@ -8,7 +8,7 @@ import { type Ask, convert, giveYes, type Repo, type Result } from "@eve-lines/r
 import { type Rule, wordsFingerprint } from "@eve-lines/shapes";
 
 import type { Answers, Files } from "./read.ts";
-import type { RaceDoor } from "./race.ts";
+import type { LabelDoor, RaceDoor } from "./race.ts";
 import type { Change, Labels, RuleState } from "./ruleset.ts";
 
 /** A rule a press is for: its id, whether its folder is there, and the words the owner's yes accepted, or its own. */
@@ -30,7 +30,7 @@ export type BarTag = { words: string; about: string; tone?: "good" | "caution" }
 export type Where = { says: string; press: string | null; bar?: readonly BarTag[] };
 
 /** A place that is open from the start, with no folder to pick: the hosted workbench's repo. */
-export type Host = { place: Place; line(trouble: string | null): Where; pressed(): Promise<void>; listen?(heard: () => void): void; race?: RaceDoor };
+export type Host = { place: Place; line(trouble: string | null): Where; pressed(): Promise<void>; listen?(heard: () => void): void; race?: RaceDoor; labels?: LabelDoor };
 
 /** A press that was refused for a reason, in words fit to show as they are. Nothing changed. */
 export class Refused extends Error {

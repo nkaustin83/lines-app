@@ -7,7 +7,7 @@ import { EVE_DRAFTED_BY } from "../agent/eve-draft.ts";
 import { emptyRule } from "../drafts/rule-draft.ts";
 import type { RulesDoor } from "../ruleset/rules-door.ts";
 import { noLabels, type RulesetItem } from "../ruleset/ruleset.ts";
-import { CHAT, chatThink, turnsToSend } from "./chat.ts";
+import { CHAT, chatThink, shownInPane, type Turn, turnsToSend } from "./chat.ts";
 
 const none = new AbortController().signal;
 const rule = (id: string, sentence = "Old."): Rule => ({ ...emptyRule("ana, by hand"), id, question: "Pick whether this issue is stale.", options: [{ id: "stale", sentence }, { id: "not-stale", sentence: "New." }] });
@@ -43,12 +43,21 @@ const setUp = (how: { items?: RulesetItem[]; writing?: string | null; mine?: boo
       items[at] = { ...items[at]!, rule: r };
     },
   };
-  const think = chatThink({ fetch: get, door, mine: how.mine ?? true });
+  // The chat pane, as the base keeps it: the ask goes on first, then what comes back. Null is no chat open.
+  let pane: Turn[] | null = [];
+  const think = chatThink({ fetch: get, door, mine: how.mine ?? true, shown: () => pane });
   const ask = async (words: string, answer?: Says | Response | Error, signal = none) => {
     if (answer) answers.push(answer);
-    return ((await think({ words } as never, signal)) as { says: string } | null)?.says;
+    pane?.push({ by: "person", text: words });
+    const got = await think({ words } as never, signal).catch((e: unknown) => {
+      pane?.push({ by: "agent", text: e instanceof Error ? e.message : String(e) });
+      throw e;
+    });
+    const says = (got as { says: string } | null)?.says;
+    if (says) pane?.push({ by: "agent", text: says });
+    return says;
   };
-  return { ask, sent, did, items };
+  return { ask, sent, did, items, newChat: () => void (pane = []), noChat: () => void (pane = null) };
 };
 const COST = "This ask cost 0.04 cents. Today: 0.2 cents.";
 
@@ -125,4 +134,32 @@ test("the talk sent is never more than the route takes, and always ends with the
   assert.deepEqual([got.at(-1), got.at(-2)!.text.slice(0, 2)], [{ by: "person", text: "now" }, "59"]);
   const short = turnsToSend(Array.from({ length: 60 }, () => ({ by: "person", text: "x" }) as const), "now");
   assert.equal(short.length, 20);
+});
+
+// Dec 11: New chat cleared the pane, and the next ask still carried what was said before it.
+test("after New chat, the next ask carries nothing said before it; with no chat open, an ask carries nothing", async () => {
+  const { ask, sent, newChat, noChat } = setUp();
+  await ask("Why does priority ask so often?", { says: "No line of it is signed." });
+  await ask("And type?", { says: "Type has one." });
+  assert.deepEqual(sent[1]!.turns.map((t) => t.text), ["Why does priority ask so often?", "No line of it is signed.", "And type?"]);
+  newChat();
+  await ask("Draft a rule for stale issues", { says: "Here." });
+  assert.deepEqual(sent[2]!.turns, [{ by: "person", text: "Draft a rule for stale issues" }]);
+  noChat();
+  await ask("And one for spam", { says: "Here." });
+  assert.deepEqual(sent[3]!.turns, [{ by: "person", text: "And one for spam" }]);
+});
+
+test("eve hears back its own words, not Lines' around them", async () => {
+  const { ask, sent } = setUp();
+  await ask("Draft a rule for stale issues", { says: "Here is one.", draft: rule("stale"), changes: false });
+  await ask("Plainer", { says: "Done." });
+  assert.deepEqual(sent[1]!.turns.map((t) => [t.by, t.text]), [["person", "Draft a rule for stale issues"], ["agent", "Here is one."], ["person", "Plainer"]]);
+});
+
+test("the pane is read as the base draws it", () => {
+  const li = (who: string, words: string) => ({ getAttribute: () => who, children: [{ textContent: who === "you" ? "You" : "eve" }, { textContent: words }] });
+  const pane = { querySelectorAll: () => [li("you", "hello"), li("agent", "Hi.")] };
+  assert.deepEqual(shownInPane({ querySelector: () => pane } as never)(), [{ by: "person", text: "hello" }, { by: "agent", text: "Hi." }]);
+  assert.equal(shownInPane({ querySelector: () => null } as never)(), null);
 });

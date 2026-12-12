@@ -6,7 +6,7 @@ import type { Rule } from "@eve-lines/shapes";
 import { emptyRule } from "../drafts/rule-draft.ts";
 import { type Labels, noLabels } from "./ruleset.ts";
 
-export type RulesetDraft = { key: string; rule: Rule; labels: Labels; savedAt: string; advice?: readonly string[] | undefined };
+export type RulesetDraft = { key: string; rule: Rule; labels: Labels; savedAt: string; advice?: readonly string[] | undefined; /** When it was last sent to the owner. */ sentAt?: string | undefined };
 export type RulesetDrafts = {
   /** The same list until it changes. */
   list(): readonly RulesetDraft[];
@@ -55,7 +55,7 @@ export function keptDrafts(store: Store, key: string, drafter: string): RulesetD
       const v: unknown = JSON.parse(store.getItem(key) ?? "[]");
       return (Array.isArray(v) ? v : []).flatMap((d) => {
         const o = obj(d);
-        return text(o["key"]) ? [{ key: text(o["key"]), rule: formOf(o["rule"], drafter), labels: labelsOf(o["labels"]), savedAt: text(o["savedAt"]), ...(words(o["advice"]).length ? { advice: words(o["advice"]) } : {}) }] : [];
+        return text(o["key"]) ? [{ key: text(o["key"]), rule: formOf(o["rule"], drafter), labels: labelsOf(o["labels"]), savedAt: text(o["savedAt"]), ...(words(o["advice"]).length ? { advice: words(o["advice"]) } : {}), ...(text(o["sentAt"]) ? { sentAt: text(o["sentAt"]) } : {}) }] : [];
       });
     } catch {
       return [];
@@ -74,7 +74,8 @@ export function keptDrafts(store: Store, key: string, drafter: string): RulesetD
     save: (d) => {
       const kept = read();
       // What eve said of a draft stays with it as it is changed.
-      write(kept.some((x) => x.key === d.key) ? kept.map((x) => (x.key === d.key ? { ...d, ...(d.advice ?? x.advice ? { advice: d.advice ?? x.advice } : {}) } : x)) : [d, ...kept]);
+      // What eve said, and when it was sent, stay with it as it is changed.
+      write(kept.some((x) => x.key === d.key) ? kept.map((x) => (x.key === d.key ? { ...d, ...(d.advice ?? x.advice ? { advice: d.advice ?? x.advice } : {}), ...(d.sentAt ?? x.sentAt ? { sentAt: d.sentAt ?? x.sentAt } : {}) } : x)) : [d, ...kept]);
     },
     remove: (k) => write(read().filter((d) => d.key !== k)),
     refresh() {

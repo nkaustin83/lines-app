@@ -6,20 +6,21 @@ import { betterAuth } from "better-auth";
 import { defineChannel, GET, POST } from "eve/channels";
 
 import { hostedRoutes, repoDoor, repoOf, type Rules } from "../../../../apps/workbench/server/hosted.ts";
-import type { RaceKit } from "../../../../apps/workbench/server/race.ts";
+import { casesRepo, type RaceKit } from "../../../../apps/workbench/server/race.ts";
 import { type Admin, type Auth, member, signInOptions } from "../../../../apps/workbench/server/sign-in.ts";
 import { askTheAgent, chatRoutes } from "../lib/chat";
 import { CHAT_INSTRUCTIONS } from "../lib/chat-instructions.generated.ts";
 import { linesState, rulesAsBuilt, rulesNow } from "../lib/chat-state";
 import { briefLines, briefRuleFiles, rulesOwner } from "../lib/brief-rules.generated.ts";
-import { briefRepo, rulesFetch } from "../lib/outside";
+import { rulesFetch } from "../lib/outside";
 import { thePool, theStore } from "../lib/store";
 import { whyNotReal } from "../lib/where";
 
 // The hosted workbench: its sign-in, its rules, its races, and its chat. Each route is handed the request alone: eve's own ways
 // to run a tool or start a session are never passed on. Each call to the admin's GitHub goes through the one door.
 // Better Auth's own calls, to GitHub's sign-in, are the one thing here that cannot: it takes no fetch of ours.
-const door = rulesFetch(() => repoOf(process.env), () => briefRepo());
+// A race reads the closed issues of its cases repo, LINES_CASES_REPO or else LINES_REPO, by GET alone.
+const door = rulesFetch(() => repoOf(process.env), () => casesRepo(process.env));
 
 // Made the first time it is asked for. thePool() throws where there is no database, and each route then says so plainly.
 let made: Auth | null = null;

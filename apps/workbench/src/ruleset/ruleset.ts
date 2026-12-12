@@ -37,6 +37,9 @@ export type RulesetItem = {
   /** What eve said of a draft it wrote: advice, kept with the draft on this device, and never in the rule. */
   advice?: readonly string[] | undefined;
   madeUp: boolean;
+  /** A draft a member sent the owner: who sent it. And a draft of one's own that was sent: when. */
+  sentBy?: string | undefined;
+  sentAt?: string | undefined;
   /** What a draft still lacks, in plain words, or null. */
   needs: string | null;
 };

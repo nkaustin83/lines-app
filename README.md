@@ -98,7 +98,7 @@ pnpm lines models
 pnpm lines race size --cases owner-name --models vendor/model,vendor/other-model
 ```
 
-A case is a closed issue whose label is one of your rule's options. You can also use your own taps, or [write your own](packages/race/README.md). The race says what it would cost, and calls nothing. Add `--go --cap 0.25` to run it, and it stops before it spends more than 25 cents. A race runs on your machine, so it needs a key: put `AI_GATEWAY_API_KEY` in `.env.local` at the top of your clone.
+A case is a closed issue whose label is one of your rule's options. You can also use your own taps, or [write your own](packages/race/README.md). The race says what it would cost, and calls nothing. Add `--go --cap 0.25` to run it, and it stops before it spends more than 25 cents. A race runs on your machine, so it needs a key: put `AI_GATEWAY_API_KEY` in `.env.local` at the top of your clone. On the web, a race reads its cases from `LINES_CASES_REPO`: the repo whose closed issues it reads, as owner/name, such as vercel/eve. Read only. Unset, `LINES_REPO`.
 
 ### 5. Sign its lines
 

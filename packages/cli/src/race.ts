@@ -165,11 +165,19 @@ export function latestRun(io: Io, id: string, named?: string): { run: RaceRun; p
   return found.sort((a, b) => Number(mocked(a)) - Number(mocked(b)) || Date.parse(b.run.ranAt) - Date.parse(a.run.ranAt))[0] ?? null;
 }
 
+/** How long one model's calls took, from the race's own rows: the call at the middle, and all of them added up. */
+export function timeOf(run: Pick<RaceRun, "rows">, model: string): string {
+  const ms = run.rows.filter((r) => r.model === model).map((r) => r.ms).sort((a, b) => a - b);
+  if (ms.length === 0) return "No call was timed.";
+  const s = (n: number) => `${(n / 1000).toFixed(1)} s`;
+  return `A call took ${s(ms[Math.floor(ms.length / 2)] ?? 0)} at the middle, and ${s(ms.reduce((a, b) => a + b, 0))} in all.`;
+}
+
 /** A finished race, in words. */
 function report(io: Io, run: RaceRun): void {
   for (const m of run.models) {
     const how = m.rightRate === null ? "no answer" : `right ${m.right} of ${m.asked - m.failed}, ${(100 * m.rightRate).toFixed(1)}%, and no lower than ${(100 * (m.lowestRate ?? 0)).toFixed(1)}%`;
-    io.say(`  ${m.id}: ${how}${m.failed ? `, ${m.failed} failed` : ""}. ${cents(m.spentUsd)}.`);
+    io.say(`  ${m.id}: ${how}${m.failed ? `, ${m.failed} failed` : ""}. ${cents(m.spentUsd)}. ${timeOf(run, m.id)}`);
     io.say(m.line === null ? `    No lines: ${m.why}` : `    It would suggest at ${m.line.call}${m.line.file === null ? ", and file nothing" : `, and file at ${m.line.file}`}.`);
   }
 }

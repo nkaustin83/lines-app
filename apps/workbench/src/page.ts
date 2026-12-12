@@ -13,10 +13,11 @@ import "./workbench.css";
 // Lines' look, through the base's theme door: Geist for words, Geist Mono for numbers, black, white, and grey.
 // lookSet throws, in plain words, on a look that fails the base's check. scripts/check-look.mjs checks it before a build.
 //
-// Settings offers the base's plain look and Lines' own, and no other: the base brings one named for another of Nate's apps.
-// Planning's call, Dec 11, on WX's wxbase-names: hide the other apps' names on screen. Named here, so one that comes with a later
-// base is not offered by itself. browser/looks.spec.ts.
-const OFFERED = ["vanilla", linesLook.id];
+// Settings offers Lines' own look alone. The base brings one named for another of Nate's apps, hidden by planning's call, Dec 11,
+// on WX's wxbase-names; and its plain one sets IBM Plex, where Lines' pages use Geist and Geist Mono alone: the orchestrator's
+// order of Dec 11, from the engine's look check. Named here, so one that comes with a later base is not offered by itself.
+// browser/looks.spec.ts.
+const OFFERED = [linesLook.id];
 export const looks = lookSet([linesLook]).filter((l) => OFFERED.includes(l.id));
 
 // The token sheet goes on the page before the first render, so nothing repaints after it.

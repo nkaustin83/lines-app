@@ -12,7 +12,7 @@ import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 
 import { PGlite } from "@electric-sql/pglite";
-import { convert, giveYes } from "@eve-lines/rules";
+import { convert, giveYes, readRuleset } from "@eve-lines/rules";
 import { githubRepo } from "@eve-lines/rules/github";
 
 import { type StandIn, standInGitHub } from "../../../packages/rules/test/stand-in-github.ts";
@@ -20,6 +20,7 @@ import { yesesFor } from "../src/ruleset/made-up-folder.ts";
 import { hostedRoutes } from "../server/hosted.ts";
 import { madeUpAuth, madeUpGitHub, TOKEN, CLIENT_SECRET } from "../server/made-up-auth.mjs";
 import type { PeoplePool } from "../server/people.ts";
+import type { RaceKit } from "../server/race.ts";
 import { type Auth, member, signInOptions } from "../server/sign-in.ts";
 
 const ROOT = new URL("../../../", import.meta.url);
@@ -58,7 +59,15 @@ test.beforeAll(async () => {
 
   const rules = { giveYes, convert, githubRepo: (at: Parameters<typeof githubRepo>[0]) => githubRepo({ ...at, send: gitHub.send }) };
   globalThis.fetch = signsIn.fetch;
-  const routes = hostedRoutes(rules, { env, auth: () => auth, pool: () => made.pool as PeoplePool });
+  // A race kit with made-up closed issues and no model, for labeling, wb-14. A race itself is walk.spec.ts's.
+  const race = {
+    listModels: async () => [],
+    closedIssues: async (repo: string) => ({ kind: "lines-cases", from: "public", about: "", cases: [1, 2, 3].map((n) => ({ id: `${repo}#${n}`, title: `Issue ${n}`, body: `Steps for issue ${n}.`, labels: [] })) }),
+    readRuleset,
+    ask: null,
+    pool: () => made.pool,
+  } as unknown as RaceKit;
+  const routes = hostedRoutes(rules, { env, auth: () => auth, pool: () => made.pool as PeoplePool, race });
   routes.push({
     method: "POST",
     path: "/eve/v1/lines/chat",
@@ -92,9 +101,11 @@ test.beforeAll(async () => {
   await new Promise<void>((up) => server.listen(0, "127.0.0.1", up));
   const at = server.address();
   address = `http://localhost:${typeof at === "object" && at ? at.port : 0}`;
-  Object.assign(env, { BETTER_AUTH_URL: address, BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: `${owner},ana`, LINES_RULES_REPO: `${owner}/lines`, LINES_RULES_BRANCH: "main" });
+  Object.assign(env, { BETTER_AUTH_URL: address, BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: `${owner},ana`, LINES_RULES_REPO: `${owner}/lines`, LINES_RULES_BRANCH: "main", LINES_CASES_REPO: "public-org/history" });
   made = await madeUpAuth({ betterAuth, getMigrations, PGlite, signInOptions }, env);
   auth = made.auth;
+  // tables.sql's own words for the drafts a member sends.
+  for (const table of ["lines_drafts", "lines_labels", "lines_races"]) await made.db.query(new RegExp(`create table if not exists "${table}"[^;]*;`).exec(text("apps/workbench/server/tables.sql"))![0]);
 });
 test.afterAll(() => {
   globalThis.fetch = realFetch;
@@ -106,7 +117,7 @@ test.beforeEach(async () => {
   via = "commit";
   deployed = "old";
   chats = [];
-  for (const t of ["lines_user", "lines_rate_limit"]) await made.db.query(`delete from "${t}"`);
+  for (const t of ["lines_drafts", "lines_labels", "lines_user", "lines_rate_limit"]) await made.db.query(`delete from "${t}"`);
   const files: Record<string, string> = { "rules/lists.json": text("rules/lists.json"), "config/owner.json": text("config/owner.json"), "README.md": "not a rule" };
   for (const id of ["area", "has-proof", "priority", "type"]) for (const f of ["rule.json", "labels.json"]) files[`rules/${id}/${f}`] = text(`rules/${id}/${f}`);
   Object.assign(files, await yesesFor(...["area", "has-proof", "priority", "type"].map((id) => text(`rules/${id}/rule.json`))));
@@ -189,10 +200,13 @@ test("off and on are commits, and another admin may look and change nothing", as
   await inRules(page);
   await expect(tags(page).first()).toHaveText("ana");
   await expect(row(page, "type")).toContainText(/\bOff\b/);
+  // An admin who is not the owner accepts nothing: their draft goes to the owner by Send to owner.
   await write(page);
-  await button(page, "Convert").click();
-  await expect(page.getByText("Only Lines' owner can accept. Nothing changed.").first()).toBeVisible();
+  await expect(button(page, "Convert")).toHaveCount(0);
+  await button(page, "Send to owner").click();
+  await expect(page.getByRole("status")).toContainText("stale is sent to the owner");
   expect(gitHub.messages().length).toBe(writes);
+  expect((await made.db.query(`select "by" from "lines_drafts"`)).rows).toEqual([{ by: "ana" }]);
 });
 
 test("someone with no account is told so, and is not let in", async ({ page }) => {
@@ -312,11 +326,25 @@ test("a person creates an account and waits, the owner says yes, and they are in
   await expect(row(theirs, "type")).toBeVisible();
   await expect(theirs.getByRole("button", { name: /^People/ })).toHaveCount(0);
   await shot(theirs, "accounts-4-member");
-  // They write a draft, and cannot accept it.
+  // They write a draft, and send it to the owner: the orchestrator's call, Dec 11, B. Their own copy stays.
   await write(theirs);
-  await button(theirs, "Convert").click();
-  await expect(theirs.getByText("Only Lines' owner can accept. Nothing changed.").first()).toBeVisible();
+  await expect(button(theirs, "Convert")).toHaveCount(0);
+  await button(theirs, "Send to owner").click();
+  await expect(theirs.getByRole("status")).toContainText("stale is sent to the owner, who may change it and convert it. Your copy stays here.");
+  await expect(row(theirs, "stale")).toContainText("Sent to the owner");
   expect(gitHub.messages()).toHaveLength(1);
+  // The owner sees it, with who sent it, takes it as a draft of their own, and converts it by the one press.
+  await page.reload();
+  await expect(row(page, "stale")).toContainText("Sent by mallory");
+  await shot(page, "accounts-5-sent");
+  await row(page, "stale").getByRole("button", { name: "Keep writing" }).click();
+  await page.locator("[data-rule-question]").fill("Pick whether this GitHub issue is stale, a year with nothing new.");
+  await button(page, "Convert").click();
+  await expect(row(page, "stale")).toContainText("Accepted");
+  expect(JSON.parse(file("rules/stale/rule.json")).acceptedBy).toBe(owner);
+  expect((await made.db.query(`select * from "lines_drafts"`)).rows).toEqual([]);
+  await expect(row(theirs, "stale")).toContainText("Draft");
+  await page.getByRole("button", { name: /^People/ }).click();
 
   await people.getByRole("button", { name: "Remove: mallory" }).click();
   await people.getByRole("button", { name: "Remove them: mallory" }).click();
@@ -364,13 +392,52 @@ test("a person chats, a draft lands in Rules, the next ask changes it, and each 
   await ask(page, "Make option 2 plainer");
   await expect(page.locator('[data-rule-option="1"]').getByLabel("Sentence")).toHaveValue("It does not say how.");
   await shot(page, "chat-2-changed");
-  expect(chats.map((c) => [c.turns.length, c.draft?.id ?? null])).toEqual([[1, null], [3, null], [5, "has-steps"]]);
+  // The first two were asked with the chat closed, so they are not talk to carry: what is sent is what the chat shows.
+  expect(chats.map((c) => [c.turns.length, c.draft?.id ?? null])).toEqual([[1, null], [1, null], [1, "has-steps"]]);
   // Nothing was accepted, and nothing was written.
   expect(gitHub.messages()).toHaveLength(1);
   await ask(page, "accept it");
   await expect(page.getByText("Only your press of Convert accepts a rule, so I cannot.").first()).toBeVisible();
   expect(chats).toHaveLength(3);
+  // In the open chat, the talk so far goes with the next ask, eve's own words without Lines' around them.
+  says = { body: { says: "It is a draft.", draft: null, changes: false, advice: [], note: null, ...COSTS } };
+  await ask(page, "What is it now?");
+  await expect(page.getByText("It is a draft.").first()).toBeVisible();
+  expect(chats.at(-1)!.turns.slice(0, 2)).toEqual([{ by: "person", text: "Make option 2 plainer" }, { by: "agent", text: "Plainer now." }]);
+  expect(chats.at(-1)!.turns.at(-1)).toEqual({ by: "person", text: "What is it now?" });
+  // Dec 11: New chat cleared the pane, and the next ask still carried what was said before it.
+  await page.locator("[data-chat-new]").click();
+  const clear = page.locator("[data-chat]").getByRole("button", { name: "Clear", exact: true });
+  if (await clear.count()) await clear.click();
+  says = { body: { says: "Fresh.", draft: null, changes: false, advice: [], note: null, ...COSTS } };
+  await ask(page, "What is here?");
+  await expect(page.getByText("Fresh.").first()).toBeVisible();
+  expect(chats.at(-1)!.turns).toEqual([{ by: "person", text: "What is here?" }]);
+  expect(chats).toHaveLength(5);
   says = { status: 409, body: { why: "This Lines may not call a model here." } };
   await ask(page, "One more");
   await expect(page.getByText("This Lines may not call a model here.").first()).toBeVisible();
+});
+
+// wb-14: labeled cases, one closed issue at a time, kept in Lines' own store.
+test("the owner labels a rule's cases one issue at a time, and the labels are Lines' own", async ({ page }) => {
+  await signIn(page);
+  await inRules(page);
+  const writes = gitHub.messages().length;
+  await row(page, "has-proof").getByRole("button", { name: "Label cases" }).click();
+  const panel = row(page, "has-proof").locator("[data-label-panel]");
+  await expect(panel.locator("[data-label-issue]")).toContainText("Issue 1");
+  await expect(panel.locator("[data-label-count]")).toContainText("0 labeled. A line needs about 35 cases above it. The closed issues of public-org/history, which Lines only reads.");
+  await shot(page, "label-1");
+  const options = JSON.parse(text("rules/has-proof/rule.json")).options.map((o: { id: string }) => o.id) as string[];
+  await panel.getByRole("button", { name: options[0]!, exact: true }).click();
+  await expect(panel.locator("[data-label-issue]")).toContainText("Issue 2");
+  await panel.getByRole("button", { name: "Skip" }).click();
+  await expect(panel.locator("[data-label-issue]")).toContainText("Issue 3");
+  await panel.getByRole("button", { name: options[1]!, exact: true }).click();
+  await expect(panel.locator("[data-label-count]")).toContainText("2 labeled");
+  await panel.getByRole("button", { name: "Undo the last" }).click();
+  await expect(panel.locator("[data-label-count]")).toContainText("1 labeled");
+  expect((await made.db.query(`select "subject", "label" from "lines_labels"`)).rows).toEqual([{ subject: "public-org/history#1", label: options[0] }]);
+  expect(gitHub.messages()).toHaveLength(writes);
 });

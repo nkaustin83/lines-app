@@ -5,8 +5,8 @@
 import { thinkingPort } from "@wxbase/seam";
 
 import { showAlone, SignIn, TurnedAway, Waiting } from "./hosted/alone.tsx";
-import { CHAT_UNREAD, chatThink } from "./hosted/chat.ts";
-import { AT, hostedPlace, whoIsIn } from "./hosted/hosted-place.ts";
+import { CHAT_UNREAD, chatThink, shownInPane } from "./hosted/chat.ts";
+import { AT, hostedPlace, inbox, outbox, whoIsIn } from "./hosted/hosted-place.ts";
 import { peopleDoor, waitingIn } from "./hosted/people-door.ts";
 import { PeopleList } from "./hosted/people.tsx";
 import { mountWorkbench, seamOver } from "./mount.tsx";
@@ -43,7 +43,9 @@ if (!handle || !role) {
   const more = () => (role === "member" ? [{ about: "What you may do here", words: "member" }] : []);
   // Races, and the signing of their lines: Nate passed the walk, Dec 11, "2. Done."
   const host = hostedPlace({ handle, fetch: get, go, running: running ?? null, races: true, more, ...(role === "member" ? { built: rulesetFiles } : {}) });
-  const door = rulesDoor({ built, me, owner, store: localStorage, host, drafter: `${handle}, by hand` });
+  // A draft goes to the owner by Send to owner, and the owner's Rules shows what was sent: the orchestrator's call, Dec 11, B.
+  const sent = role === "owner" ? { inbox: inbox(get) } : { outbox: outbox(get) };
+  const door = rulesDoor({ built, me, owner, store: localStorage, host, drafter: `${handle}, by hand`, ...sent });
   if (people) door.people = { waiting: () => waitingIn(people.now()).length, listen: people.listen, body: <PeopleList door={people} /> };
   if (people) {
     void people.refresh();
@@ -51,6 +53,6 @@ if (!handle || !role) {
   }
   const seam = seamOver(door, owner, role === "member" ? "as the page was built" : "on GitHub");
   // eve is a generative model, so anything it would do waits for a yes. It drafts, and answers in words.
-  const plug = thinkingPort(seam, chatThink({ fetch: get, door, mine: role === "owner" }), { plug: "eve", generated: true, unread: CHAT_UNREAD });
+  const plug = thinkingPort(seam, chatThink({ fetch: get, door, mine: role === "owner", shown: shownInPane(document) }), { plug: "eve", generated: true, unread: CHAT_UNREAD });
   mountWorkbench({ door, seam, plug, me, chat: CHAT_WORDS });
 }

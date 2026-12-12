@@ -1,0 +1,110 @@
+// wb-14: labeled cases for a rule that needs a model, on a rule's row. One closed issue at a time, under the rule's question, and
+// one press per option. A model is raced on what a person says here, so a person reads the whole issue first, as the model will.
+// The orchestrator's pick, Dec 11, of A, B, and C in .lines/review/labeled-cases-variants.html. The labels are kept in Lines' own
+// database, never in the repo the issues come from.
+import { Button, Notice } from "@wxbase/ui";
+import { useEffect, useState } from "react";
+
+import type { LabelDoor, LabelLook } from "./race.ts";
+
+/** A line needs about this many cases above it, as a race finds one. */
+const ENOUGH = 35;
+const reveal = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
+
+export function LabelPanel({ rule, door, onDone }: { rule: string; door: LabelDoor; onDone: () => void }) {
+  const [look, setLook] = useState<LabelLook | null>(null);
+  const [told, setTold] = useState<string | null>(null);
+  const [at, setAt] = useState(0);
+  const [skipped, setSkipped] = useState<readonly string[]>([]);
+  const [last, setLast] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const read = async () => {
+    const got = await door.look(rule);
+    if ("why" in got) return setTold(got.why);
+    setTold(null);
+    setLook(got);
+    setAt(0);
+  };
+  useEffect(() => {
+    void read();
+  }, [rule]);
+
+  const queue = look?.next.filter((c) => !skipped.includes(c.id)) ?? [];
+  const issue = queue[at] ?? null;
+  const give = async (subject: string, option: string | null) => {
+    setBusy(true);
+    const got = await door.label(rule, subject, option);
+    setBusy(false);
+    if ("why" in got) return setTold(got.why);
+    setTold(null);
+    setLast(option === null ? null : subject);
+    if (at + 1 >= queue.length || option === null) await read();
+    else setAt(at + 1);
+  };
+
+  return (
+    <div ref={reveal} data-label-panel="" className="grid max-w-[46rem] gap-3 rounded-sm border border-border-2 bg-bg-2 p-3">
+      <h4 className="m-0 text-sm font-label">Label cases for {rule}</h4>
+      {told ? <Notice kind="warning">{told}</Notice> : null}
+      {look ? (
+        <>
+          <p className="m-0 text-sm">{look.question}</p>
+          <p data-label-count="" className="m-0 text-sm text-text-2">
+            {look.labeled} labeled{look.labeled ? `: ${look.options.map((o) => `${o.id} ${look.byOption[o.id] ?? 0}`).join(", ")}` : ""}. A line needs about {ENOUGH} cases above it. The closed issues of {look.repo}, which Lines only reads.
+          </p>
+          {issue ? (
+            <article data-label-issue={issue.id} className="grid gap-1 rounded-sm border border-border bg-bg p-3">
+              <p className="m-0 text-xs text-text-2">{issue.id}</p>
+              <h5 className="m-0 text-sm font-label wrap-anywhere">{issue.title}</h5>
+              <p className="m-0 max-h-[16rem] overflow-y-auto text-sm whitespace-pre-wrap wrap-anywhere">{issue.body || "No words beyond the title."}</p>
+            </article>
+          ) : (
+            <p className="m-0 text-sm text-text-2">{look.left > 0 ? "None left in this batch." : "Every closed issue there has a label of this rule."}</p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {issue
+              ? look.options.map((o) => (
+                  <Button key={o.id} disabled={busy} title={o.sentence} onClick={() => void give(issue.id, o.id)}>
+                    {o.id}
+                  </Button>
+                ))
+              : null}
+            {issue ? (
+              <Button tone="quiet" disabled={busy} onClick={() => setSkipped([...skipped, issue.id])}>
+                Skip
+              </Button>
+            ) : (
+              <Button tone="quiet" onClick={() => void read()}>
+                Look again
+              </Button>
+            )}
+            {last ? (
+              <Button tone="quiet" disabled={busy} onClick={() => void give(last, null)}>
+                Undo the last
+              </Button>
+            ) : null}
+            <Button tone="quiet" onClick={onDone}>
+              Close
+            </Button>
+          </div>
+          {issue ? (
+            <ul className="m-0 grid gap-1 pl-4 text-xs text-text-2">
+              {look.options.map((o) => (
+                <li key={o.id}>
+                  <span className="font-label">{o.id}</span>: {o.sentence}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </>
+      ) : told ? (
+        <Button tone="quiet" onClick={onDone}>
+          Close
+        </Button>
+      ) : (
+        <p className="m-0 text-sm text-text-2">Reading the closed issues.</p>
+      )}
+    </div>
+  );
+}

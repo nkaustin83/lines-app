@@ -18,7 +18,8 @@ import { insightsOf } from "./insight.ts";
 import type { LeftAt } from "./left.ts";
 import { Pick, PickOrAdd } from "./pick.tsx";
 import type { Where } from "./place.ts";
-import type { RaceDoor } from "./race.ts";
+import { LabelPanel } from "./label-panel.tsx";
+import type { LabelDoor, RaceDoor } from "./race.ts";
 import { RacePanel } from "./race-panel.tsx";
 import {
   answerShape,
@@ -64,6 +65,10 @@ export type RulesetDoor = {
   convert(key: string): Promise<Converted>;
   /** Undo, Turn off, Turn on, Reopen, or Delete, for a rule or a draft. It asks first, and `yes` is the press that answers. */
   change(key: string, change: Change, yes: boolean): Promise<Converted>;
+  /** wb-14: labeling a rule's cases, where there is a server to keep them. */
+  labels?: LabelDoor | undefined;
+  /** Send to owner, in place of Convert, for a person who is not the owner: the orchestrator's call, Dec 11, B. */
+  send?: ((key: string) => Promise<Converted>) | undefined;
   /** Races, and the signing of their lines, where there is a server to run one. */
   race?: RaceDoor | undefined;
   /** For the owner on the web: People, opened from Rules, since the base has one Canvas place, door 18. How many wait for a yes. */
@@ -85,6 +90,7 @@ function States({ item }: { item: RulesetItem }) {
       {item.madeUp ? <Tag>Made up</Tag> : null}
       {item.state === "gone" ? <Tag tone="caution">Folder gone</Tag> : item.state === "draft" ? <Tag tone="caution">Draft</Tag> : item.state === "signed" ? <Tag tone="good">Signed</Tag> : <Tag tone="good">Accepted</Tag>}
       {item.uncommitted || item.waiting ? <Tag tone="caution">Not committed yet</Tag> : null}
+      {item.sentBy ? <Tag>{`Sent by ${item.sentBy}`}</Tag> : item.sentAt ? <Tag>Sent to the owner</Tag> : null}
       {item.off ? <Tag>Off</Tag> : null}
     </>
   );
@@ -116,7 +122,7 @@ function useConvert(door: RulesetDoor, key: string, onDone: (words: string) => v
   const [busy, setBusy] = useState(false);
   const run = async () => {
     setBusy(true);
-    const got = await door.convert(key);
+    const got = await (door.send ?? door.convert)(key);
     setBusy(false);
     if (got.outcome === "done") return onDone(got.says);
     setTold(got.outcome === "asks" ? got.says : got.why);
@@ -181,6 +187,7 @@ type RowProps = { item: RulesetItem; ruleset: Ruleset; door: RulesetDoor; under:
 function Row({ item, ruleset, door, under, onOpen, onSaid }: RowProps) {
   const [copying, setCopying] = useState(false);
   const [racing, setRacing] = useState(false);
+  const [labeling, setLabeling] = useState(false);
   const { told, busy, convert } = useConvert(door, item.key, onSaid);
   const changing = useChange(door, item.key, onSaid);
   const { rule, labels } = item;
@@ -226,14 +233,19 @@ function Row({ item, ruleset, door, under, onOpen, onSaid }: RowProps) {
           <>
             <ChangeButtons item={item} changing={changing} />
             <Button onClick={() => onOpen(item.key)}>Keep writing</Button>
-            {item.needs ? null : (
+            {door.send ? (
+              <Button tone="primary" disabled={busy} onClick={convert}>
+                Send to owner
+              </Button>
+            ) : item.needs ? null : (
               <Button tone="primary" disabled={busy} onClick={convert}>
                 Convert
               </Button>
             )}
           </>
-        ) : copying || racing || changing.asking ? null : (
+        ) : copying || racing || labeling || changing.asking ? null : (
           <>
+            {door.labels && item.state !== "gone" ? <Button onClick={() => setLabeling(true)}>Label cases</Button> : null}
             {door.race && item.state !== "gone" ? <Button onClick={() => setRacing(true)}>Race</Button> : null}
             {item.state === "gone" ? null : <Button onClick={() => setCopying(true)}>Copy to project</Button>}
             <ChangeButtons item={item} changing={changing} />
@@ -253,6 +265,7 @@ function Row({ item, ruleset, door, under, onOpen, onSaid }: RowProps) {
           }}
         />
       ) : null}
+      {labeling && door.labels ? <LabelPanel rule={rule.id} door={door.labels} onDone={() => setLabeling(false)} /> : null}
       {copying ? <CopyPanel item={item} ruleset={ruleset} door={door} onDone={() => setCopying(false)} onOpen={onOpen} /> : null}
     </li>
   );
@@ -453,10 +466,10 @@ function Write({ item, ruleset, door, onBack }: { item: RulesetItem; ruleset: Ru
         <RuleFields value={rule} change={(next) => change(next)} />
         {told ? <Notice kind="warning">{told}</Notice> : null}
         <Insights item={item} />
-        <p className="m-0 text-sm text-text-2">{item.needs ? `Before it can be converted, ${item.needs}.` : "Convert puts it in Rules, accepted. Its lines are signed apart, after a race."}</p>
+        <p className="m-0 text-sm text-text-2">{door.send ? "Send to owner puts a copy in the owner's Rules, who may change it and convert it. Yours stays here." : item.needs ? `Before it can be converted, ${item.needs}.` : "Convert puts it in Rules, accepted. Its lines are signed apart, after a race."}</p>
         <div className="flex flex-wrap gap-2">
-          <Button tone="primary" disabled={busy || item.needs !== null} onClick={convert}>
-            Convert
+          <Button tone="primary" disabled={busy || (!door.send && item.needs !== null)} onClick={convert}>
+            {door.send ? "Send to owner" : "Convert"}
           </Button>
           <Button onClick={() => onBack(null)}>Back to Rules</Button>
           <ChangeButtons item={item} changing={changing} />

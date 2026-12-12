@@ -3,13 +3,21 @@
 import type { Converted } from "./convert.ts";
 
 export type RaceModel = { id: string; usdPerInputToken: number; usdPerCall: number; zeroDataRetention: "all" | "some" | "none" };
-export type RaceWant = { rule: string; models: readonly string[]; from: "issues" | "taps"; most: number };
+export type RaceWant = { rule: string; models: readonly string[]; from: "issues" | "taps" | "labels"; most: number };
 export type RacePlan = { cases: number; byOption: Readonly<Record<string, number>>; models: readonly { id: string; calls: number; usd: number }[]; calls: number; estimateUsd: number; capUsd: number };
 export type RaceLine = { call: number; file: number | null };
 export type RacedModel = { id: string; asked: number; failed: number; right: number; rightRate: number | null; lowestRate: number | null; spentUsd: number; line: RaceLine | null; why: string | null };
 export type Race = { id: string; rule: string; by: string; startedAt: string; endedAt: string | null; why: string | null; run: { models: readonly RacedModel[]; spentUsd: number; capUsd: number; stopped: string | null; cases: Readonly<Record<string, number>> } | null };
-export type RaceLook = { models: readonly RaceModel[]; capUsd: number; mostUsd: number; repo: string | null; taps: boolean; can: boolean; /** Who looks may start one. A member may only read. */ may?: boolean; races: readonly Race[] };
+export type RaceLook = { models: readonly RaceModel[]; capUsd: number; mostUsd: number; repo: string | null; taps: boolean; can: boolean; /** Who looks may start one. A member may only read. */ may?: boolean; /** How many cases each rule has labeled by a person, wb-14. */ labeled?: Readonly<Record<string, number>>; races: readonly Race[] };
 export type Refusal = { why: string };
+
+/** wb-14: what labeling a rule shows: its question and options, the counts so far, and the next closed issues with no label. */
+export type LabelLook = { rule: string; question: string; options: readonly { id: string; sentence: string }[]; wayOut: string | null; repo: string; labeled: number; byOption: Readonly<Record<string, number>>; left: number; next: readonly { id: string; title: string; body: string }[] };
+export type LabelDoor = {
+  look(rule: string): Promise<LabelLook | Refusal>;
+  /** A label, or null to take one back. */
+  label(rule: string, subject: string, option: string | null): Promise<{ labeled: number } | Refusal>;
+};
 
 export type RaceDoor = {
   look(): Promise<RaceLook | Refusal>;

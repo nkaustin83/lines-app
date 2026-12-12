@@ -1,10 +1,10 @@
 // The hosted workbench's rules: the admin's own repo on GitHub, through this Lines' own server. The page asks, and the server
 // checks who is signed in, gives the yes, and commits it: server/hosted.ts. The page holds no key, and no token.
-import type { Race, RaceDoor, RaceLook, RacePlan, Refusal } from "../ruleset/race.ts";
+import type { LabelDoor, LabelLook, Race, RaceDoor, RaceLook, RacePlan, Refusal } from "../ruleset/race.ts";
 import { asLabels, askOf, type BarTag, DID, type Host, type Place, Refused } from "../ruleset/place.ts";
 
 /** server/hosted.ts and server/sign-in.ts hold the same two. hosted-place.test.ts holds them together. */
-export const AT = { rules: "/eve/v1/lines/rules", race: "/eve/v1/lines/race", who: "/eve/v1/lines/who", in: "/eve/v1/lines/sign-in", another: "/eve/v1/lines/sign-in?another", create: "/eve/v1/lines/sign-in?create", out: "/eve/v1/lines/sign-out" };
+export const AT = { rules: "/eve/v1/lines/rules", race: "/eve/v1/lines/race", who: "/eve/v1/lines/who", in: "/eve/v1/lines/sign-in", another: "/eve/v1/lines/sign-in?another", create: "/eve/v1/lines/sign-in?create", drafts: "/eve/v1/lines/drafts", labels: "/eve/v1/lines/labels", out: "/eve/v1/lines/sign-out" };
 
 type Got = { files: Record<string, string>; at?: string; repo: string; branch: string; via: "commit" | "pr" };
 type Saved = { at: string; url: string | null; via: "commit" | "pr" };
@@ -126,6 +126,11 @@ export function hostedPlace({ handle, fetch: get, go, running = null, races = fa
     },
   };
 
+  const labels: LabelDoor = {
+    look: (rule) => orWhy(ask<LabelLook>(undefined, `${AT.labels}?rule=${encodeURIComponent(rule)}`)),
+    label: (rule, subject, option) => orWhy(ask<{ labeled: number }>({ do: "label", rule, case: subject, option }, AT.labels)),
+  };
+
   const DEPLOY: Record<"waits" | "live" | "slow", BarTag> = {
     waits: { about: "Vercel is deploying your last change", words: "Deploying", tone: "caution" },
     live: { about: "Your last change is running", words: "Live", tone: "good" },
@@ -150,6 +155,58 @@ export function hostedPlace({ handle, fetch: get, go, running = null, races = fa
       go("/");
     },
     listen: (h) => void (heard = h),
-    ...(races ? { race } : {}),
+    ...(races ? { race, labels } : {}),
   };
 }
+
+/** A draft a member sent the owner, as the server keeps it. */
+export type SentDraft = { id: string; by: string; rule: unknown; labels: unknown; sentAt: string };
+/** The owner's drafts sent by others: server/drafts.ts. */
+export type Inbox = { list(): readonly SentDraft[]; listen(heard: () => void): () => void; refresh(): Promise<void>; take(id: string): Promise<boolean> };
+/** Sends a draft of one's own to the owner. Null when it was sent, or why not, in words. */
+export type Outbox = (draft: { key: string; rule: unknown; labels: unknown }) => Promise<string | null>;
+
+const NOT_SENT = "This Lines did not answer, so it was not sent. Check that you are online, and try again.";
+
+export function inbox(get: typeof fetch): Inbox {
+  let all: readonly SentDraft[] = [];
+  const ears = new Set<() => void>();
+  const tell = () => {
+    for (const e of ears) e();
+  };
+  return {
+    list: () => all,
+    listen: (h) => {
+      ears.add(h);
+      return () => void ears.delete(h);
+    },
+    async refresh() {
+      try {
+        const res = await get(AT.drafts, { headers: { accept: "application/json" } });
+        const b = (await res.json()) as { drafts?: SentDraft[] };
+        if (res.ok && Array.isArray(b.drafts)) all = b.drafts;
+      } catch {
+        // As last read.
+      }
+      tell();
+    },
+    async take(id) {
+      const res = await get(AT.drafts, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ do: "take", id }) }).catch(() => null);
+      if (!res?.ok) return false;
+      all = all.filter((d) => d.id !== id);
+      tell();
+      return true;
+    },
+  };
+}
+
+export const outbox = (get: typeof fetch): Outbox => async ({ key, rule, labels }) => {
+  try {
+    const res = await get(AT.drafts, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ do: "send", key, rule, labels }) });
+    if (res.ok) return null;
+    const b = (await res.json().catch(() => ({}))) as { why?: unknown };
+    return typeof b.why === "string" ? b.why : NOT_SENT;
+  } catch {
+    return NOT_SENT;
+  }
+};

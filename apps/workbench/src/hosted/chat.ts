@@ -18,7 +18,19 @@ export const CHAT = "/eve/v1/lines/chat";
 export const CHAT_UNREAD = "eve did not answer that. Try it in other words. Nothing changed.";
 const NO_ANSWER = "The chat did not answer. Check that you are online, and try again. Nothing changed.";
 
-type Turn = { by: "person" | "agent"; text: string };
+export type Turn = { by: "person" | "agent"; text: string };
+/** The talk the chat shows now, oldest first, or null where no chat is open: then an ask carries nothing said before it. */
+export type Shown = () => readonly Turn[] | null;
+
+/**
+ * What the base's chat pane shows, read from the page. The pane is the talk the person sees, so New chat, a kept chat opened,
+ * and a reload each send just what is there. Dec 11: Lines kept its own copy of the talk, which New chat did not clear.
+ */
+export const shownInPane = (doc: Pick<Document, "querySelector">): Shown => () => {
+  const pane = doc.querySelector("[data-chat] [data-chat-lines]");
+  if (!pane) return null;
+  return [...pane.querySelectorAll("[data-chat-line]")].map((li) => ({ by: li.getAttribute("data-chat-line") === "you" ? "person" : "agent", text: li.children[1]?.textContent ?? "" }));
+};
 type Got = { says: string; draft: unknown; changes?: boolean; advice?: unknown; note?: unknown; costUsd: number; todayUsd: number | null };
 /** The route's own limits. */
 const MOST_TURNS = 20;
@@ -42,12 +54,27 @@ export function turnsToSend(before: readonly Turn[], words: string): Turn[] {
 // So there is no day's cap to show, only what was spent.
 const cost = ({ costUsd, todayUsd }: Got): string => `This ask cost ${money(costUsd)}. ${todayUsd === null ? "Today's total could not be read." : `Today: ${money(todayUsd)}.`}`;
 
-type Given = { fetch: typeof fetch; door: Pick<RulesDoor, "now" | "start" | "save" | "left">; /** Whether who asks is the owner. */ mine: boolean };
-export function chatThink({ fetch: get, door, mine }: Given): Think {
-  let turns: Turn[] = [];
+type Given = { fetch: typeof fetch; door: Pick<RulesDoor, "now" | "start" | "save" | "left">; /** Whether who asks is the owner. */ mine: boolean; shown: Shown };
+export function chatThink({ fetch: get, door, mine, shown }: Given): Think {
+  /** What eve said, by the whole line Lines showed for it, so eve hears back its own words and not Lines' around them. */
+  const said = new Map<string, string>();
+  /** What Lines said when an ask failed or was refused. Neither it nor the ask it answered is talk to send. */
+  const failed = new Set<string>();
+  const fail = (why: string): never => {
+    failed.add(why);
+    throw new Error(why);
+  };
   let last: string | null = null;
+  /** The talk before this ask, as the pane shows it, with the ask itself left off the end where the pane has it already. */
+  const before = (words: string): Turn[] => {
+    const all = [...(shown() ?? [])]
+      .filter((t, i, ts) => !(t.by === "agent" && failed.has(t.text)) && !(t.by === "person" && ts[i + 1]?.by === "agent" && failed.has(ts[i + 1]!.text)))
+      .map((t) => (t.by === "agent" && said.has(t.text) ? { ...t, text: said.get(t.text) ?? t.text } : t));
+    const end = all.at(-1);
+    return end && end.by === "person" && end.text.trim() === words.trim() ? all.slice(0, -1) : all;
+  };
   // A draft on this device. One in the rules' own repo is not this page's to change.
-  const drafts = (): RulesetItem[] => door.now().items.filter((i) => i.state === "draft" && !i.key.startsWith("rule:"));
+  const drafts = (): RulesetItem[] => door.now().items.filter((i) => i.state === "draft" && !i.key.startsWith("rule:") && !i.key.startsWith("sent:"));
   /** The draft an ask may change: the one open in the form, or the one the chat made last. */
   const current = () => drafts().find((d) => d.key === door.left.read().writing) ?? drafts().find((d) => d.key === last);
 
@@ -58,14 +85,14 @@ export function chatThink({ fetch: get, door, mine }: Given): Think {
     let res: Response;
     let got: Got & { why?: unknown };
     try {
-      res = await get(CHAT, { method: "POST", signal, headers: { "content-type": "application/json" }, body: JSON.stringify({ turns: turnsToSend(turns, ask.words), draft: open && !isBlank(open) ? open.rule : null }) });
+      res = await get(CHAT, { method: "POST", signal, headers: { "content-type": "application/json" }, body: JSON.stringify({ turns: turnsToSend(before(ask.words), ask.words), draft: open && !isBlank(open) ? open.rule : null }) });
       got = (await res.json()) as typeof got;
     } catch (e) {
-      throw signal.aborted ? e : new Error(NO_ANSWER);
+      if (signal.aborted) throw e;
+      return fail(NO_ANSWER);
     }
-    if (!res.ok) throw new Error(typeof got.why === "string" ? got.why : NO_ANSWER);
+    if (!res.ok) return fail(typeof got.why === "string" ? got.why : NO_ANSWER);
     if (typeof got.says !== "string") return null;
-    turns = [...turns, { by: "person" as const, text: ask.words }, { by: "agent" as const, text: got.says }].slice(-MOST_TURNS);
 
     const did: string[] = [];
     if (got.draft && typeof got.draft === "object") {
@@ -83,6 +110,8 @@ export function chatThink({ fetch: get, door, mine }: Given): Think {
       did.push(...advice);
     }
     if (typeof got.note === "string" && got.note) did.push(got.note);
-    return { says: [got.says.trim(), ...did, cost(got)].filter(Boolean).join(" ") };
+    const line = [got.says.trim(), ...did, cost(got)].filter(Boolean).join(" ");
+    said.set(line, got.says.trim());
+    return { says: line };
   };
 }

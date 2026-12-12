@@ -4,6 +4,7 @@
 //
 // It imports nothing that is not node's own: packages/rules is handed to it, by the channel that serves it in agents/brief.
 import type { Admin, Env, Outside } from "./sign-in.ts";
+import { draftRoutes } from "./drafts.ts";
 import { peopleRoutes, type PeoplePool } from "./people.ts";
 import { type RaceKit, raceRoutes } from "./race.ts";
 import { admin, AT, callback, refused, ROUTES, signIn, signOut, who } from "./sign-in.ts";
@@ -147,6 +148,7 @@ export function hostedRoutes(rules: Rules, outside: Outside & { now?: () => numb
     { method: "GET", path: RULES, handler: read },
     { method: "POST", path: RULES, handler: press },
     ...(pool ? peopleRoutes(pool, outside) : []),
+    ...(pool ? draftRoutes(pool, outside) : []),
     ...(outside.race ? raceRoutes(outside.race, rules, { ...outside, now }) : []),
   ];
 }

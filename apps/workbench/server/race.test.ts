@@ -12,7 +12,7 @@ import { wordsFingerprint } from "@eve-lines/shapes";
 import { type StandIn, standInGitHub } from "../../../packages/rules/test/stand-in-github.ts";
 import { hostedRoutes } from "./hosted.ts";
 import { poolOver, TOKEN } from "./made-up-auth.mjs";
-import { capOf, RACE, type RaceKit } from "./race.ts";
+import { capOf, LABELS, RACE, type RaceKit } from "./race.ts";
 import type { Auth, Env } from "./sign-in.ts";
 
 // The engine's own code, checked by its own type check, which is not this one's.
@@ -40,6 +40,7 @@ let gitHub: StandIn;
 let asked = 0;
 beforeEach(async () => {
   await db.query("delete from lines_races");
+  await db.query("delete from lines_labels");
   asked = 0;
   gitHub = standInGitHub(
     {
@@ -54,9 +55,9 @@ beforeEach(async () => {
   );
 });
 
-type How = { now?: string; env?: Env; login?: string | null; kit?: Partial<RaceKit>; ask?: unknown; issues?: unknown[] };
+type How = { now?: string; env?: Env; login?: string | null; role?: string; kit?: Partial<RaceKit>; ask?: unknown; issues?: unknown[] };
 const setUp = (how: How = {}) => {
-  const auth: Auth = { handler: async () => new Response(null), api: { getSession: async () => (how.login === null ? null : { session: { id: "s" }, user: { login: how.login ?? "ana", githubId: "7" } }), listUserAccounts: async () => [{ id: "a", providerId: "github" }], getAccessToken: async () => ({ accessToken: TOKEN }) } };
+  const auth: Auth = { handler: async () => new Response(null), api: { getSession: async () => (how.login === null ? null : { session: { id: "s" }, user: { login: how.login ?? "ana", githubId: "7", role: how.role } }), listUserAccounts: async () => [{ id: "a", providerId: "github" }], getAccessToken: async () => ({ accessToken: TOKEN }) } };
   const issues = (async (url: string) => {
     if (url.endsWith("/repos/ana/shop")) return Response.json({ private: true });
     if (url.includes("/repos/ana/shop/issues?")) return Response.json((how.issues ?? ISSUES).slice((Number(/&page=(\d+)/.exec(url)?.[1]) - 1) * 100, Number(/&page=(\d+)/.exec(url)?.[1]) * 100));
@@ -268,4 +269,77 @@ test("every route there is needs an admin", async () => {
   }
   // The sign-in's own five, which are for anyone. A new one stops here.
   assert.deepEqual(open.sort(), ["GET /eve/v1/lines/auth/callback/github", "GET /eve/v1/lines/refused", "GET /eve/v1/lines/sign-in", "GET /eve/v1/lines/who", "POST /eve/v1/lines/sign-out"]);
+});
+
+// The orchestrator's call, Dec 11, 3:45 p.m.: a race's cases may come from a repo of their own, which is only ever read.
+test("LINES_CASES_REPO names where a race's cases come from, LINES_REPO when it is unset, and nothing is ever written there", async () => {
+  const reads: string[] = [];
+  const named = (repo: string) => ({ closedIssues: (r: string, { token }: { token: string }) => (reads.push(r), closedIssues!(r, { token, send: (async (url: string, init?: RequestInit) => {
+    assert.equal(init?.method ?? "GET", "GET", "a race only reads its cases repo");
+    return url.includes(`/repos/${repo}/issues?`) ? Response.json(ISSUES.slice((Number(/&page=(\d+)/.exec(url)?.[1]) - 1) * 100, Number(/&page=(\d+)/.exec(url)?.[1]) * 100)) : Response.json({ private: false });
+  }) as typeof fetch })) });
+  const theirs = setUp({ env: { LINES_CASES_REPO: "public-org/history" }, kit: named("public-org/history") as never });
+  const before = gitHub.calls.filter((c) => !c.startsWith("GET ")).length;
+  const { status, body } = await race(theirs.ask);
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.equal((await theirs.ask("GET")).body.repo, "public-org/history");
+  const own = setUp({ kit: named("ana/shop") as never });
+  await own.ask("POST", { do: "plan", ...WANT });
+  assert.deepEqual([...new Set(reads)], ["public-org/history", "ana/shop"]);
+  // Nothing went to the rules' own repo either: a race writes only its row in the database.
+  assert.equal(gitHub.calls.filter((c) => !c.startsWith("GET ")).length, before);
+  for (const bad of ["", "a/b/c", "../x", "x"]) assert.equal((await setUp({ env: { LINES_CASES_REPO: bad, LINES_REPO: "" } }).ask("POST", { do: "plan", ...WANT })).status, 409, bad);
+});
+
+// wb-14: a person labels a rule's cases, one closed issue at a time, and a race may use their labels.
+const labeling = (how: How = {}) => {
+  const { routes } = setUp(how);
+  return async (method: "GET" | "POST", body?: unknown, query = "?rule=kind-of", headers: Record<string, string> = { origin: ADDRESS }) => {
+    const route = routes.find((r) => r.method === method && r.path === LABELS) ?? assert.fail("no route");
+    const res = await route.handler(new Request(ADDRESS + LABELS + (method === "GET" ? query : ""), { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }));
+    return { status: res.status, body: (await res.json()) as any };
+  };
+};
+
+test("labeling shows the next closed issues and the rule's options, keeps each label in Lines' own store, and writes nothing to GitHub", async () => {
+  const ask = labeling();
+  const first = await ask("GET");
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.deepEqual([first.body.repo, first.body.labeled, first.body.left, first.body.options.map((o: any) => o.id), first.body.next.length, first.body.next[0].id], ["ana/shop", 0, 200, ["bug", "idea"], 10, "ana/shop#1"]);
+  assert.equal(first.body.next[0].body, SECRET_WORDS);
+  const before = gitHub.calls.filter((c) => !c.startsWith("GET ")).length;
+  for (const [n, option] of [[1, "bug"], [2, "idea"], [3, "bug"]] as const) assert.equal((await ask("POST", { do: "label", rule: "kind-of", case: `ana/shop#${n}`, option })).status, 200);
+  // A label given again takes the first one's place, and null takes it back.
+  await ask("POST", { do: "label", rule: "kind-of", case: "ana/shop#3", option: "idea" });
+  await ask("POST", { do: "label", rule: "kind-of", case: "ana/shop#2", option: null });
+  const next = await ask("GET");
+  assert.deepEqual([next.body.labeled, next.body.byOption, next.body.next[0].id], [2, { bug: 1, idea: 1 }, "ana/shop#2"]);
+  // Only each issue's name and its label: never a word of it.
+  const kept = JSON.stringify((await db.query("select * from lines_labels")).rows);
+  assert.ok(!kept.includes(SECRET_WORDS) && kept.includes("ana/shop#1"));
+  assert.equal(gitHub.calls.filter((c) => !c.startsWith("GET ")).length, before);
+});
+
+test("only an option of the rule, on an issue of the cases repo, by an admin, from this page", async () => {
+  const ask = labeling();
+  for (const bad of [{ do: "label", rule: "kind-of", case: "ana/shop#1", option: "maybe" }, { do: "label", rule: "kind-of", case: "other/repo#1", option: "bug" }, { do: "label", rule: "kind-of", case: "ana/shop#0", option: "bug" }, { do: "label", rule: "no-such", case: "ana/shop#1", option: "bug" }, { do: "label", rule: "kind-of", case: "ana/shop#1" }]) assert.ok([400, 404].includes((await ask("POST", bad)).status), JSON.stringify(bad));
+  assert.equal((await ask("POST", { do: "label", rule: "kind-of", case: "ana/shop#1", option: "bug" }, "", {})).status, 403);
+  assert.equal((await labeling({ login: null })("GET")).status, 401);
+  // A member reads, chats, and drafts: no labeling.
+  const member = labeling({ login: "mallory", role: "member" });
+  assert.deepEqual([(await member("GET")).status, (await member("POST", { do: "label", rule: "kind-of", case: "ana/shop#1", option: "bug" })).status], [403, 403]);
+  assert.deepEqual((await db.query("select * from lines_labels")).rows, []);
+});
+
+test("a race on a person's labels races on those cases alone, by their answers, not the issues' own labels", async () => {
+  const ask = labeling();
+  // Issue 1 is labeled bug on GitHub: the person says idea, and theirs is the answer.
+  for (const [n, option] of [[1, "idea"], [2, "idea"], [3, "bug"]] as const) await ask("POST", { do: "label", rule: "kind-of", case: `ana/shop#${n}`, option });
+  const { ask: racing } = setUp();
+  const plan = await racing("POST", { do: "plan", ...WANT, from: "labels" });
+  assert.equal(plan.status, 200, JSON.stringify(plan.body));
+  assert.deepEqual([plan.body.cases, plan.body.byOption], [3, { idea: 2, bug: 1 }]);
+  assert.deepEqual((await racing("GET")).body.labeled, { "kind-of": 3 });
+  await db.query("delete from lines_labels");
+  assert.equal((await racing("POST", { do: "plan", ...WANT, from: "labels" })).status, 409);
 });

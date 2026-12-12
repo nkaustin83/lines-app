@@ -33,7 +33,7 @@ export const DOORS = [
   { name: "A try, from a page on another site", path: "/eve/v1/try", body: { title: "x", body: "x" }, refuses: [404], whileOn: [403] },
   { name: "That page asking if it may try", path: "/eve/v1/try", method: "OPTIONS", refuses: [404], whileOn: [403] },
   // The hosted workbench. Its sign-in is 404 while it is not set up.
-  ...["rules", "race", "chat"].flatMap((part) => [
+  ...["rules", "race", "chat", "drafts", "labels"].flatMap((part) => [
     { name: `The workbench's ${part}, with no sign-in`, path: `/eve/v1/lines/${part}`, method: "GET", refuses: shut },
     { name: `A press on its ${part}, from a page on another site`, path: `/eve/v1/lines/${part}`, body: { do: "off", rule: "made-up" }, refuses: shut },
   ]),

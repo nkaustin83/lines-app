@@ -9,6 +9,8 @@ import { answer, bodyOf, no, type Route, repoDoor, type Rules, SLUG, type Texts,
 import { type Admin, admin, AT, member, type Outside } from "./sign-in.ts";
 
 export const RACE = `${AT}/race`;
+/** wb-14: a person labels a rule's cases, one closed issue at a time. Kept in Lines' own database, never in the cases repo. */
+export const LABELS = `${AT}/labels`;
 
 type Model = { id: string; usdPerInputToken: number; usdPerCall: number; zeroDataRetention: "all" | "some" | "none" };
 type CaseFile = { from: "public" | "private" | "made-up"; cases: unknown[] };
@@ -35,6 +37,16 @@ export type RaceKit = {
   pool(): { query(sql: string, values?: unknown[]): Promise<{ rows: Record<string, unknown>[] }> };
 };
 
+/**
+ * The repo whose closed issues a race measures on, and only reads: LINES_CASES_REPO, or LINES_REPO, the one the Brief labels,
+ * when it is unset. The orchestrator's call, Dec 11, 3:45 p.m.: the Brief's own repo may have no labeled history, as a sandbox
+ * has none, so the cases may come from a public repo such as vercel/eve. Nothing is ever written to it: a race only reads.
+ */
+export const casesRepo = (env: Outside["env"]): string | null => {
+  const name = (env["LINES_CASES_REPO"] || env["LINES_REPO"] || "").trim();
+  return /^[\w.-]+\/[\w.-]+$/.test(name) && !name.includes("..") ? name : null;
+};
+
 /** Nate's own rule for a live call: under 5 cents it states its cost and goes. LINES_RACE_CAP is an admin's own, in dollars. */
 export function capOf(env: Outside["env"]): number {
   const said = env["LINES_RACE_CAP"];
@@ -55,10 +67,10 @@ const CUT_OFF = "interval '10 minutes'";
 const cents = (usd: number): string => `${Number((usd * 100).toFixed(2))} cents`;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
-type Wanted = { rule: string; models: string[]; from: "issues" | "taps"; most: number };
+type Wanted = { rule: string; models: string[]; from: "issues" | "taps" | "labels"; most: number };
 function wantedOf(b: Record<string, unknown>): Wanted | null {
   const { rule, models, from, most = 150 } = b;
-  if (typeof rule !== "string" || !SLUG.test(rule) || (from !== "issues" && from !== "taps")) return null;
+  if (typeof rule !== "string" || !SLUG.test(rule) || (from !== "issues" && from !== "taps" && from !== "labels")) return null;
   if (!Array.isArray(models) || !models.length || models.length > 10 || !models.every((m): m is string => typeof m === "string" && /^[a-z0-9-]+\/[a-z0-9.-]+$/.test(m))) return null;
   return typeof most === "number" && Number.isInteger(most) && most > 0 && most <= MOST_CASES ? { rule, models, from, most } : null;
 }
@@ -101,10 +113,16 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
     const state = set.rules.find((r) => r.id === w.rule);
     if (!state) return no(404, `There is no rule ${w.rule}.`);
     if (state.state === "draft") return no(409, `${w.rule} is a draft. Accept it before you race it.`);
-    const of = env["LINES_REPO"];
-    if (w.from === "issues" && !of) return no(409, "This Lines does not know which repo's issues to race on. Its owner sets LINES_REPO on Vercel.");
+    const of = casesRepo(env);
+    if (w.from !== "taps" && !of) return no(409, "This Lines does not know which repo's issues to race on. Its owner sets LINES_CASES_REPO, or LINES_REPO, on Vercel.");
     if (w.from === "taps" && !kit.taps) return no(409, "There are no taps here to race on.");
-    const file = w.from === "issues" ? await kit.closedIssues(of ?? "", { token }) : await kit.taps!(token);
+    const file = w.from === "taps" ? await kit.taps!(token) : await kit.closedIssues(of ?? "", { token });
+    // A person's own labels, from Lines' own store, on that repo's closed issues: each one's answer for this rule is theirs.
+    if (w.from === "labels") {
+      const given = new Map((await query(`select "subject", "label" from "lines_labels" where "rule" = $1`, [w.rule])).map((r) => [String(r["subject"]), String(r["label"])]));
+      file.cases = file.cases.filter((c) => given.has(String((c as { id: unknown }).id))).map((c) => ({ ...(c as object), picks: { [w.rule]: given.get(String((c as { id: unknown }).id)) } }));
+      if (!file.cases.length) return no(409, `No case of ${w.rule} is labeled yet. Label cases first. Nothing was called.`);
+    }
     const listed = await kit.listModels();
     const models = w.models.map((id) => listed.find((m) => m.id === id));
     const missing = w.models.find((_, i) => !models[i]);
@@ -174,7 +192,8 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
     const models = await kit.listModels().catch(() => []);
     try {
       const races = await query("select id, rule, by, started_at, ended_at, why, run from lines_races order by started_at desc limit 20");
-      return answer(200, { models, capUsd: capOf(env), mostUsd: MOST_CAP, repo: env["LINES_REPO"] ?? null, taps: kit.taps !== undefined, can: kit.ask !== null, may: a.role !== "member", races: races.map(asRead) });
+      const labeled = Object.fromEntries((await query(`select "rule", count(*)::int as n from "lines_labels" group by "rule"`).catch(() => [])).map((r) => [String(r["rule"]), Number(r["n"])]));
+      return answer(200, { labeled, models, capUsd: capOf(env), mostUsd: MOST_CAP, repo: casesRepo(env), taps: kit.taps !== undefined, can: kit.ask !== null, may: a.role !== "member", races: races.map(asRead) });
     } catch {
       return no(503, NO_DATABASE);
     }
@@ -196,8 +215,66 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
     }
   }, outside);
 
+  /** A rule's options, as its rule.json in the repo has them, or the answer to give instead. */
+  const optionsOf = async (a: Admin, rule: string): Promise<{ question: string; options: { id: string; sentence: string }[]; wayOut: string | null } | Response> => {
+    const repo = await at(a);
+    if (repo instanceof Response) return repo;
+    try {
+      const parsed = JSON.parse((await repo.door.read()).files[`rules/${rule}/rule.json`] ?? "null") as { question?: unknown; options?: unknown; wayOut?: unknown } | null;
+      const options = Array.isArray(parsed?.options) ? parsed.options.flatMap((o) => (o && typeof o.id === "string" ? [{ id: o.id as string, sentence: String(o.sentence ?? "") }] : [])) : [];
+      if (!parsed || !options.length) return no(404, `There is no rule ${rule}.`);
+      return { question: String(parsed.question ?? ""), options, wayOut: typeof parsed.wayOut === "string" ? parsed.wayOut : null };
+    } catch (e) {
+      return trouble(e);
+    }
+  };
+
+  /** wb-14: the next closed issues of the cases repo with no label of this rule yet, and the counts so far. It only reads. */
+  const toLabel = admin(async (request, a) => {
+    const rule = new URL(request.url).searchParams.get("rule") ?? "";
+    if (!SLUG.test(rule)) return no(400, "Say which rule to label.");
+    const of = casesRepo(env);
+    if (!of) return no(409, "This Lines does not know which repo's issues to label. Its owner sets LINES_CASES_REPO, or LINES_REPO, on Vercel.");
+    const shape = await optionsOf(a, rule);
+    if (shape instanceof Response) return shape;
+    const token = await a.token();
+    if (!token) return no(401, "Your GitHub sign-in has ended. Sign in again.", { again: true });
+    try {
+      const rows = await query(`select "subject", "label" from "lines_labels" where "rule" = $1`, [rule]);
+      const done = new Set(rows.map((r) => String(r["subject"])));
+      const byOption: Record<string, number> = {};
+      for (const r of rows) byOption[String(r["label"])] = (byOption[String(r["label"])] ?? 0) + 1;
+      const file = await kit.closedIssues(of, { token });
+      const next = (file.cases as { id: string; title: string; body: string }[]).filter((c) => !done.has(c.id)).slice(0, 10).map((c) => ({ id: c.id, title: c.title, body: c.body.slice(0, 8000) }));
+      return answer(200, { rule, ...shape, repo: of, labeled: rows.length, byOption, left: file.cases.length - done.size, next });
+    } catch (e) {
+      return (e as { code?: unknown } | null)?.code ? no(503, NO_DATABASE) : trouble(e);
+    }
+  }, outside);
+
+  /** A label, or one taken back. Only an option of the rule, on a closed issue of the cases repo, by a person who may race. */
+  const label = admin(async (request, a) => {
+    const b = await bodyOf(request);
+    const { rule, case: subject, option } = b ?? {};
+    const of = casesRepo(env);
+    if (b?.["do"] !== "label" || typeof rule !== "string" || !SLUG.test(rule) || typeof subject !== "string" || !of || !new RegExp(`^${of.replace(/[.]/g, "\\.")}#[1-9]\\d{0,9}$`).test(subject) || (option !== null && typeof option !== "string")) return no(400, NOT_A_PRESS);
+    const shape = await optionsOf(a, rule);
+    if (shape instanceof Response) return shape;
+    if (option !== null && !shape.options.some((o) => o.id === option)) return no(400, `${String(option)} is not an option of ${rule}. Nothing changed.`);
+    try {
+      if (option === null) await query(`delete from "lines_labels" where "rule" = $1 and "subject" = $2`, [rule, subject]);
+      else await query(`insert into "lines_labels" ("rule", "subject", "label", "by") values ($1, $2, $3, $4) on conflict ("rule", "subject") do update set "label" = excluded."label", "by" = excluded."by", "at" = now()`, [rule, subject, option, a.handle]);
+      const [n] = await query(`select count(*)::int as n from "lines_labels" where "rule" = $1`, [rule]);
+      return answer(200, { labeled: Number(n?.["n"] ?? 0) });
+    } catch {
+      return no(503, NO_DATABASE);
+    }
+  }, outside);
+
   return [
     { method: "GET", path: RACE, handler: look },
     { method: "POST", path: RACE, handler: press },
+    { method: "GET", path: LABELS, handler: toLabel },
+    { method: "POST", path: LABELS, handler: label },
   ];
 }
