@@ -80,7 +80,7 @@ test("the whole Brief runs on Postgres: it posts, takes a tap, undoes one, and a
   const leave = now[card + 1].elements.at(-1);
   assert.equal(leave.text.text, "Leave #2 as it is");
   await tap(leave.action_id, leave.value);
-  assert.match(JSON.stringify(now), /You left the priority of #2 as it is/);
+  assert.match(JSON.stringify(now), /You left the priority of #2(, [^"]+,)? as it is/);
   assert.deepEqual((await store.labeledCases()).map((c) => c.how), ["undo", "not-this"]);
 
   await postBrief(send);

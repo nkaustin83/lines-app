@@ -187,7 +187,7 @@ function doneCard(item: BriefItem): Block {
   const number = issueNumber(item.subject);
   const rule = spoken(item.job.id);
   const done = item.tickets.find((ticket) => ticket.state === "applied" || ticket.state === "undone");
-  if (done === undefined) return section(`You left the ${rule} of ${number} as it is. No label went on.${title(item)}`);
+  if (done === undefined) return section(`You left the ${rule} of ${number}${item.title === null ? "" : `, ${escape(item.title)},`} as it is. No label went on.`);
   const byLines = done.appliedBy?.startsWith("lines:") === true;
   const [top] = item.tickets;
   let words: string;

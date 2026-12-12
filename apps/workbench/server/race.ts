@@ -62,6 +62,14 @@ const MOST_CAP = 25;
 const MOST_MS = 4 * 60_000;
 /** More cases than this say little more, and cost. The newest are raced. */
 const MOST_CASES = 500;
+/**
+ * A plan, kept in this server's memory alone so the run races exactly the cases its cost was stated on, with no second read.
+ * The orchestrator's call, Dec 12, A: words included, never in the database, a log, an error, or an answer; ten minutes; at most
+ * twenty; tied to the admin, the rule, the models, where the cases came from, and how many. Any miss reads again, as before.
+ * Live, Dec 12: on vercel/eve the second read took 65 seconds before a race's row was written or a model called.
+ */
+const KEPT_MS = 10 * 60_000;
+const MOST_KEPT = 20;
 /** A race never heard of again was cut off. */
 const CUT_OFF = "interval '10 minutes'";
 
@@ -102,6 +110,23 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
   const { env, now } = outside;
   const { at, trouble } = repoDoor(rules, env);
   const query = async (sql: string, values: unknown[] = []) => (await kit.pool().query(sql, values)).rows;
+  /** Plans by their id, oldest first. */
+  const kept = new Map<string, { at: number; by: string; want: string; plan: Plan }>();
+  const wantOf = (w: Wanted) => JSON.stringify([w.rule, [...w.models].sort(), w.from, w.most]);
+  const keep = (a: Admin, w: Wanted, plan: Plan): string => {
+    for (const [id, k] of kept) if (now() - k.at > KEPT_MS) kept.delete(id);
+    while (kept.size >= MOST_KEPT) kept.delete(kept.keys().next().value as string);
+    const id = crypto.randomUUID();
+    kept.set(id, { at: now(), by: a.id, want: wantOf(w), plan });
+    return id;
+  };
+  /** The plan a run names, once, if it is this admin's, for this race, and fresh. */
+  const take = (a: Admin, w: Wanted, id: unknown): { plan: Plan } | null => {
+    if (typeof id !== "string") return null;
+    const k = kept.get(id);
+    kept.delete(id);
+    return k && k.by === a.id && k.want === wantOf(w) && now() - k.at <= KEPT_MS ? { plan: k.plan } : null;
+  };
 
   /** What a race would ask, and about what it costs. It calls no model. */
   const plan = async (a: Admin, w: Wanted): Promise<{ plan: Plan } | Response> => {
@@ -147,7 +172,7 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
     const ours = capOf(env);
     if (capUsd > MOST_CAP) return no(409, `A race here may spend at most ${cents(MOST_CAP)}. Nothing was called.`);
     if (capUsd > ours && typed !== "yes") return no(409, `That may spend more than this Lines' own cap of ${cents(ours)}. Type yes to let it. Nothing was called.`, { needsYes: true });
-    const planned = await plan(a, w);
+    const planned = take(a, w, b["plan"]) ?? (await plan(a, w));
     if (planned instanceof Response) return planned;
     // What was agreed to is the cost that was stated. A cent's worth of rounding aside, more than that is asked again.
     if (planned.plan.estimateUsd > estimateUsd * 1.001) return no(409, `It would cost about ${cents(planned.plan.estimateUsd)} now, which is more than you were told. Nothing was called.`, { stale: true });
@@ -210,7 +235,7 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
       if (b["do"] === "run") return await go(a, w, b);
       if (b["do"] !== "plan") return no(400, NOT_A_PRESS);
       const got = await plan(a, w);
-      return got instanceof Response ? got : answer(200, { ...told(got), capUsd: capOf(env) });
+      return got instanceof Response ? got : answer(200, { ...told(got), capUsd: capOf(env), plan: keep(a, w, got.plan) });
     } catch (e) {
       return trouble(e);
     }

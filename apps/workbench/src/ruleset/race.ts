@@ -4,7 +4,7 @@ import type { Converted } from "./convert.ts";
 
 export type RaceModel = { id: string; usdPerInputToken: number; usdPerCall: number; zeroDataRetention: "all" | "some" | "none" };
 export type RaceWant = { rule: string; models: readonly string[]; from: "issues" | "taps" | "labels"; most: number };
-export type RacePlan = { cases: number; byOption: Readonly<Record<string, number>>; models: readonly { id: string; calls: number; usd: number }[]; calls: number; estimateUsd: number; capUsd: number };
+export type RacePlan = { cases: number; byOption: Readonly<Record<string, number>>; models: readonly { id: string; calls: number; usd: number }[]; calls: number; estimateUsd: number; capUsd: number; /** The server's own name for this plan, which a run names to race exactly its cases. */ plan?: string };
 export type RaceLine = { call: number; file: number | null };
 export type RacedModel = { id: string; asked: number; failed: number; right: number; rightRate: number | null; lowestRate: number | null; spentUsd: number; line: RaceLine | null; why: string | null };
 export type Race = { id: string; rule: string; by: string; startedAt: string; endedAt: string | null; why: string | null; run: { models: readonly RacedModel[]; spentUsd: number; capUsd: number; stopped: string | null; cases: Readonly<Record<string, number>> } | null };
@@ -22,7 +22,7 @@ export type LabelDoor = {
 export type RaceDoor = {
   look(): Promise<RaceLook | Refusal>;
   plan(want: RaceWant): Promise<RacePlan | Refusal>;
-  run(want: RaceWant, go: { estimateUsd: number; capUsd: number; typed: string }): Promise<Race | Refusal>;
+  run(want: RaceWant, go: { estimateUsd: number; capUsd: number; typed: string; plan?: string | undefined }): Promise<Race | Refusal>;
   sign(race: Race, model: string, typed: string): Promise<Converted>;
 };
 

@@ -131,7 +131,7 @@ test("Leave it as it is adds nothing, closes the card, and saves a case", async 
   const none = leave.value;
   const count = labeledCases().length;
   await tap("lines:pick", none);
-  assert.match(JSON.stringify(updated()), /You left the type of #2 as it is\. No label went on\./);
+  assert.match(JSON.stringify(updated()), /You left the type of #2(, [^"]+,)? as it is\. No label went on\./);
   assert.deepEqual([labeledCases().at(-1)!.label, labeledCases().at(-1)!.not], [null, "enhancement"]);
   await tap("lines:pick", none);
   assert.equal(labeledCases().length, count + 1, "a second tap saves nothing more");

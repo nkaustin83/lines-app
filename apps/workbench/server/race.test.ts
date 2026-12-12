@@ -55,9 +55,9 @@ beforeEach(async () => {
   );
 });
 
-type How = { now?: string; env?: Env; login?: string | null; role?: string; kit?: Partial<RaceKit>; ask?: unknown; issues?: unknown[] };
+type How = { now?: string; env?: Env; login?: string | null; role?: string; kit?: Partial<RaceKit>; ask?: unknown; issues?: unknown[]; /** Who is signed in, read at each request, and the server's clock. */ who?: () => { login: string; githubId: string }; clock?: () => number };
 const setUp = (how: How = {}) => {
-  const auth: Auth = { handler: async () => new Response(null), api: { getSession: async () => (how.login === null ? null : { session: { id: "s" }, user: { login: how.login ?? "ana", githubId: "7", role: how.role } }), listUserAccounts: async () => [{ id: "a", providerId: "github" }], getAccessToken: async () => ({ accessToken: TOKEN }) } };
+  const auth: Auth = { handler: async () => new Response(null), api: { getSession: async () => (how.login === null ? null : { session: { id: "s" }, user: how.who?.() ?? { login: how.login ?? "ana", githubId: "7", role: how.role } }), listUserAccounts: async () => [{ id: "a", providerId: "github" }], getAccessToken: async () => ({ accessToken: TOKEN }) } };
   const issues = (async (url: string) => {
     if (url.endsWith("/repos/ana/shop")) return Response.json({ private: true });
     if (url.includes("/repos/ana/shop/issues?")) return Response.json((how.issues ?? ISSUES).slice((Number(/&page=(\d+)/.exec(url)?.[1]) - 1) * 100, Number(/&page=(\d+)/.exec(url)?.[1]) * 100));
@@ -76,7 +76,7 @@ const setUp = (how: How = {}) => {
     pool: () => poolOver(db) as ReturnType<RaceKit["pool"]>,
     ...how.kit,
   };
-  const routes = hostedRoutes({ convert: convert as never, giveYes: giveYes as never, githubRepo: (at) => githubRepo({ ...at, send: gitHub.send }) }, { env: { ...ENV, ...how.env }, auth: () => auth, now: () => (how.now ? Date.parse(how.now) : Date.parse(NOW) + 3600_000 * 24), race: kit });
+  const routes = hostedRoutes({ convert: convert as never, giveYes: giveYes as never, githubRepo: (at) => githubRepo({ ...at, send: gitHub.send }) }, { env: { ...ENV, ...how.env }, auth: () => auth, now: () => (how.clock ? how.clock() : how.now ? Date.parse(how.now) : Date.now()), race: kit });
   const ask = async (method: "GET" | "POST", body?: unknown, headers: Record<string, string> = { origin: ADDRESS }) => {
     const route = routes.find((r) => r.method === method && r.path === RACE) ?? assert.fail("no route");
     const res = await route.handler(new Request(ADDRESS + RACE, { method, headers, ...(body === undefined ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) }) }));
@@ -351,4 +351,88 @@ test("a race on a person's labels races on those cases alone, by their answers, 
   assert.deepEqual((await racing("GET")).body.labeled, { "kind-of": 3 });
   await db.query("delete from lines_labels");
   assert.equal((await racing("POST", { do: "plan", ...WANT, from: "labels" })).status, 409);
+});
+
+// The orchestrator's call, Dec 12, A: a run races exactly the cases its plan was stated on, kept in this server's memory alone.
+// Live, the second read of vercel/eve took 65 seconds before a race's row or its first model call.
+const counted = () => {
+  const n = { reads: 0 };
+  const closed = ((repo: string, reader: { token: string }, most?: number) =>
+    (n.reads++, closedIssues!(repo, { ...reader, send: (async (url: string) => (url.endsWith("/repos/ana/shop") ? Response.json({ private: true }) : Response.json(ISSUES.slice((Number(/&page=(\d+)/.exec(url)?.[1]) - 1) * 100, Number(/&page=(\d+)/.exec(url)?.[1]) * 100)))) as typeof fetch }, most))) as unknown as RaceKit["closedIssues"];
+  return { n, closed };
+};
+const runOf = (planned: { body: any }, more: object = {}) => ({ do: "run", ...WANT, estimateUsd: planned.body.estimateUsd, capUsd: 0.05, plan: planned.body.plan, ...more });
+
+test("a run after its plan reads GitHub no second time, races its cases, and writes its row before its first model call", async () => {
+  const { n, closed } = counted();
+  let rowsAtFirstAsk: number | null = null;
+  const { ask } = setUp({
+    kit: { closedIssues: closed },
+    ask: async (...a: any[]) => {
+      rowsAtFirstAsk ??= (await db.query("select * from lines_races where ended_at is null")).rows.length;
+      return mockAsk!(...a).then((r: object) => ({ ...r, costUsd: 0.00002 }));
+    },
+  });
+  const planned = await ask("POST", { do: "plan", ...WANT });
+  assert.equal(typeof planned.body.plan, "string");
+  const ran = await ask("POST", runOf(planned));
+  assert.equal(ran.status, 200, JSON.stringify(ran.body));
+  assert.deepEqual([n.reads, ran.body.run.models[0].asked, rowsAtFirstAsk], [1, planned.body.cases, 1]);
+  // Used once: the same plan named again reads again.
+  await ask("POST", runOf(planned));
+  assert.equal(n.reads, 2);
+});
+
+test("a run with no plan, or one for other models, another count, or a name that is none, reads again, as before", async () => {
+  const { n, closed } = counted();
+  const { ask } = setUp({ kit: { closedIssues: closed } });
+  for (const more of [{ plan: undefined }, { plan: "not-a-plan" }, { models: ["made-up/sure", "made-up/keeps"] }, { most: 100 }]) {
+    const planned = await ask("POST", { do: "plan", ...WANT });
+    const before = n.reads;
+    const ran = await ask("POST", runOf(planned, more));
+    assert.equal(n.reads, before + 1, JSON.stringify(more));
+    assert.ok([200, 409].includes(ran.status), JSON.stringify(ran.body));
+  }
+});
+
+test("another admin cannot use a plan; one past ten minutes is gone; the twenty-first pushes out the oldest", async () => {
+  const { n, closed } = counted();
+  let at = Date.parse("2026-12-12T18:00:00.000Z");
+  let who = { login: "ana", githubId: "7" };
+  const { ask } = setUp({ kit: { closedIssues: closed }, who: () => who, clock: () => at, ask: (...a: any[]) => mockAsk!(...a).then((r: object) => ({ ...r, costUsd: 0.00002 })) });
+  const used = async (planned: { body: any }) => {
+    const before = n.reads;
+    await ask("POST", runOf(planned));
+    await db.query("update lines_races set ended_at = now() where ended_at is null");
+    return n.reads === before;
+  };
+  // bo, an admin too, names ana's plan.
+  const anas = await ask("POST", { do: "plan", ...WANT });
+  who = { login: "bo", githubId: "8" };
+  assert.equal(await used(anas), false);
+  who = { login: "ana", githubId: "7" };
+  // Ten minutes and a second.
+  const old = await ask("POST", { do: "plan", ...WANT });
+  at += 10 * 60_000 + 1000;
+  assert.equal(await used(old), false);
+  // Twenty-one plans: the first is gone, the last is kept.
+  const plans = [];
+  for (let i = 0; i < 21; i++) plans.push(await ask("POST", { do: "plan", ...WANT }));
+  assert.equal(await used(plans[0]!), false);
+  assert.equal(await used(plans[20]!), true);
+});
+
+test("a plan's case words reach no database row, no log, and no answer", async () => {
+  const said: string[] = [];
+  const real = { log: console.log, error: console.error, warn: console.warn, info: console.info };
+  for (const k of Object.keys(real) as (keyof typeof real)[]) console[k] = (...a: unknown[]) => void said.push(a.map(String).join(" "));
+  try {
+    const { ask } = setUp();
+    const planned = await ask("POST", { do: "plan", ...WANT });
+    const ran = await ask("POST", runOf(planned));
+    const kept = JSON.stringify((await db.query("select * from lines_races")).rows);
+    for (const text of [JSON.stringify(planned.body), JSON.stringify(ran.body), kept, said.join("\n")]) assert.ok(!text.includes(SECRET_WORDS));
+  } finally {
+    Object.assign(console, real);
+  }
 });

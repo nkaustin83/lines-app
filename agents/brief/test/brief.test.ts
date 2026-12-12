@@ -141,7 +141,9 @@ test("an answered card says what is on GitHub now, with a button to take it off,
   assert.equal(undone[1].text.text, "You took *bug* off #2 on GitHub.");
   assert.equal(undone[1].accessory, undefined);
   const left = draw([item("type", tickets("type", 2, ["bug"]).map((t) => ({ ...t, state: "superseded" as const })))]);
-  assert.equal(left[1].text.text, "You left the type of #2 as it is. No label went on., A title");
+  assert.equal(left[1].text.text, "You left the type of #2, A title, as it is. No label went on.");
+  const untitled = draw([{ ...item("type", tickets("type", 2, ["bug"]).map((t) => ({ ...t, state: "superseded" as const }))), title: null }]);
+  assert.equal(untitled[1].text.text, "You left the type of #2 as it is. No label went on.");
 });
 
 test("what Lines put on by itself says how sure, the line that let it, what it means, and Undo; an undo of it says the guard's count", () => {

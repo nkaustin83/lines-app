@@ -41,7 +41,8 @@ export function RacePanel({ rule, race, onDone, onSaid }: Props) {
   const go = async (want: RaceWant, plan: RacePlan, capUsd: number, typed: string) => {
     setTold(null);
     setStep({ at: "racing", want, plan });
-    const got = await race.run(want, { estimateUsd: plan.estimateUsd, capUsd, typed });
+    // The plan's own name, so the race is run on exactly the cases its cost was stated on, with no second read.
+    const got = await race.run(want, { estimateUsd: plan.estimateUsd, capUsd, typed, plan: plan.plan });
     if ("run" in got && got.run) return setStep({ at: "found", race: got });
     setTold(("why" in got ? got.why : null) ?? "The race did not finish.");
     setStep({ at: "cost", want, plan });
