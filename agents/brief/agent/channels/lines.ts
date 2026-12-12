@@ -34,7 +34,8 @@ const rules = { convert, giveYes, githubRepo: (place: Parameters<typeof githubRe
 const { casesFor, lineToSign, listModels, parseRaceRun, planRace, runRace } = race;
 const kit = {
   casesFor, lineToSign, listModels, parseRaceRun, planRace, runRace, readRuleset, pool: thePool,
-  closedIssues: (repo: string, reader: { token: string }) => race.closedIssues(repo, { ...reader, send: door }),
+  // `most` is how many closed issues to read, at most: a page that needs few asks for few.
+  closedIssues: (repo: string, reader: { token: string }, most?: number) => race.closedIssues(repo, { ...reader, send: door }, most),
   // A race asks models in production alone, for an admin who is signed in: its cost first, then a cap, and a typed yes
   // to go over it. Every race route is made with the workbench's one guard, so a visitor starts nothing.
   ask: whyNotReal(process.env) === null ? race.gatewayAsk() : null,

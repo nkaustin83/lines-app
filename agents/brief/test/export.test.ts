@@ -20,6 +20,8 @@ test("a SKILL.md says the package is not on npm, until Nate publishes it", () =>
   const pack = JSON.parse(readFileSync(at("mount/package.json"), "utf8"));
   assert.equal(pack.private, true, "publishing is Nate's word alone");
   assert.equal(pack.name, "@eve-lines/eve");
+  // Ready for the day he says: a scoped package npm publishes for anyone, once a copy drops private.
+  assert.deepEqual([pack.version, pack.publishConfig], ["0.1.0", { access: "public" }]);
   for (const id of exported) assert.match(skill(id), /\*\*not on npm yet\*\*/);
 });
 

@@ -60,7 +60,7 @@ export function LabelPanel({ rule, door, onDone }: { rule: string; door: LabelDo
               <p className="m-0 max-h-[16rem] overflow-y-auto text-sm whitespace-pre-wrap wrap-anywhere">{issue.body || "No words beyond the title."}</p>
             </article>
           ) : (
-            <p className="m-0 text-sm text-text-2">{look.left > 0 ? "None left in this batch." : "Every closed issue there has a label of this rule."}</p>
+            <p className="m-0 text-sm text-text-2">{look.next.length ? "None left in this batch. Look again for more." : "Every closed issue there has a label of this rule."}</p>
           )}
           <div className="flex flex-wrap gap-2">
             {issue

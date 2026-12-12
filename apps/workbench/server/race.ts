@@ -22,7 +22,8 @@ type Said = { why: string };
 /** What the channel hands it: packages/race, packages/rules' reader, the Gateway, and a pg Pool. */
 export type RaceKit = {
   listModels(): Promise<readonly Model[]>;
-  closedIssues(repo: string, reader: { token: string }): Promise<CaseFile>;
+  /** Newest first, at most `most`. GitHub lists pull requests among them, so fewer is fewer pages to read. */
+  closedIssues(repo: string, reader: { token: string }, most?: number): Promise<CaseFile>;
   casesFor(file: CaseFile, rule: never, labels: never): { id: string }[];
   planRace(of: { rule: unknown; cases: never; from: CaseFile["from"]; models: never; exceptions: Record<string, string> }): { plan: Plan } | Said;
   runRace(plan: never, how: { capUsd: number; ask: never; report: string; signal: AbortSignal }): Promise<{ run: Raced } | Said>;
@@ -244,9 +245,11 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
       const done = new Set(rows.map((r) => String(r["subject"])));
       const byOption: Record<string, number> = {};
       for (const r of rows) byOption[String(r["label"])] = (byOption[String(r["label"])] ?? 0) + 1;
-      const file = await kit.closedIssues(of, { token });
+      // Newest first: the newest labeled-plus-forty hold at least forty with no label. vercel/eve lists five pull requests for each
+      // issue, so all its 1,000 newest took 60 seconds a look, live, Dec 11. This is a few pages.
+      const file = await kit.closedIssues(of, { token }, done.size + 40);
       const next = (file.cases as { id: string; title: string; body: string }[]).filter((c) => !done.has(c.id)).slice(0, 10).map((c) => ({ id: c.id, title: c.title, body: c.body.slice(0, 8000) }));
-      return answer(200, { rule, ...shape, repo: of, labeled: rows.length, byOption, left: file.cases.length - done.size, next });
+      return answer(200, { rule, ...shape, repo: of, labeled: rows.length, byOption, next });
     } catch (e) {
       return (e as { code?: unknown } | null)?.code ? no(503, NO_DATABASE) : trouble(e);
     }
@@ -257,7 +260,7 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
     const b = await bodyOf(request);
     const { rule, case: subject, option } = b ?? {};
     const of = casesRepo(env);
-    if (b?.["do"] !== "label" || typeof rule !== "string" || !SLUG.test(rule) || typeof subject !== "string" || !of || !new RegExp(`^${of.replace(/[.]/g, "\\.")}#[1-9]\\d{0,9}$`).test(subject) || (option !== null && typeof option !== "string")) return no(400, NOT_A_PRESS);
+    if (b?.["do"] !== "label" || typeof rule !== "string" || !SLUG.test(rule) || typeof subject !== "string" || !of || !new RegExp(`^${of.replace(/[.]/g, "\\.")}#[1-9]\\d{0,9}$`).test(subject) || (option !== null && typeof option !== "string")) return no(400, "That is not a label Lines knows. Nothing changed.");
     const shape = await optionsOf(a, rule);
     if (shape instanceof Response) return shape;
     if (option !== null && !shape.options.some((o) => o.id === option)) return no(400, `${String(option)} is not an option of ${rule}. Nothing changed.`);

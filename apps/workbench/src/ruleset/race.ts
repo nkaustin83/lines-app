@@ -12,7 +12,7 @@ export type RaceLook = { models: readonly RaceModel[]; capUsd: number; mostUsd: 
 export type Refusal = { why: string };
 
 /** wb-14: what labeling a rule shows: its question and options, the counts so far, and the next closed issues with no label. */
-export type LabelLook = { rule: string; question: string; options: readonly { id: string; sentence: string }[]; wayOut: string | null; repo: string; labeled: number; byOption: Readonly<Record<string, number>>; left: number; next: readonly { id: string; title: string; body: string }[] };
+export type LabelLook = { rule: string; question: string; options: readonly { id: string; sentence: string }[]; wayOut: string | null; repo: string; labeled: number; byOption: Readonly<Record<string, number>>; next: readonly { id: string; title: string; body: string }[] };
 export type LabelDoor = {
   look(rule: string): Promise<LabelLook | Refusal>;
   /** A label, or null to take one back. */

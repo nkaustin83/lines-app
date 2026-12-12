@@ -301,11 +301,20 @@ const labeling = (how: How = {}) => {
   };
 };
 
+test("labeling reads only as many issues as it needs: the labeled ones and forty more", async () => {
+  const asked: (number | undefined)[] = [];
+  const ask = labeling({ kit: { closedIssues: (repo: string, reader: { token: string }, most?: number) => (asked.push(most), closedIssues!(repo, { ...reader, send: (async (url: string) => (url.endsWith("/repos/ana/shop") ? Response.json({ private: true }) : Response.json(ISSUES.slice(0, 100)))) as typeof fetch }, most)) } as never });
+  await ask("GET");
+  await ask("POST", { do: "label", rule: "kind-of", case: "ana/shop#1", option: "bug" });
+  await ask("GET");
+  assert.deepEqual(asked, [40, 41]);
+});
+
 test("labeling shows the next closed issues and the rule's options, keeps each label in Lines' own store, and writes nothing to GitHub", async () => {
   const ask = labeling();
   const first = await ask("GET");
   assert.equal(first.status, 200, JSON.stringify(first.body));
-  assert.deepEqual([first.body.repo, first.body.labeled, first.body.left, first.body.options.map((o: any) => o.id), first.body.next.length, first.body.next[0].id], ["ana/shop", 0, 200, ["bug", "idea"], 10, "ana/shop#1"]);
+  assert.deepEqual([first.body.repo, first.body.labeled, first.body.options.map((o: any) => o.id), first.body.next.length, first.body.next[0].id], ["ana/shop", 0, ["bug", "idea"], 10, "ana/shop#1"]);
   assert.equal(first.body.next[0].body, SECRET_WORDS);
   const before = gitHub.calls.filter((c) => !c.startsWith("GET ")).length;
   for (const [n, option] of [[1, "bug"], [2, "idea"], [3, "bug"]] as const) assert.equal((await ask("POST", { do: "label", rule: "kind-of", case: `ana/shop#${n}`, option })).status, 200);
