@@ -436,3 +436,42 @@ test("a plan's case words reach no database row, no log, and no answer", async (
     Object.assign(console, real);
   }
 });
+
+// Nate's words, Dec 12: "some kind of racing visual". The race keeps its progress on its row as calls come back.
+test("a race keeps its progress on its row as calls come back, numbers only, and the page may read it while it runs", async () => {
+  let release: () => void = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  let asked = 0;
+  const { ask } = setUp({
+    ask: async (...a: any[]) => {
+      // The first ten come back at once; the rest wait until the test has looked.
+      if (++asked > 10) await held;
+      return mockAsk!(...a).then((r: object) => ({ ...r, costUsd: 0.00002 }));
+    },
+  });
+  const planned = await ask("POST", { do: "plan", ...WANT });
+  const running = ask("POST", runOf(planned));
+  let seen: any = null;
+  for (let i = 0; i < 40 && !(seen?.progress?.back >= 10); i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    seen = (await ask("GET")).body.races.find((r: any) => r.endedAt === null) ?? null;
+  }
+  assert.ok(seen, "the race shows while it runs");
+  assert.deepEqual([seen.run, seen.progress.calls, seen.progress.models[0].id, seen.progress.models[0].calls], [null, 200, "made-up/sure", 200]);
+  assert.ok(seen.progress.back >= 10 && seen.progress.back < 200, String(seen.progress.back));
+  release();
+  const done = await running;
+  assert.equal(done.status, 200);
+  const p = done.body.progress;
+  assert.deepEqual([p.back, p.models[0].back, p.models[0].right, p.models[0].failed, p.models[0].dropped], [200, 200, done.body.run.models[0].right, 0, false]);
+  assert.ok(Math.abs(p.spentUsd - 200 * 0.00002) < 1e-9);
+  assert.ok(!JSON.stringify(p).includes(SECRET_WORDS) && !JSON.stringify(p).includes("ana/shop#"));
+});
+
+test("a model whose first call fails is out of the race, and a failed call is back and never right", async () => {
+  const { ask } = setUp({ ask: async (_m: unknown, ...a: any[]) => ({ reading: { pick: null, probability: null, modelId: null }, costUsd: 0, ms: 1, error: "made up" }) as never });
+  const planned = await ask("POST", { do: "plan", ...WANT });
+  const done = await ask("POST", runOf(planned));
+  const [m] = done.body.progress.models;
+  assert.deepEqual([m.dropped, m.right, m.failed >= 1, m.back === m.failed], [true, 0, true, true]);
+});

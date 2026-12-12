@@ -76,7 +76,7 @@ test("the whole walk: refused, signed in, converted, raced, signed, the commit, 
   await panel.getByRole("button", { name: "See the cost" }).click();
   await expect(panel.locator("[data-race-cost]")).toContainText("150 cases, 2 models: 300 calls, for about 2.3 cents. Nothing has been called yet.");
   await panel.getByRole("button", { name: "Race", exact: true }).click();
-  await expect(panel.getByRole("status")).toContainText("Racing: 300 calls.");
+  await expect(panel.locator("[data-race-status]")).toContainText(/Racing: \d+ of 300 calls back|Finished: 300 of 300 calls came back/);
   await expect(panel.locator('[data-raced="made-up/careful-2"]')).toContainText("Right 94%");
   await expect(step(page)).toHaveText("Step 5 of 7");
 

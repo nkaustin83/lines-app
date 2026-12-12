@@ -22,7 +22,7 @@ Mounted in an eve agent, the rule becomes one tool, \`${id.replace(/-/g, "_")}__
 ## Before you start
 
 - You need an eve agent: a folder named \`agent\`, and \`eve\` in its \`package.json\`. Node 24 or later.
-- \`@eve-lines/eve\` is **not on npm yet**. If step 1 fails, stop and say so.
+- \`@eve-lines/eve\` is on npm, 0.1.0 or later. If step 1 fails, stop and say so.
 
 ## Steps
 

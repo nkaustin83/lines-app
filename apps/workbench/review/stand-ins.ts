@@ -104,9 +104,13 @@ const kit = {
     async query(sql: string, values: unknown[] = []) {
       const [id, b, c, d] = values;
       if (sql.startsWith("insert")) kept.races.unshift({ id, rule: b, by: c, cap_usd: d, started_at: new Date().toISOString(), ended_at: null, why: null, run: null });
+      if (sql.startsWith("update lines_races set progress")) {
+        Object.assign(kept.races.find((r) => r["id"] === id && r["ended_at"] === null) ?? {}, { progress: JSON.parse(String(b)) });
+        keep();
+      }
       if (sql.startsWith("update lines_races set ended_at = now(), why = $2")) {
         const row = kept.races.find((r) => r["id"] === id);
-        Object.assign(row ?? {}, { ended_at: new Date().toISOString(), why: b, run: c ? JSON.parse(String(c)) : null });
+        Object.assign(row ?? {}, { ended_at: new Date().toISOString(), why: b, run: c ? JSON.parse(String(c)) : null, ...(d ? { progress: JSON.parse(String(d)) } : {}) });
         keep();
         return { rows: row ? [row] : [] };
       }

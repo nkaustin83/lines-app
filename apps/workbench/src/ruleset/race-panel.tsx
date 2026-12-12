@@ -5,12 +5,24 @@ import { Button, cx, Notice } from "@wxbase/ui";
 import { useEffect, useId, useState } from "react";
 
 import { Pick } from "./pick.tsx";
+import { CostWait, gridOf, type RaceProgress, RaceTrack, trackOf } from "./race-track.tsx";
 import { capToBegin, dollars, lastOf, linesInWords, money, percent, type Race, type RaceDoor, type RaceLook, type RacePlan, type RaceWant, type RacedModel } from "./race.ts";
 
 const FIELD = "rounded-sm border border-border-2 bg-bg px-2 py-1 text-sm text-text";
 const reveal = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
 
-type Step = { at: "wait" } | { at: "none" } | { at: "pick" } | { at: "cost"; want: RaceWant; plan: RacePlan } | { at: "racing"; want: RaceWant; plan: RacePlan } | { at: "found"; race: Race };
+type Step =
+  | { at: "wait" }
+  | { at: "none" }
+  | { at: "pick" }
+  | { at: "cost"; want: RaceWant; plan: RacePlan }
+  /** A race going: begun here, with its lights, or one a person came back to, which the server's own row shows. */
+  | { at: "racing"; grid: RaceProgress; progress: RaceProgress | null; lights: boolean; cameBack: boolean }
+  /** Its result, and, for one that was watched, the track at the finish above it. */
+  | { at: "found"; race: Race; track?: RaceProgress | undefined };
+/** How often a page reads a race as it goes. */
+const EVERY_MS = 2500;
+const running = (races: readonly Race[], rule: string) => races.find((r) => r.rule === rule && r.endedAt === null) ?? null;
 type Props = { rule: string; race: RaceDoor; onDone: () => void; onSaid: (words: string) => void };
 
 export function RacePanel({ rule, race, onDone, onSaid }: Props) {
@@ -24,7 +36,10 @@ export function RacePanel({ rule, race, onDone, onSaid }: Props) {
       if (!here) return;
       if ("why" in got) return setTold(got.why);
       const last = lastOf(got.races, rule);
+      const going = running(got.races, rule);
       setLook(got);
+      // A race of this rule still going, begun here before or by another admin: it shows where it is, and goes on.
+      if (going?.progress) return setStep({ at: "racing", grid: going.progress, progress: going.progress, lights: false, cameBack: true });
       setStep(last ? { at: "found", race: last } : { at: got.may === false ? "none" : "pick" });
     });
     return () => {
@@ -40,13 +55,36 @@ export function RacePanel({ rule, race, onDone, onSaid }: Props) {
   };
   const go = async (want: RaceWant, plan: RacePlan, capUsd: number, typed: string) => {
     setTold(null);
-    setStep({ at: "racing", want, plan });
+    const grid = gridOf(plan);
+    setStep({ at: "racing", grid, progress: null, lights: true, cameBack: false });
     // The plan's own name, so the race is run on exactly the cases its cost was stated on, with no second read.
     const got = await race.run(want, { estimateUsd: plan.estimateUsd, capUsd, typed, plan: plan.plan });
-    if ("run" in got && got.run) return setStep({ at: "found", race: got });
+    if ("run" in got && got.run) return setStep({ at: "found", race: got, track: got.progress ?? trackOf(got) ?? grid });
     setTold(("why" in got ? got.why : null) ?? "The race did not finish.");
     setStep({ at: "cost", want, plan });
   };
+
+  // While a race goes, its row is read every few seconds: its cars move only by the calls that have come back.
+  const racing = step.at === "racing";
+  const cameBack = step.at === "racing" && step.cameBack;
+  useEffect(() => {
+    if (!racing) return;
+    let here = true;
+    const t = setInterval(() => {
+      void race.look().then((got) => {
+        if (!here || "why" in got) return;
+        const going = running(got.races, rule);
+        if (going?.progress) return setStep((s) => (s.at === "racing" ? { ...s, progress: going.progress ?? null } : s));
+        // One come back to has ended: its result opens. One begun here ends with its own answer.
+        const last = lastOf(got.races, rule);
+        if (cameBack && last) setStep({ at: "found", race: last, track: last.progress ?? undefined });
+      });
+    }, EVERY_MS);
+    return () => {
+      here = false;
+      clearInterval(t);
+    };
+  }, [racing, cameBack, race, rule]);
 
   return (
     <div ref={reveal} data-race-panel="" className="grid max-w-[46rem] gap-3 rounded-sm border border-border-2 bg-bg-2 p-3">
@@ -54,11 +92,8 @@ export function RacePanel({ rule, race, onDone, onSaid }: Props) {
       {told ? <Notice kind="warning">{told}</Notice> : null}
       {step.at === "pick" && look ? <PickRace rule={rule} look={look} onCost={seeCost} onDone={onDone} /> : null}
       {step.at === "cost" ? <Cost plan={step.plan} onGo={(cap, typed) => void go(step.want, step.plan, cap, typed)} onBack={() => setStep({ at: "pick" })} /> : null}
-      {step.at === "racing" ? (
-        <p role="status" className="m-0 text-sm">
-          Racing: {step.plan.calls} calls. This can take a few minutes, so leave this page open.
-        </p>
-      ) : null}
+      {step.at === "racing" ? <RaceTrack planned={step.grid} progress={step.progress} lights={step.lights} finished={false} /> : null}
+      {step.at === "found" && step.track ? <RaceTrack planned={step.track} progress={step.track} lights={false} finished stopped={step.race.run?.stopped ?? null} /> : null}
       {step.at === "found" ? <Found race={step.race} door={race} may={look?.may !== false} onAgain={() => setStep({ at: "pick" })} onDone={onDone} onSaid={onSaid} /> : null}
       {step.at === "wait" || step.at === "none" ? (
         <div className="flex flex-wrap items-center gap-2">
@@ -79,11 +114,11 @@ function PickRace({ rule, look, onCost, onDone }: { rule: string; look: RaceLook
   const [from, setFrom] = useState(froms[0]?.value ?? "issues");
   const [most, setMost] = useState(150);
   const [models, setModels] = useState<readonly string[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<number | null>(null);
   const cost = async () => {
-    setBusy(true);
+    setBusy(Date.now());
     await onCost({ rule, models, from: from === "taps" || from === "labels" ? from : "issues", most });
-    setBusy(false);
+    setBusy(null);
   };
   return (
     <>
@@ -112,13 +147,14 @@ function PickRace({ rule, look, onCost, onDone }: { rule: string; look: RaceLook
       </fieldset>
       {look.can ? null : <p className="m-0 text-sm text-attn">This Lines may not call a model here, so you can see the cost and not race.</p>}
       <div className="flex flex-wrap gap-2">
-        <Button tone="primary" disabled={busy || !models.length || !froms.length} onClick={() => void cost()}>
+        <Button tone="primary" disabled={busy !== null || !models.length || !froms.length} onClick={() => void cost()}>
           See the cost
         </Button>
         <Button tone="quiet" onClick={onDone}>
           Cancel
         </Button>
       </div>
+      {busy !== null ? <CostWait from={from === "taps" ? "your taps in the Brief" : from === "labels" ? `your labels on ${look.repo ?? "the cases repo"}` : `closed issues of ${look.repo ?? "the cases repo"}`} since={busy} /> : null}
     </>
   );
 }

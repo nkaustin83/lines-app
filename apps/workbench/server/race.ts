@@ -16,6 +16,12 @@ type Model = { id: string; usdPerInputToken: number; usdPerCall: number; zeroDat
 type CaseFile = { from: "public" | "private" | "made-up"; cases: unknown[] };
 type Plan = { cases: readonly { id: string }[]; byOption: Readonly<Record<string, number>>; models: readonly { id: string; calls: number; usd: number }[]; calls: number; estimateUsd: number };
 type Raced = { models: readonly { id: string }[]; spentUsd: number; stopped: string | null; rows: unknown[] };
+/** One call back, as runRace's onRow tells it: which model, what it picked, the truth, what it cost, and any error. */
+type Row = { model: string; pick: string | null; truth: string; usd?: number | undefined; error?: unknown };
+/** A race as it goes, counted from its rows, for the page to draw. Numbers only: never a case. A failed call is back and never right. */
+type Progress = { calls: number; back: number; spentUsd: number; capUsd: number; models: { id: string; calls: number; back: number; right: number; failed: number; spentUsd: number; dropped: boolean }[] };
+/** How often a race writes its progress while it runs. */
+const PROGRESS_MS = 1000;
 type State = { id: string; rule: unknown; state: "draft" | "accepted" | "signed" };
 type Said = { why: string };
 
@@ -26,7 +32,7 @@ export type RaceKit = {
   closedIssues(repo: string, reader: { token: string }, most?: number): Promise<CaseFile>;
   casesFor(file: CaseFile, rule: never, labels: never): { id: string }[];
   planRace(of: { rule: unknown; cases: never; from: CaseFile["from"]; models: never; exceptions: Record<string, string> }): { plan: Plan } | Said;
-  runRace(plan: never, how: { capUsd: number; ask: never; report: string; signal: AbortSignal }): Promise<{ run: Raced } | Said>;
+  runRace(plan: never, how: { capUsd: number; ask: never; report: string; signal: AbortSignal; onRow?: (row: Row) => void }): Promise<{ run: Raced } | Said>;
   lineToSign(run: never, model: string): { line: unknown } | Said;
   parseRaceRun(value: unknown): unknown;
   readRuleset(files: Texts): Promise<{ owner: string | null; rules: readonly State[] }>;
@@ -160,9 +166,9 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
   const told = ({ plan: p }: { plan: Plan }) => ({ cases: p.cases.length, byOption: p.byOption, models: p.models.map(({ id, calls, usd }) => ({ id, calls, usd })), calls: p.calls, estimateUsd: p.estimateUsd });
 
   /** A race as a page may read it: its numbers, and none of its rows, which name each case. */
-  const asRead = ({ id, rule, by, started_at, ended_at, why, run }: Record<string, unknown>) => {
+  const asRead = ({ id, rule, by, started_at, ended_at, why, run, progress }: Record<string, unknown>) => {
     const { rows: _rows, ...numbers } = (run ?? {}) as Record<string, unknown>;
-    return { id, rule, by, startedAt: started_at, endedAt: ended_at, why, run: run ? numbers : null };
+    return { id, rule, by, startedAt: started_at, endedAt: ended_at, why, run: run ? numbers : null, progress: progress ?? null };
   };
 
   const go = async (a: Admin, w: Wanted, b: Record<string, unknown>): Promise<Response> => {
@@ -184,16 +190,45 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
     } catch (e) {
       return (e as { code?: unknown } | null)?.code === "23505" ? no(409, ONE_AT_A_TIME) : no(503, NO_DATABASE);
     }
+    // Its progress, written as calls come back, at most once a second, so a page can draw the race and one that left can come back.
+    const progress: Progress = { calls: planned.plan.calls, back: 0, spentUsd: 0, capUsd, models: planned.plan.models.map((m) => ({ id: m.id, calls: m.calls, back: 0, right: 0, failed: 0, spentUsd: 0, dropped: false })) };
+    let writing: Promise<unknown> = Promise.resolve();
+    let waiting = false;
+    const write = () => {
+      writing = writing.then(() => query("update lines_races set progress = $2 where id = $1 and ended_at is null", [id, JSON.stringify(progress)])).catch(() => undefined);
+    };
+    write();
+    const onRow = (row: Row) => {
+      const m = progress.models.find((x) => x.id === row.model);
+      if (!m) return;
+      const failed = Boolean(row.error) || row.pick === null;
+      // A model whose first call failed is out of the race: runRace asks it nothing more.
+      if (failed && m.back === 0) m.dropped = true;
+      m.back += 1;
+      progress.back += 1;
+      if (failed) m.failed += 1;
+      else if (row.pick === row.truth) m.right += 1;
+      const usd = typeof row.usd === "number" && Number.isFinite(row.usd) ? row.usd : 0;
+      m.spentUsd += usd;
+      progress.spentUsd += usd;
+      if (waiting) return;
+      waiting = true;
+      setTimeout(() => {
+        waiting = false;
+        write();
+      }, PROGRESS_MS);
+    };
     let run: Raced | null = null;
     let why: string | null = null;
     try {
-      const got = await kit.runRace(planned.plan as never, { capUsd, ask: kit.ask as never, report: `lines_races ${id}`, signal: AbortSignal.timeout(MOST_MS) });
+      const got = await kit.runRace(planned.plan as never, { capUsd, ask: kit.ask as never, report: `lines_races ${id}`, signal: AbortSignal.timeout(MOST_MS), onRow });
       if ("why" in got) why = got.why;
       else run = got.run;
     } catch {
       why = "It stopped, and Lines does not know why.";
     }
-    const [row] = await query("update lines_races set ended_at = now(), why = $2, run = $3 where id = $1 returning *", [id, why, run ? JSON.stringify(run) : null]);
+    await writing;
+    const [row] = await query("update lines_races set ended_at = now(), why = $2, run = $3, progress = $4 where id = $1 returning *", [id, why, run ? JSON.stringify(run) : null, JSON.stringify(progress)]);
     return row ? answer(200, asRead(row)) : no(503, NO_DATABASE);
   };
 
@@ -217,7 +252,7 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
   const look = member(async (_request, a) => {
     const models = await kit.listModels().catch(() => []);
     try {
-      const races = await query("select id, rule, by, started_at, ended_at, why, run from lines_races order by started_at desc limit 20");
+      const races = await query("select id, rule, by, started_at, ended_at, why, run, progress from lines_races order by started_at desc limit 20");
       const labeled = Object.fromEntries((await query(`select "rule", count(*)::int as n from "lines_labels" group by "rule"`).catch(() => [])).map((r) => [String(r["rule"]), Number(r["n"])]));
       return answer(200, { labeled, models, capUsd: capOf(env), mostUsd: MOST_CAP, repo: casesRepo(env), taps: kit.taps !== undefined, can: kit.ask !== null, may: a.role !== "member", races: races.map(asRead) });
     } catch {

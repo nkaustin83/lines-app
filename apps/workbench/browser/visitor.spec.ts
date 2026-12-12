@@ -1,14 +1,14 @@
 // The live page, as a visitor meets it: wb-15. The page is built, as it would be to go live, and served from this machine, so
 // it shows that a built page has only visitors, wherever it is. Planning's word, Dec 10: "A visitor is never treated as me, and
 // cannot accept, convert, delete, or sign."
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { expect, type Page, test } from "@playwright/test";
+
+import { build } from "./build.ts";
 
 const ROOT = new URL("../../../", import.meta.url);
 const { github: owner } = JSON.parse(readFileSync(new URL("config/owner.json", ROOT), "utf8")) as { github: string };
@@ -27,8 +27,7 @@ let address = "";
 test.beforeAll(async () => {
   test.setTimeout(120_000);
   dir = mkdtempSync(join(tmpdir(), "lines-visitor-"));
-  const built = spawnSync(`pnpm exec vite build --outDir "${dir}" --emptyOutDir`, { cwd: fileURLToPath(new URL("..", import.meta.url)), shell: true, encoding: "utf8" });
-  expect(built.status, `${built.stdout}${built.stderr}`).toBe(0);
+  build(`pnpm exec vite build --outDir "${dir}" --emptyOutDir`);
   const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".ico": "image/x-icon" };
   server = createServer((req, res) => {
     const path = normalize(decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname)).replace(/^[\\/]+/, "");

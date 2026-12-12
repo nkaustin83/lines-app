@@ -7,7 +7,7 @@ export type RaceWant = { rule: string; models: readonly string[]; from: "issues"
 export type RacePlan = { cases: number; byOption: Readonly<Record<string, number>>; models: readonly { id: string; calls: number; usd: number }[]; calls: number; estimateUsd: number; capUsd: number; /** The server's own name for this plan, which a run names to race exactly its cases. */ plan?: string };
 export type RaceLine = { call: number; file: number | null };
 export type RacedModel = { id: string; asked: number; failed: number; right: number; rightRate: number | null; lowestRate: number | null; spentUsd: number; line: RaceLine | null; why: string | null };
-export type Race = { id: string; rule: string; by: string; startedAt: string; endedAt: string | null; why: string | null; run: { models: readonly RacedModel[]; spentUsd: number; capUsd: number; stopped: string | null; cases: Readonly<Record<string, number>> } | null };
+export type Race = { id: string; rule: string; by: string; startedAt: string; endedAt: string | null; why: string | null; /** A race as it goes, numbers only, as the server keeps it. */ progress?: import("./race-track.tsx").RaceProgress | null; run: { models: readonly RacedModel[]; spentUsd: number; capUsd: number; stopped: string | null; cases: Readonly<Record<string, number>> } | null };
 export type RaceLook = { models: readonly RaceModel[]; capUsd: number; mostUsd: number; repo: string | null; taps: boolean; can: boolean; /** Who looks may start one. A member may only read. */ may?: boolean; /** How many cases each rule has labeled by a person, wb-14. */ labeled?: Readonly<Record<string, number>>; races: readonly Race[] };
 export type Refusal = { why: string };
 

@@ -46,5 +46,7 @@ test("what it says of your own keys holds: one channel, one repo, and no model k
   for (const name of ["LINES_BRIEF_CHANNEL", "LINES_REPO"]) assert.match(example, new RegExp(`^${name}=$`, "m"));
   assert.doesNotMatch(example, /^AI_GATEWAY_API_KEY/m, "the Brief needs no model key");
   assert.match(read("agents/brief/agent/agent.ts"), /model: "[a-z]+\/[\w.-]+"/, "a model named by its id goes through the project's own Gateway");
-  assert.equal(JSON.parse(read("agents/brief/mount/package.json")).private, true, "it says the extension is not on npm");
+  assert.equal(JSON.parse(read("agents/brief/mount/package.json")).private, true, "the repo's copy stays private: a publish goes only through pack-mount.mjs --to-publish");
+  assert.match(readme, /pnpm add @eve-lines\/eve/);
+  assert.doesNotMatch(readme, /[Nn]ot on npm/);
 });

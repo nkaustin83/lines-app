@@ -16,13 +16,13 @@ test("each exported rule's files are the script's, word for word", () => {
   }
 });
 
-test("a SKILL.md says the package is not on npm, until Nate publishes it", () => {
+test("a SKILL.md says the package is on npm, and the repo's copy stays private, so it is published only through pack-mount.mjs --to-publish", () => {
   const pack = JSON.parse(readFileSync(at("mount/package.json"), "utf8"));
   assert.equal(pack.private, true, "publishing is Nate's word alone");
   assert.equal(pack.name, "@eve-lines/eve");
-  // Ready for the day he says: a scoped package npm publishes for anyone, once a copy drops private.
+  // Nate published 0.1.0 from the --to-publish copy, Dec 12: a scoped package npm publishes for anyone.
   assert.deepEqual([pack.version, pack.publishConfig], ["0.1.0", { access: "public" }]);
-  for (const id of exported) assert.match(skill(id), /\*\*not on npm yet\*\*/);
+  for (const id of exported) assert.match(skill(id), /`@eve-lines\/eve` is on npm, 0\.1\.0 or later\./);
 });
 
 test("the part of the mount that waits holds nothing of Node's: eve's build refuses it", () => {

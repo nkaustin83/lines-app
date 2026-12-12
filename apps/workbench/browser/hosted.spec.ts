@@ -8,6 +8,8 @@ import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, type Page, test } from "@playwright/test";
+
+import { build } from "./build.ts";
 import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 
@@ -53,8 +55,8 @@ test.beforeAll(async () => {
     const r = spawnSync(command, { cwd: fileURLToPath(new URL("..", import.meta.url)), shell: true, encoding: "utf8" });
     expect(r.status, `${r.stdout}${r.stderr}`).toBe(0);
   };
-  run(`pnpm exec vite build --outDir "${dir}" --emptyOutDir`);
-  run(`pnpm exec vite build --mode admin --outDir "${dir}" --emptyOutDir=false`);
+  build(`pnpm exec vite build --outDir "${dir}" --emptyOutDir`);
+  build(`pnpm exec vite build --mode admin --outDir "${dir}" --emptyOutDir=false`);
   run(`node scripts/check-hosted.mjs "${dir}"`);
 
   const rules = { giveYes, convert, githubRepo: (at: Parameters<typeof githubRepo>[0]) => githubRepo({ ...at, send: gitHub.send }) };

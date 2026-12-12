@@ -21,6 +21,7 @@ import type { Where } from "./place.ts";
 import { LabelPanel } from "./label-panel.tsx";
 import type { LabelDoor, RaceDoor } from "./race.ts";
 import { RacePanel } from "./race-panel.tsx";
+import { RACE_CSS } from "./race-track.tsx";
 import {
   answerShape,
   type Change,
@@ -643,7 +644,7 @@ function Rules({ door }: { door: RulesetDoor }) {
 
 // The Canvas resets the color scheme with everything else, so a pick's own list would draw in light on a dark page. Given
 // back here, and the rule fields take the page's own type.
-const CSS = `${RULE_SURFACE_CSS}
+const CSS = `${RULE_SURFACE_CSS}${RACE_CSS}
 :host { color-scheme: inherit; }
 .rule-draft { padding: 0; max-width: none; font-family: var(--wx-font-ui); font-size: var(--wx-base); }
 `;

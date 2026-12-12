@@ -31,7 +31,10 @@ create table if not exists "lines_labels" ("rule" text not null, "subject" text 
 
 -- The hosted races, each kept whole: numbers, picks, and each case's name, and never a case's words. One runs at a time: the
 -- index lets only one be unended.
-create table if not exists "lines_races" ("id" text not null primary key, "rule" text not null, "by" text not null, "started_at" timestamptz default CURRENT_TIMESTAMP not null, "ended_at" timestamptz, "cap_usd" double precision not null, "why" text, "run" jsonb);
+create table if not exists "lines_races" ("id" text not null primary key, "rule" text not null, "by" text not null, "started_at" timestamptz default CURRENT_TIMESTAMP not null, "ended_at" timestamptz, "cap_usd" double precision not null, "why" text, "run" jsonb, "progress" jsonb);
+
+-- A race as it goes, numbers only, for the page to draw: each model's calls planned, back, right, and spent.
+alter table "lines_races" add column if not exists "progress" jsonb;
 
 create unique index if not exists "lines_races_one" on "lines_races" ((true)) where "ended_at" is null;
 

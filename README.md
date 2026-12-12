@@ -130,8 +130,6 @@ Lines adds what `auto()` does not have: a choice among your own options, a score
 
 ## Mount a rule in your own eve agent
 
-> **Not on npm yet.** The steps below work from packed files, and nothing is published.
-
 Each rule's folder, such as [`rules/type`](rules/type), has a `SKILL.md` you can hand to a coding agent, and a ready-made mount. By hand, it is three steps:
 
 1. Install the extension: `pnpm add @eve-lines/eve`.
@@ -149,7 +147,7 @@ Your agent gets one tool. A person gets the question, and your function gets the
 | The Brief, its taps, Undo, and the stop at 3 undos | Runs on a real Slack and GitHub: it labels by itself on signed lines, and a tap labels. Undo, and the stop at 3, are tested on stand-ins, and not yet on real ones |
 | Connecting Slack from one link | Tested without Slack. Not yet run on a real one |
 | Postgres | Runs on Neon. Tested with Neon's driver and the standard one, on a Postgres inside the tests |
-| Export: a rule's folder, with its mount | Works from packed files. Not on npm |
+| Export: a rule's folder, with its mount | Works. The mount is on npm as `@eve-lines/eve` |
 | The workbench, on your own machine | Works |
 | The workbench, on the web | Runs on Vercel, and its admin has signed in. Its yes is tested with a stand-in GitHub, and not yet on the real one |
 

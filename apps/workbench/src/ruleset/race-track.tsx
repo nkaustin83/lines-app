@@ -1,0 +1,163 @@
+// What a person sees while Lines works on a race. Nate's words, Dec 12, 9:58 a.m.: "We need some type of processing visual aide
+// so the user knows that the race cost analysis is running and another for the actual race (some kind of racing visual, like race
+// cars/F1 type of thing that fits Lines aesthetic)." Planning's leans, 1A and 2A: a thin line with a sweep while the cost is read,
+// and, for the race, lights out, a lane for each model with its car, and a timing tower.
+//
+// A car moves only when its calls have come back: until the first count, the cars sit on the grid. With reduced motion, the line
+// and the cars hold still, and only the words and the numbers change. Black, white, and grey; red only on the lights.
+import { useEffect, useState } from "react";
+
+import { money } from "./race.ts";
+
+/** A race as it goes, as the server keeps it on the race's row. */
+export type RaceProgress = { calls: number; back: number; spentUsd: number; capUsd: number; models: readonly { id: string; calls: number; back: number; right: number; failed: number; spentUsd: number; dropped: boolean }[] };
+
+/** The race surface's own motion, and its stillness when a person asks for less. */
+export const RACE_CSS = `
+@keyframes lines-sweep { from { transform: translateX(-100%); } to { transform: translateX(500%); } }
+.lines-sweep { animation: lines-sweep 1.6s linear infinite; }
+.lines-car { transition: left 0.8s ease; }
+@media (prefers-reduced-motion: reduce) { .lines-sweep { animation: none; } .lines-car { transition: none; } }
+`;
+
+const NUM = { fontFamily: "var(--wx-font-num)" };
+const stillWanted = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** m:ss since a time. */
+const clock = (ms: number) => {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+function useSince(since: number) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return clock(now - since);
+}
+
+/** 1A: while the plan reads the cases. It calls no model, so it has no counts to show, only that it is working. */
+export function CostWait({ from, since }: { from: string; since: number }) {
+  const elapsed = useSince(since);
+  return (
+    <div data-cost-wait="" className="grid gap-2">
+      <div aria-hidden="true" className="relative h-[2px] overflow-hidden" style={{ background: "var(--wx-border)" }}>
+        <div className="lines-sweep absolute inset-y-0 left-0 w-1/5" style={{ background: "var(--wx-text)" }} />
+      </div>
+      <p role="status" className="m-0 text-sm">
+        Reading {from}, to count the cases. <span data-elapsed="" style={NUM}>{elapsed}</span>
+      </p>
+      <p className="m-0 text-sm text-text-2">Nothing has been called. This takes about a minute.</p>
+    </div>
+  );
+}
+
+/** The five lights, once per race: they fill red, 0.4 seconds apart, then all go out together. */
+function Lights({ onOut }: { onOut: () => void }) {
+  const [lit, setLit] = useState(0);
+  useEffect(() => {
+    const ts = [1, 2, 3, 4, 5].map((n) => setTimeout(() => setLit(n), n * 400));
+    ts.push(setTimeout(() => (setLit(0), onOut()), 2400));
+    return () => ts.forEach(clearTimeout);
+  }, [onOut]);
+  return (
+    <div data-lights={lit} aria-hidden="true" className="flex gap-2">
+      {[1, 2, 3, 4, 5].map((n) => (
+        <span key={n} className="block size-3 rounded-full border" style={{ borderColor: "var(--wx-border-2)", background: n <= lit ? "var(--wx-bad)" : "transparent" }} />
+      ))}
+    </div>
+  );
+}
+
+/** A small top-down F1 car, pointing toward the finish. Filled for the leader, in outline for the rest. */
+function Car({ filled }: { filled: boolean }) {
+  // The wheels are always solid; the body and wings are filled for the leader and drawn in outline for the rest.
+  const body = filled ? { fill: "currentColor", stroke: "currentColor" } : { fill: "var(--wx-bg)", stroke: "currentColor" };
+  return (
+    <svg viewBox="0 0 28 14" width="28" height="14" aria-hidden="true" style={{ color: "var(--wx-text)", display: "block" }}>
+      <g fill="currentColor">
+        <rect x="6" y="0" width="4" height="3" rx="1" />
+        <rect x="6" y="11" width="4" height="3" rx="1" />
+        <rect x="18" y="0" width="4" height="3" rx="1" />
+        <rect x="18" y="11" width="4" height="3" rx="1" />
+      </g>
+      <g strokeWidth="1" strokeLinejoin="round" {...body}>
+        <rect x="0.5" y="2" width="2.5" height="10" rx="0.5" />
+        <path d="M3 5.5 H8 L11 4 H19 L24 6 V8 L19 10 H11 L8 8.5 H3 Z" />
+        <rect x="24.5" y="2.5" width="2.5" height="9" rx="0.5" />
+      </g>
+    </svg>
+  );
+}
+
+const CHEQUER = "repeating-conic-gradient(var(--wx-text) 0 25%, var(--wx-bg) 0 50%) 0 0 / 4px 4px";
+
+/** P1, P2, by right so far, then by calls back. A model out of the race comes last. */
+const order = (models: RaceProgress["models"]) => [...models].sort((a, b) => Number(a.dropped) - Number(b.dropped) || b.right - a.right || b.back - a.back);
+
+/** 2A: the race, from the lights to the finish. `progress` is null until the server has counted the first calls back. */
+export function RaceTrack({ progress, planned, lights, finished, stopped }: { progress: RaceProgress | null; planned: RaceProgress; lights: boolean; finished: boolean; stopped?: string | null }) {
+  const [out, setOut] = useState(() => !lights || stillWanted());
+  const now = progress ?? planned;
+  const ranked = order(now.models);
+  const leader = ranked[0] && ranked[0].back > 0 && !ranked[0].dropped ? ranked[0].id : null;
+  return (
+    <div data-race-track="" data-finished={finished ? "" : undefined} className="grid gap-3">
+      {out ? null : <Lights onOut={() => setOut(true)} />}
+      <div className="grid gap-2">
+        {now.models.map((m) => {
+          const at = m.calls > 0 ? Math.min(1, m.back / m.calls) : 0;
+          return (
+            <div key={m.id} className="grid gap-0.5">
+              <span className="text-xs text-text-2 wrap-anywhere">{m.id}</span>
+              <div data-lane={m.id} className="relative h-[18px]">
+                <span aria-hidden="true" className="absolute inset-x-0 top-1/2 h-px" style={{ background: "var(--wx-border-2)" }} />
+                <span aria-hidden="true" data-finish="" className="absolute top-0 right-0 h-full w-2" style={{ background: CHEQUER }} />
+                <span data-car={m.id} data-at={at.toFixed(3)} data-leader={leader === m.id ? "" : undefined} data-out={m.dropped ? "" : undefined} className="lines-car absolute top-[2px]" style={{ left: `calc(${at} * (100% - 36px))`, opacity: m.dropped ? 0.4 : 1 }}>
+                  <Car filled={leader === m.id} />
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <table data-tower="" className="w-full border-collapse text-sm" style={NUM}>
+        <thead>
+          <tr className="text-left text-xs text-text-2">
+            <th className="py-1 pr-2 font-normal">Pos</th>
+            <th className="py-1 pr-2 font-normal" style={{ fontFamily: "var(--wx-font-ui)" }}>Model</th>
+            <th className="py-1 pr-2 text-right font-normal">Calls back</th>
+            <th className="py-1 pr-2 text-right font-normal">Right</th>
+            <th className="py-1 text-right font-normal">Spent</th>
+          </tr>
+        </thead>
+        <tbody>
+          {ranked.map((m, i) => (
+            <tr key={m.id} data-tower-row={m.id} className="border-t" style={{ borderColor: "var(--wx-border)" }}>
+              <td className="py-1 pr-2">{m.dropped ? "Out" : `P${i + 1}`}</td>
+              <td className="py-1 pr-2 wrap-anywhere" style={{ fontFamily: "var(--wx-font-ui)" }}>{m.id}</td>
+              <td className="py-1 pr-2 text-right">{`${m.back} of ${m.calls}`}</td>
+              <td className="py-1 pr-2 text-right">{m.back - m.failed > 0 ? `${Math.floor((m.right / m.back) * 100)}%` : "none yet"}</td>
+              <td className="py-1 text-right">{money(m.spentUsd)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p role="status" data-race-status="" className="m-0 text-sm">
+        {finished ? `Finished: ${now.back} of ${now.calls} calls came back.${stopped ? ` It stopped before the end: ${stopped}` : ""}` : `Racing: ${now.back} of ${now.calls} calls back. You can leave this page; the race goes on.`}
+      </p>
+    </div>
+  );
+}
+
+/** The grid, before any call is back: each model the plan names, with its calls, and nothing yet. */
+export const gridOf = (plan: { calls: number; capUsd: number; models: readonly { id: string; calls: number }[] }): RaceProgress => ({ calls: plan.calls, back: 0, spentUsd: 0, capUsd: plan.capUsd, models: plan.models.map((m) => ({ id: m.id, calls: m.calls, back: 0, right: 0, failed: 0, spentUsd: 0, dropped: false })) });
+
+/** A finished race's track, from its own result, where its progress was not kept. */
+export const trackOf = (race: { run: { models: readonly { id: string; asked: number; failed: number; right: number; spentUsd: number }[]; spentUsd: number; capUsd: number } | null }): RaceProgress | null => {
+  if (!race.run) return null;
+  const models = race.run.models.map((m) => ({ id: m.id, calls: m.asked, back: m.asked, right: m.right, failed: m.failed, spentUsd: m.spentUsd, dropped: false }));
+  const back = models.reduce((n, m) => n + m.back, 0);
+  return { calls: back, back, spentUsd: race.run.spentUsd, capUsd: race.run.capUsd, models };
+};
