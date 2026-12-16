@@ -1,0 +1,230 @@
+// The setup page in a browser, by Nate's order of Dec 16, Phase D: a stranger's copy, with only a setup code and Resend, set up from
+// the page by an email-only owner, step by step; a wrong code; a second owner refused; and a visitor, before and after. Light and dark.
+// GitHub, Slack and Resend are stand-ins: GitHub's pages are turned back in the browser, and nothing leaves this machine.
+import { createHash, generateKeyPairSync } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { extname, join, normalize } from "node:path";
+
+import { type Browser, expect, type Page, test } from "@playwright/test";
+import { PGlite } from "@electric-sql/pglite";
+import { betterAuth } from "better-auth";
+import { getMigrations } from "better-auth/db/migration";
+import { emailOTP } from "better-auth/plugins";
+
+import { build } from "./build.ts";
+import { hostedRoutes, type Rules } from "../server/hosted.ts";
+import { madeUpAuth } from "../server/made-up-auth.mjs";
+import { forgetSettings, settingsEnv, settingsVersion } from "../server/settings.ts";
+import { type Auth, type Env, signInOptions } from "../server/sign-in.ts";
+
+test.describe.configure({ mode: "serial" });
+const SQL = readFileSync(new URL("../server/tables.sql", import.meta.url), "utf8");
+/** A made-up bot token, made at run time: no file of Lines holds a token's shape, so the public cut's scan stays strict. */
+const BOT = ["xoxb", "1234567890", "madeup"].join("-");
+const SHOTS = process.env["LINES_SHOTS"];
+const shot = async (page: Page, name: string) => void (SHOTS && (await page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: true })));
+const KEY = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+
+let dir = "";
+let server: Server;
+let address = "";
+let made: Awaited<ReturnType<typeof madeUpAuth>>;
+const base: Record<string, string | undefined> = {};
+const env = settingsEnv(base as Env);
+let auth: Auth | null = null;
+let builtAt = -1;
+let mail: { to: string[]; text: string }[] = [];
+const realFetch = globalThis.fetch;
+
+/** GitHub's and Slack's APIs, made up, by the one `send`. */
+const send = (async (input: string | URL | Request) => {
+  const url = String(input instanceof Request ? input.url : input);
+  if (url === "https://api.github.com/app-manifests/good/conversions") return Response.json({ slug: "lines-for-dana", html_url: "https://github.com/apps/lines-for-dana", client_id: "Iv23setup", client_secret: "made-up-setup-secret", pem: KEY }, { status: 201 });
+  if (url === "https://api.github.com/app/installations") return Response.json([{ id: 11 }]);
+  if (url === "https://api.github.com/app/installations/11/access_tokens") return Response.json({ token: "ghs_setupMadeUp", expires_at: new Date(Date.now() + 3600_000).toISOString() }, { status: 201 });
+  if (url.startsWith("https://api.github.com/installation/repositories")) return Response.json({ repositories: [{ full_name: "dana/rules", default_branch: "main" }, { full_name: "dana/issues", default_branch: "main" }] });
+  if (url === "https://slack.com/api/auth.test") return Response.json({ ok: true });
+  if (url.startsWith("https://slack.com/api/conversations.list")) return Response.json({ ok: true, channels: [{ id: "C0BRIEF", name: "brief" }] });
+  return Response.json({ message: "Not Found" }, { status: 404 });
+}) as typeof fetch;
+
+test.beforeAll(async () => {
+  test.setTimeout(120_000);
+  dir = mkdtempSync(join(tmpdir(), "lines-setup-"));
+  build(`pnpm exec vite build --mode admin --outDir "${dir}" --emptyOutDir`);
+  build(`pnpm exec vite build --mode setup --outDir "${dir}" --emptyOutDir=false`);
+  globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url === "https://api.resend.com/emails") return (mail.push(JSON.parse(String(init.body))), Response.json({ id: "x" }));
+    throw new Error(`plain fetch to ${url}`);
+  }) as typeof fetch;
+  const authNow = (): Auth | null => {
+    if (builtAt !== settingsVersion()) {
+      const o = signInOptions(env, made.pool, { emailOTP: emailOTP as never });
+      auth = o ? (betterAuth({ ...o, logger: { disabled: true } } as never) as unknown as Auth) : null;
+      builtAt = settingsVersion();
+    }
+    return auth;
+  };
+  const routes = hostedRoutes({} as Rules, { env, auth: authNow, pool: () => made.pool as never, send, base: base as Env, slackLink: (a: string) => `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify({ url: a }))}` });
+  const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".ico": "image/x-icon" };
+  server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", address);
+    const route = routes.find((r) => r.path === url.pathname && r.method === req.method);
+    if (route) {
+      const body: Buffer[] = [];
+      for await (const c of req) body.push(c as Buffer);
+      const got = await route.handler(new Request(url, { method: req.method ?? "GET", headers: Object.entries(req.headers).flatMap(([k, v]): [string, string][] => (typeof v === "string" ? [[k, v]] : [])), ...(body.length ? { body: Buffer.concat(body) } : {}) }));
+      return void res.writeHead(got.status, { ...Object.fromEntries(got.headers), ...(got.headers.getSetCookie().length ? { "set-cookie": got.headers.getSetCookie() } : {}) }).end(Buffer.from(await got.arrayBuffer()));
+    }
+    const path = normalize(decodeURIComponent(url.pathname)).replace(/^[\\/]+/, "");
+    const file = join(dir, path || "index.html");
+    if (!file.startsWith(dir) || !existsSync(file)) return void res.writeHead(404).end();
+    res.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream" }).end(readFileSync(file));
+  });
+  await new Promise<void>((up) => server.listen(0, "127.0.0.1", up));
+  const at = server.address();
+  address = `http://localhost:${typeof at === "object" && at ? at.port : 0}`;
+  // A stranger's copy: a setup code, Resend from the Marketplace, and nothing else. BETTER_AUTH_SECRET stands in for the one Lines
+  // makes, so Better Auth can be made before the first boot reads it.
+  Object.assign(base, { BETTER_AUTH_URL: address, BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_SETUP_CODE: "made-up setup code", RESEND_API_KEY: "re_madeUpKey123", LINES_EMAIL_FROM: "Lines <sign-in@lines.example>" });
+  made = await madeUpAuth({ betterAuth, getMigrations, PGlite, signInOptions: (e: Env, pool: unknown) => signInOptions(e, pool, { emailOTP: emailOTP as never }) }, base as Env);
+  for (const t of ["lines_settings", "lines_app", "lines_codes"]) await made.db.query(new RegExp(`create table if not exists "${t}"[^;]*;`).exec(SQL)![0]);
+});
+test.afterAll(() => {
+  globalThis.fetch = realFetch;
+  server?.close();
+  if (dir) rmSync(dir, { recursive: true, force: true });
+});
+test.beforeEach(async () => {
+  for (const t of ["lines_session", "lines_account", "lines_user", "lines_verification", "lines_rate_limit", "lines_codes", "lines_settings", "lines_app"]) await made.db.query(`delete from "${t}"`);
+  forgetSettings();
+  builtAt = -1;
+  mail = [];
+});
+
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+/** A browser of its own. GitHub's page that makes an App takes the manifest and sends the browser straight back, with a made-up code. */
+const fresh = async (browser: Browser, colorScheme: "light" | "dark" = "light") => {
+  const context = await browser.newContext({ colorScheme });
+  await context.route(/^https:\/\/(github\.com|api\.slack\.com)\//, async (route) => {
+    const request = route.request();
+    if (request.url().startsWith("https://github.com/settings/apps/new") && request.method() === "POST") {
+      const manifest = JSON.parse(new URLSearchParams(request.postData() ?? "").get("manifest") ?? "{}") as { redirect_url?: string };
+      const state = new URL(request.url()).searchParams.get("state");
+      return route.fulfill({ status: 302, headers: { location: `${manifest.redirect_url}?code=good&state=${state}` } });
+    }
+    return route.abort();
+  });
+  return context.newPage();
+};
+const codeFor = (email: string) => /\b(\d{6})\b/.exec([...mail].reverse().find((m) => m.to.includes(email))?.text ?? "")?.[1] ?? "";
+const giveSetupCode = async (page: Page, code = "made-up setup code") => {
+  await page.getByLabel("Setup code").fill(code);
+  await button(page, "Go on").click();
+};
+/** Signs in from the page by a code. */
+const signInHere = async (page: Page, name: string, email: string) => {
+  const owner = page.locator('[data-step="3"]');
+  await owner.getByLabel("Your name").fill(name);
+  await owner.getByLabel("Email").fill(email);
+  await button(page, "Email me a code").click();
+  await expect(owner.getByLabel("The code")).toBeVisible();
+  await owner.getByLabel("The code").fill(codeFor(email));
+  await button(page, "Sign in").click();
+  await expect(button(page, "Be this Lines' owner")).toBeVisible();
+};
+/** Signs in from the page by a code, and claims the owner. */
+const becomeOwner = async (page: Page, name: string, email: string) => {
+  await signInHere(page, name, email);
+  await button(page, "Be this Lines' owner").click();
+};
+
+test("a visitor is asked for the setup code, and a wrong one says so; light and dark", async ({ browser }) => {
+  for (const scheme of ["light", "dark"] as const) {
+    const page = await fresh(browser, scheme);
+    await page.goto(`${address}/setup.html`);
+    await expect(page.getByRole("heading", { name: "Set up Lines" })).toBeVisible();
+    await expect(page.getByLabel("Setup code")).toBeVisible();
+    await expect(page.locator("[data-step]")).toHaveCount(0);
+    await shot(page, `setup-1-code-${scheme}`);
+    await giveSetupCode(page, "not it");
+    await expect(page.getByRole("alert")).toContainText("That is not this Lines' setup code");
+    await page.context().close();
+  }
+});
+
+test("an email-only owner sets up the whole Lines from the page: the App, the repos, Slack, the channel, and Slack's claim", async ({ browser }) => {
+  for (const scheme of ["light", "dark"] as const) {
+    if (scheme === "dark") {
+      for (const t of ["lines_session", "lines_account", "lines_user", "lines_verification", "lines_rate_limit", "lines_codes", "lines_settings", "lines_app"]) await made.db.query(`delete from "${t}"`);
+      forgetSettings();
+      builtAt = -1;
+    }
+    const page = await fresh(browser, scheme);
+    await page.goto(`${address}/setup.html`);
+    await giveSetupCode(page);
+    await expect(page.locator('[data-step="1"]')).toHaveAttribute("data-done", "");
+    await shot(page, `setup-2-steps-${scheme}`);
+    // The App, made on GitHub's page and back.
+    await button(page, "Make it on GitHub").click();
+    await expect(page.locator('[data-step="2"]')).toHaveAttribute("data-done", "");
+    await expect(page.locator('[data-step="2"]')).toContainText("lines-for-dana");
+    // The owner, by a code.
+    await becomeOwner(page, "Dana", `dana-${scheme}@example.com`);
+    await expect(page.locator('[data-step="3"]')).toHaveAttribute("data-done", "");
+    // The repos, from the App's own list.
+    await button(page, "List the App's repos").click();
+    await page.getByLabel("Whose issues the Brief reads").selectOption("dana/issues");
+    await page.locator('[data-step="4"]').getByRole("button", { name: "Keep these" }).click();
+    await expect(page.locator('[data-step="4"]')).toHaveAttribute("data-done", "");
+    // Slack: the link, the token and secret, the channel, and the claim.
+    await expect(page.getByRole("link", { name: "Make the Slack app" })).toHaveAttribute("href", /manifest_json=.*localhost/);
+    await page.getByLabel("Bot token, from OAuth & Permissions").fill(BOT);
+    await page.getByLabel("Signing secret, from Basic Information").fill("a".repeat(32));
+    await page.locator('[data-step="5"]').getByRole("button", { name: "Keep these" }).click();
+    await button(page, "List the channels").click();
+    await page.locator('[data-step="5"]').getByRole("button", { name: "Keep this" }).click();
+    await expect(page.locator('[data-step="5"]')).toContainText("#brief");
+    await button(page, "Tell the Brief it is you").click();
+    const claim = page.getByRole("status");
+    await expect(claim).toContainText("In your Brief's channel, type @Lines and then this code. It works for 30 minutes.");
+    const code = (await claim.locator("[data-tag], span").last().textContent())?.match(/\d{6}/)?.[0] ?? "";
+    expect(JSON.parse(env["LINES_OWNER_CLAIM"] ?? "{}").hash).toBe(createHash("sha256").update(code, "ascii").digest("base64url"));
+    await shot(page, `setup-3-done-${scheme}`);
+    // Lines is open to its owner, in Rules.
+    await button(page, "Open Lines").click();
+    await expect(page.locator("[data-ruleset]")).toHaveCount(1, { timeout: 15_000 });
+    await page.context().close();
+  }
+});
+
+test("a second owner is refused, even one who gave the code first; then the page is locked for good, for a visitor too", async ({ browser }) => {
+  const first = await fresh(browser);
+  const second = await fresh(browser);
+  await first.goto(`${address}/setup.html`);
+  await giveSetupCode(first);
+  await button(first, "Make it on GitHub").click();
+  await expect(first.locator('[data-step="2"]')).toHaveAttribute("data-done", "");
+  // The second gives the code too, and finds the App made: one is made once.
+  await second.goto(`${address}/setup.html`);
+  await giveSetupCode(second);
+  await expect(second.locator('[data-step="2"]')).toHaveAttribute("data-done", "");
+  // Both sign in; the first presses first.
+  await signInHere(first, "Dana", "dana@example.com");
+  await signInHere(second, "Eve", "eve@example.com");
+  await button(first, "Be this Lines' owner").click();
+  await expect(first.locator('[data-step="3"]')).toHaveAttribute("data-done", "");
+  await button(second, "Be this Lines' owner").click();
+  await expect(second.getByRole("alert")).toContainText("This Lines has an owner already");
+  // Looked at again, it is set up, and offers them nothing.
+  await second.reload();
+  await expect(second.getByRole("heading", { name: "This Lines is set up" })).toBeVisible();
+  const visitor = await fresh(browser);
+  await visitor.goto(`${address}/setup.html`);
+  await expect(visitor.getByRole("heading", { name: "This Lines is set up" })).toBeVisible();
+  await expect(visitor.getByLabel("Setup code")).toHaveCount(0);
+  await shot(visitor, "setup-4-locked");
+});

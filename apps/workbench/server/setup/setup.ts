@@ -10,7 +10,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { type AddressInfo } from "node:net";
 import { stripVTControlCharacters } from "node:util";
 
-import { askPage, madePage, type Manifest, saidPage } from "./page.ts";
+import { manifestFor } from "./manifest.ts";
+import { askPage, madePage, saidPage } from "./page.ts";
+
+export { manifestFor };
 
 /** Runs one command. `out` is what it printed, and only for a command that was given nothing on its input. */
 export type Run = (command: string, args: string[], stdin?: string) => Promise<{ code: number | null; out?: string }>;
@@ -94,26 +97,6 @@ function checked({ address, owner, org, via }: SetUp): { origin: string; apps: s
   if (org !== undefined && !HANDLE.test(org)) throw new SetUpError("The organization must be a GitHub handle.");
   if (via !== undefined && via !== "commit" && via !== "pr") throw new SetUpError("A rule is saved by commit or by pr, and nothing else.");
   return { origin, apps: `https://github.com/${org === undefined ? "" : `organizations/${org}/`}settings/apps` };
-}
-
-/** What GitHub is asked to make. It asks for the least that saves a rule. */
-export function manifestFor({ origin, owner, via, port }: { origin: string; owner: string; via?: "commit" | "pr" | undefined; port: number }): Manifest {
-  return {
-    // GitHub takes 34 characters and no more.
-    name: `Lines for ${owner}`.slice(0, 34),
-    url: origin,
-    redirect_url: `http://127.0.0.1:${port}/made`,
-    // Where Better Auth takes a sign-in back: sign-in.ts holds the same, and setup.test.ts holds the two together.
-    callback_urls: [`${origin}/eve/v1/lines/auth/callback/github`],
-    // GitHub lets only a private app's own account sign in through it, so a second person could not create an account. Public, anyone
-    // may try, and the owner says who gets in: sign-in.ts.
-    public: true,
-    hook_attributes: { url: origin, active: false },
-    // No email address: Lines keeps none.
-    default_permissions: { contents: "write", metadata: "read", ...(via === "pr" ? { pull_requests: "write" as const } : {}) },
-    default_events: [],
-    request_oauth_on_install: false,
-  };
 }
 
 /** Runs a command and keeps its exit code and nothing of an error, which may echo what the command was given. */

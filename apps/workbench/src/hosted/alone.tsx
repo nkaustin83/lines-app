@@ -13,7 +13,7 @@ import type { Ways } from "./hosted-place.ts";
 // Nate's mark, drawn in the ink of the words under it.
 const MARK_STYLE = { maskImage: `url(${JSON.stringify(MARK)})`, maskSize: "100% 100%", width: 40, height: 40 };
 
-function Alone({ title, children }: { title: string; children: ReactNode }) {
+export function Alone({ title, children }: { title: string; children: ReactNode }) {
   return (
     <main data-alone="" className="flex min-h-dvh flex-col items-center justify-center gap-2 bg-bg p-6 text-center text-text">
       <span aria-hidden="true" data-mark="" className="mb-3 block bg-current" style={MARK_STYLE} />
@@ -22,8 +22,8 @@ function Alone({ title, children }: { title: string; children: ReactNode }) {
     </main>
   );
 }
-const Words = ({ children }: { children: ReactNode }) => <p className="m-0 max-w-[46ch] text-text-2">{children}</p>;
-const Buttons = ({ children }: { children: ReactNode }) => <div className="mt-4 flex flex-wrap justify-center gap-2">{children}</div>;
+export const Words = ({ children }: { children: ReactNode }) => <p className="m-0 max-w-[46ch] text-text-2">{children}</p>;
+export const Buttons = ({ children }: { children: ReactNode }) => <div className="mt-4 flex flex-wrap justify-center gap-2">{children}</div>;
 
 const FIELD = "w-full rounded-sm border border-border-2 bg-bg px-2 py-1.5 text-sm text-text";
 
@@ -57,7 +57,7 @@ function ByCode({ codes, create, done }: { codes: CodeDoor; create: boolean; don
     if (got.spent) setCode("");
   };
   return (
-    <div data-by-code={at} className="mt-2 grid w-full max-w-[22rem] gap-2 text-left">
+    <div data-by-code={at} data-busy={busy ? "" : undefined} className="mt-2 grid w-full max-w-[22rem] gap-2 text-left">
       {at === "address" ? (
         <form className="grid gap-2" onSubmit={send}>
           {create ? (

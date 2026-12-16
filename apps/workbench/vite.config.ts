@@ -19,10 +19,11 @@ export default defineConfig(({ mode }) => ({
   plugins: [tailwindcss(), react({ compiler: { panicThreshold: "all_errors" } })],
   // When the rule files were read: the build's time, or, in development, when the server started.
   define: { __LINES_BUILT_AT__: JSON.stringify(new Date().toISOString()) },
-  // Two pages, each built by itself, so the one anyone may read shares no code with the one an admin signs in to: pnpm build.
+  // Three pages, each built by itself, so the one anyone may read shares no code with the one an admin signs in to, nor with the
+  // setup page, Phase D: pnpm build.
   // And two for Nate's eye alone, made by scripts/review.mjs: no build that goes out has either.
   build: {
-    rollupOptions: { input: fileURLToPath(new URL(mode === "admin" ? "admin.html" : mode === "flow" ? "review/flow.html" : mode === "variants" ? "review/variants.html" : "index.html", import.meta.url)) },
+    rollupOptions: { input: fileURLToPath(new URL(mode === "admin" ? "admin.html" : mode === "setup" ? "setup.html" : mode === "flow" ? "review/flow.html" : mode === "variants" ? "review/variants.html" : "index.html", import.meta.url)) },
     // A page for his eye is one file, so everything in it is inside it.
     ...(["flow", "variants"].includes(mode) ? { assetsInlineLimit: 100_000_000, cssCodeSplit: false, modulePreload: false } : {}),
   },

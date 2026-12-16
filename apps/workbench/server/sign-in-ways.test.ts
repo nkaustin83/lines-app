@@ -528,3 +528,46 @@ test("one whose account waits can neither link GitHub nor unlink it", async () =
   assert.equal(link.back, null);
   assert.equal((await rows("lines_account")).filter((a) => a["providerId"] === "github").length, 0);
 });
+
+// Privacy, by the orchestrator's call, Dec 16, so Nate's own privacy words for his copy stand.
+
+test("no one's picture is kept: not GitHub's, not Google's, at sign-in or after", async () => {
+  gitHub.says = { ...gitHub.says, login: "ana", id: 7, avatar: "https://avatars.githubusercontent.com/u/7?v=4" };
+  const ana = browser();
+  await ana.github();
+  await browser().github();
+  google = { ...google, picture: "https://lh3.googleusercontent.com/a/made-up" };
+  const gale = browser();
+  await gale.google(true);
+  await browser().google();
+  const users = await rows("lines_user");
+  assert.equal(users.length, 2);
+  assert.deepEqual(users.map((u) => u["image"]), [null, null]);
+  assert.doesNotMatch(JSON.stringify(users), /avatars\.githubusercontent|googleusercontent/);
+});
+
+test("Google's ID token is never kept: not when the account is made, nor when it signs in again", async () => {
+  const b = browser();
+  await b.google(true);
+  const [made1] = (await rows("lines_account")).filter((a) => a["providerId"] === "google");
+  assert.equal(made1!["idToken"], null);
+  await browser().google();
+  const after = (await rows("lines_account")).filter((a) => a["providerId"] === "google");
+  assert.deepEqual(after.map((a) => a["idToken"]), [null]);
+  // Nothing of what it held is anywhere in the account rows: the name, the address, or Google's number.
+  assert.doesNotMatch(JSON.stringify(await rows("lines_account")), /Gale G|gale@example\.com|eyJ/);
+  // And it still signs in.
+  assert.ok(await b.account());
+});
+
+test("while a code waits, its row names no address: only a keyed hash, and the code still works", async () => {
+  const b = browser();
+  const { code } = await b.code("dana@example.com");
+  const waiting = await rows("lines_verification");
+  assert.equal(waiting.length, 1);
+  assert.doesNotMatch(JSON.stringify(waiting), /dana|example\.com|sign-in-otp/);
+  // Not the plain hash either, which anyone with a list of addresses could match.
+  const { createHash } = await import("node:crypto");
+  assert.notEqual(waiting[0]!["identifier"], createHash("sha256").update("sign-in-otp-dana@example.com").digest("base64url"));
+  assert.equal((await b.enter("dana@example.com", code!)).r.status, 200);
+});

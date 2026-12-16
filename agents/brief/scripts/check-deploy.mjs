@@ -55,6 +55,13 @@ export const DOORS = [
   // Lines' own GitHub App's key, C6: the owner's alone, and never given back.
   { name: "The App's key, with no sign-in", path: "/eve/v1/lines/app-key", method: "GET", refuses: shut },
   { name: "A key pressed in, from a page on another site", path: "/eve/v1/lines/app-key", body: { do: "own-tokens-only", on: true }, refuses: shut },
+  // The setup page's routes, Phase D: from a page on another site, each says no before it reads anything, every press by the same
+  // guard as the code's. 404 off the app's own address.
+  { name: "The setup page's state, read from a page on another site", path: "/eve/v1/lines/setup", method: "GET", refuses: [403, 404] },
+  { name: "A setup code, from a page on another site", path: "/eve/v1/lines/setup", body: { do: "code", code: "made-up" }, refuses: [403, 404] },
+  { name: "A GitHub App no one began making", path: "/eve/v1/lines/setup/made?code=made-up&state=made-up", method: "GET", refuses: [401, 403, 404] },
+  { name: "The App's repos, from a page on another site", path: "/eve/v1/lines/setup/repos", method: "GET", refuses: [403, 404] },
+  { name: "Slack's channels, from a page on another site", path: "/eve/v1/lines/setup/channels", method: "GET", refuses: [403, 404] },
   { name: "The page for one not let in", path: "/eve/v1/lines/refused", method: "GET", refuses: [400, 403] },
   { name: "A name for one who is not signed in", path: "/eve/v1/lines/who", method: "GET", refuses: [200], says: (text) => visitorWho(text) },
   { name: "Slack's address, with no signature", path: "/eve/v1/slack", body: { type: "url_verification", challenge: "x" }, refuses: shut },

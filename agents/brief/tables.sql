@@ -1,4 +1,4 @@
--- The Brief's tables in Postgres. Run once, when the database is made. Safe to run again.
+-- The Brief's tables in Postgres. Lines runs this itself on a deploy's first boot, by agent/lib/tables.ts. Safe to run again.
 CREATE TABLE IF NOT EXISTS lines_tickets (seq bigint GENERATED ALWAYS AS IDENTITY, id text PRIMARY KEY, body jsonb NOT NULL);
 CREATE TABLE IF NOT EXISTS lines_calls (seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, body jsonb NOT NULL);
 CREATE TABLE IF NOT EXISTS lines_briefs (seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, body jsonb NOT NULL);
@@ -41,6 +41,12 @@ create table if not exists "lines_codes" ("key" text not null, "n" integer not n
 -- Lines' own GitHub App, for one with no GitHub, C6: its private key, sealed with a key made from BETTER_AUTH_SECRET, kept by the
 -- owner's own press and never read back; and "own tokens only", which keeps every write to a person's own GitHub token.
 create table if not exists "lines_app" ("id" text not null primary key, "sealed" text, "kept_at" timestamptz, "own_tokens_only" boolean default false not null);
+
+-- What the setup page saves, by Nate's order of Dec 16, Phase D: each value sealed under a key from BETTER_AUTH_SECRET, and read
+-- when asked, so nothing waits on a redeploy. A Vercel variable that is set always wins over one here. With no BETTER_AUTH_SECRET
+-- on Vercel, Lines makes one and keeps it here, plain, as the key the rest are sealed under: then a seal guards against a copy of
+-- one table, not a copy of the whole database.
+create table if not exists "lines_settings" ("name" text not null primary key, "value" text not null, "at" timestamptz default CURRENT_TIMESTAMP not null);
 
 -- Drafts a member sent to the owner, each by who sent it and their own browser's key for it: a draft sent again takes its place.
 -- Never accepted here. The owner takes one as their own draft, and it goes.

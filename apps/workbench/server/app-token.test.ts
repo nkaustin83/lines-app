@@ -153,3 +153,12 @@ test("only the owner: an admin, and a visitor, can neither look nor keep", async
   assert.equal(r.status, 401);
   assert.equal((await made.db.query(`select * from "lines_app"`)).rows.length, 0);
 });
+
+test("the Brief's own token: own tokens only does not hold it, and with none it says why", async () => {
+  const { installationToken } = await import("./app-token.ts");
+  const repo = { owner: "ana", repo: "lines" };
+  await assert.rejects(installationToken(ENV, pool, repo, { send: appGitHub().send }), /no token for ana\/lines/);
+  await keep(KEY, true);
+  assert.equal(await appToken(ENV, pool, repo, { send: appGitHub().send }), null);
+  assert.equal(await installationToken(ENV, pool, repo, { send: appGitHub().send }), "ghs_madeUpInstallationToken");
+});

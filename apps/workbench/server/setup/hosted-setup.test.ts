@@ -1,0 +1,330 @@
+// The setup page's routes, Phase D: the code first, the first to sign in from the page the owner, locked for good after, the App
+// made by manifest and its keys sealed, the repo and Slack and the channel picked, and every call outside by the one `send`.
+// Better Auth 1.7.30 is the real one, over a real Postgres in memory. GitHub, Slack and Resend are stand-ins.
+import assert from "node:assert/strict";
+import { createHash, generateKeyPairSync } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { after, before, beforeEach, test } from "node:test";
+
+import { PGlite } from "@electric-sql/pglite";
+import { betterAuth } from "better-auth";
+import { getMigrations } from "better-auth/db/migration";
+import { emailOTP } from "better-auth/plugins";
+
+import { unseal } from "../app-token.ts";
+import { hostedRoutes } from "../hosted.ts";
+import { madeUpAuth } from "../made-up-auth.mjs";
+import { forgetSettings, loadSettings, settingsEnv, settingsVersion } from "../settings.ts";
+import { type Auth, type Env, enterCode, ROUTES, sendCode, signInOptions } from "../sign-in.ts";
+import { SETUP, SETUP_ROUTES } from "./hosted-setup.ts";
+
+const ADDRESS = "https://lines.example";
+const SECRET = "a made-up Secret 4 the tests, long enough";
+/** A stranger's copy: no GitHub, no Slack, no LINES_ADMINS; a setup code, and Resend from the Marketplace. */
+const BASE: Env = { BETTER_AUTH_URL: ADDRESS, BETTER_AUTH_SECRET: SECRET, LINES_SETUP_CODE: "made-up setup code", RESEND_API_KEY: "re_madeUpKeyNobodyShouldEverSee", LINES_EMAIL_FROM: "Lines <sign-in@lines.example>" };
+const KEY = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+const SQL = readFileSync(new URL("../tables.sql", import.meta.url), "utf8");
+/** A made-up bot token, made at run time: no file of Lines holds a token's shape, so the public cut's scan stays strict. */
+const BOT = ["xoxb", "1234567890", "madeup"].join("-");
+
+let made: Awaited<ReturnType<typeof madeUpAuth>>;
+let auth: Auth | null = null;
+let builtAt = -1;
+const env = settingsEnv(BASE);
+/** Better Auth, made again when a setting changes, as the channel in agents/brief does. */
+const authNow = (): Auth | null => {
+  if (builtAt !== settingsVersion()) {
+    const o = signInOptions(env, made.pool, { emailOTP: emailOTP as never });
+    auth = o ? (betterAuth({ ...o, logger: { disabled: true } } as never) as unknown as Auth) : null;
+    builtAt = settingsVersion();
+  }
+  return auth;
+};
+/** Every call outside, by the one door. */
+let sent: { url: string; method: string; body: string }[] = [];
+let mail: { to: string[]; text: string }[] = [];
+let slackOk = true;
+const send = (async (input: string | URL | Request, init: RequestInit = {}) => {
+  const url = String(input instanceof Request ? input.url : input);
+  sent.push({ url, method: init.method ?? "GET", body: String(init.body ?? "") });
+  if (url === "https://api.github.com/app-manifests/good/conversions") return Response.json({ slug: "lines-for-dana", html_url: "https://github.com/apps/lines-for-dana", client_id: "Iv23setup", client_secret: "made-up-setup-secret", pem: KEY }, { status: 201 });
+  if (url.startsWith("https://api.github.com/app-manifests/")) return Response.json({ message: "Not Found" }, { status: 404 });
+  if (url === "https://api.github.com/app/installations") return Response.json([{ id: 11 }]);
+  if (url === "https://api.github.com/app/installations/11/access_tokens") return Response.json({ token: "ghs_setupMadeUp", expires_at: new Date(Date.now() + 3600_000).toISOString() }, { status: 201 });
+  if (url.startsWith("https://api.github.com/installation/repositories")) return Response.json({ repositories: [{ full_name: "dana/rules", default_branch: "trunk" }, { full_name: "dana/issues", default_branch: "main" }] });
+  if (url === "https://slack.com/api/auth.test") return Response.json({ ok: slackOk });
+  if (url.startsWith("https://slack.com/api/conversations.list")) return Response.json({ ok: true, channels: [{ id: "C0BRIEF", name: "brief" }, { id: "C0OTHER", name: "random" }] });
+  throw new Error(`nothing here calls ${url}`);
+}) as typeof fetch;
+const realFetch = globalThis.fetch;
+
+before(async () => {
+  made = await madeUpAuth({ betterAuth, getMigrations, PGlite, signInOptions: (e: Env, pool: unknown) => signInOptions(e, pool, { emailOTP: emailOTP as never }) }, BASE);
+  for (const t of ["lines_settings", "lines_app", "lines_codes"]) await made.db.query(new RegExp(`create table if not exists "${t}"[^;]*;`).exec(SQL)![0]);
+});
+after(async () => {
+  globalThis.fetch = realFetch;
+  await made.db.close();
+});
+beforeEach(async () => {
+  for (const t of ["lines_session", "lines_account", "lines_user", "lines_verification", "lines_rate_limit", "lines_codes", "lines_settings", "lines_app"]) await made.db.query(`delete from "${t}"`);
+  forgetSettings();
+  await loadSettings(made.pool as never, BASE);
+  builtAt = -1;
+  sent = [];
+  mail = [];
+  slackOk = true;
+  // Resend, by plain fetch, as the sign-in's own email does. Everything else goes by `send`, or throws.
+  globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url === "https://api.resend.com/emails") return (mail.push(JSON.parse(String(init.body))), Response.json({ id: "x" }));
+    throw new Error(`plain fetch to ${url}: every setup call goes by send`);
+  }) as typeof fetch;
+});
+
+const outside = { env, auth: authNow, pool: () => made.pool as never, send, base: BASE, slackLink: (address: string) => `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify({ url: address }))}` };
+const routes = () => hostedRoutes({} as never, outside);
+const route = (method: string, path: string) => routes().find((r) => r.method === method && r.path === path.split("?")[0])!;
+
+let places = 0;
+/** A browser, with its own cookies and network, its presses from this Lines' own page. */
+const browser = () => {
+  const jar = new Map<string, string>();
+  const ip = `198.51.100.${++places % 250}`;
+  const take = (r: Response) => {
+    for (const c of r.headers.getSetCookie()) {
+      const [pair = ""] = c.split(";");
+      const name = pair.slice(0, pair.indexOf("="));
+      if (/Max-Age=0(;|$)/.test(c)) jar.delete(name);
+      else jar.set(name, pair.slice(pair.indexOf("=") + 1));
+    }
+    return r;
+  };
+  const ask = (path: string, init: RequestInit = {}, fromPage = true) => {
+    const headers = new Headers(init.headers);
+    headers.set("x-forwarded-for", ip);
+    if (fromPage && init.method === "POST") headers.set("origin", ADDRESS);
+    if (jar.size) headers.set("cookie", [...jar].map(([k, v]) => `${k}=${v}`).join("; "));
+    return new Request(ADDRESS + path, { ...init, headers });
+  };
+  const call = async (method: "GET" | "POST", path = SETUP, body?: unknown, fromPage = true) => {
+    const r = take(await route(method, path).handler(ask(path, method === "POST" ? { method, body: JSON.stringify(body ?? {}), headers: { "content-type": "application/json" } } : {}, fromPage)));
+    const text = await r.text();
+    let json: Record<string, unknown> = {};
+    try {
+      json = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      // A redirect.
+    }
+    return { status: r.status, json, location: r.headers.get("location") };
+  };
+  const b = {
+    jar,
+    ask,
+    call,
+    press: (body: Record<string, unknown>) => call("POST", SETUP, body),
+    state: () => call("GET"),
+    open: () => call("POST", SETUP, { do: "code", code: "made-up setup code" }),
+    /** Create an account by a code, from the page. */
+    signUp: async (email: string, name: string) => {
+      take(await sendCode(ask(ROUTES.code, { method: "POST", body: JSON.stringify({ email, create: true }), headers: { "content-type": "application/json" } }), { ...outside }));
+      const code = /\b(\d{6})\b/.exec(mail.at(-1)?.text ?? "")?.[1] ?? "";
+      return take(await enterCode(ask(ROUTES.enter, { method: "POST", body: JSON.stringify({ email, code, name }), headers: { "content-type": "application/json" } }), { ...outside })).status;
+    },
+  };
+  return b;
+};
+
+test("a visitor is asked for the code, and nothing else opens without it", async () => {
+  const v = browser();
+  assert.deepEqual((await v.state()).json, { locked: false, needsCode: true });
+  for (const what of ["manifest", "claim", "resend"]) assert.equal((await v.press({ do: what })).status, 401, what);
+  for (const what of ["repo", "slack", "channel", "slack-owner"]) assert.equal((await v.press({ do: what })).status, 401, what);
+  assert.equal((await v.call("GET", SETUP_ROUTES.repos)).status, 401);
+  assert.equal((await v.call("GET", SETUP_ROUTES.made)).status, 401);
+  assert.deepEqual(sent, []);
+});
+
+test("the code: a wrong one says so, 5 tries from one network, the right one opens the rest for 30 minutes", async () => {
+  const b = browser();
+  const wrong = await b.press({ do: "code", code: "not it" });
+  assert.deepEqual([wrong.status, wrong.json["why"]], [400, "That is not this Lines' setup code. Check it, and try again."]);
+  for (let i = 0; i < 4; i++) await b.press({ do: "code", code: "not it" });
+  assert.equal((await b.open()).status, 429);
+  // Another network, the right code.
+  const c = browser();
+  assert.deepEqual([(await c.open()).status, [...c.jar.keys()].some((k) => k.includes("lines.setup"))], [200, true]);
+  const s = await c.state();
+  assert.deepEqual([s.json["locked"], s.json["needsCode"], s.json["owner"], s.json["secretMade"], s.json["email"]], [false, false, false, false, true]);
+  // A cookie made up is nothing.
+  const d = browser();
+  d.jar.set("__Secure-lines.setup", `${Math.floor(Date.now() / 1000) + 600}.madeup`);
+  assert.equal((await d.press({ do: "manifest" })).status, 401);
+});
+
+test("with no setup code on Vercel, the code opens nothing, and says what to set", async () => {
+  const o = { ...outside, env: settingsEnv({ ...BASE, LINES_SETUP_CODE: undefined }) };
+  const r = await hostedRoutes({} as never, o).find((x) => x.method === "POST" && x.path === SETUP)!.handler(browser().ask(SETUP, { method: "POST", body: JSON.stringify({ do: "code", code: "" }) }));
+  assert.equal(r.status, 404);
+  assert.match(((await r.json()) as { why: string }).why, /LINES_SETUP_CODE/);
+});
+
+test("the App, by manifest from the page: back to the page's own address, its keys and private key sealed, and no redeploy", async () => {
+  const b = browser();
+  await b.open();
+  const m = await b.press({ do: "manifest" });
+  assert.equal(m.status, 200);
+  const to = new URL(String(m.json["to"]));
+  assert.equal(to.origin + to.pathname, "https://github.com/settings/apps/new");
+  const manifest = m.json["manifest"] as { redirect_url: string; setup_url: string; callback_urls: string[]; public: boolean };
+  assert.deepEqual([manifest.redirect_url, manifest.setup_url, manifest.callback_urls], [`${ADDRESS}${SETUP_ROUTES.made}`, `${ADDRESS}/setup.html`, [`${ADDRESS}/eve/v1/lines/auth/callback/github`]]);
+  // A way back this browser did not begin keeps nothing.
+  const other = browser();
+  await other.open();
+  const stray = await other.call("GET", `${SETUP_ROUTES.made}?code=good&state=${to.searchParams.get("state")}`);
+  assert.deepEqual([stray.status, stray.location], [302, "/setup.html?trouble=state"]);
+  assert.equal(env["LINES_GITHUB_CLIENT_ID"], undefined);
+  // Its own, from GitHub's page, as a browser marks it: from another site.
+  const backed = b.ask(`${SETUP_ROUTES.made}?code=good&state=${to.searchParams.get("state")}`, { headers: { "sec-fetch-site": "cross-site", "sec-fetch-dest": "document" } });
+  const backR = await route("GET", SETUP_ROUTES.made).handler(backed);
+  const back = { status: backR.status, location: backR.headers.get("location") };
+  assert.deepEqual([back.status, back.location], [302, "/setup.html"]);
+  assert.deepEqual([env["LINES_GITHUB_CLIENT_ID"], env["LINES_GITHUB_CLIENT_SECRET"]], ["Iv23setup", "made-up-setup-secret"]);
+  const kept = JSON.stringify((await made.db.query(`select * from "lines_settings"`)).rows) + JSON.stringify((await made.db.query(`select * from "lines_app"`)).rows);
+  assert.doesNotMatch(kept, /made-up-setup-secret|Iv23setup|PRIVATE KEY|MII/);
+  const [app] = (await made.db.query(`select "sealed" from "lines_app"`)).rows as { sealed: string }[];
+  assert.equal(unseal(SECRET, app!.sealed), KEY.trim());
+  assert.deepEqual((await b.state()).json["app"], { slug: "lines-for-dana", installUrl: "https://github.com/apps/lines-for-dana/installations/new" });
+  // GitHub sign-in is on now, with no redeploy.
+  assert.equal(((await b.state()).json["ways"] as { github: boolean }).github, true);
+  // A code GitHub does not know keeps nothing.
+  const c = browser();
+  await c.open();
+  const m2 = new URL(String((await c.press({ do: "manifest" })).json["to"]));
+  assert.equal((await c.call("GET", `${SETUP_ROUTES.made}?code=stale&state=${m2.searchParams.get("state")}`)).location, "/setup.html?trouble=github");
+});
+
+test("the first to sign in from the page, holding the code, is the owner; a second is refused; then it is locked for good", async () => {
+  const dana = browser();
+  await dana.open();
+  assert.equal((await dana.press({ do: "claim" })).status, 401);
+  assert.equal(await dana.signUp("dana@example.com", "Dana"), 200);
+  const eve = browser();
+  await eve.open();
+  assert.equal(await eve.signUp("eve@example.com", "Eve"), 200);
+  const [a, b] = await Promise.all([dana.press({ do: "claim" }), eve.press({ do: "claim" })]);
+  assert.deepEqual([a.status, b.status].sort(), [200, 409]);
+  const owner = a.status === 200 ? dana : eve;
+  const other = a.status === 200 ? eve : dana;
+  // The owner is the owner, with no LINES_ADMINS: in Rules too.
+  const who = await (await routes().find((r) => r.path === ROUTES.who)!.handler(owner.ask(ROUTES.who))).json();
+  assert.equal((who as { role: string }).role, "owner");
+  // The other learns only that it is set up, as anyone now does.
+  assert.deepEqual((await other.state()).json, { locked: true, needsCode: false });
+  // Locked: the code opens nothing now, for anyone, and a visitor learns only that.
+  const late = browser();
+  assert.deepEqual([(await late.open()).status, (await late.state()).json], [410, { locked: true, needsCode: false }]);
+  assert.equal((await other.press({ do: "manifest" })).status, 403);
+  assert.equal((await other.press({ do: "claim" })).status, 409);
+  // The owner goes on, with no code.
+  owner.jar.delete("__Secure-lines.setup");
+  assert.equal((await owner.state()).json["owner"], true);
+});
+
+/** The owner, signed in by a code, with the App made. */
+const anOwner = async () => {
+  const b = browser();
+  await b.open();
+  await b.signUp("dana@example.com", "Dana");
+  await b.press({ do: "claim" });
+  const to = new URL(String((await b.press({ do: "manifest" })).json["to"]));
+  await b.call("GET", `${SETUP_ROUTES.made}?code=good&state=${to.searchParams.get("state")}`);
+  return b;
+};
+
+test("the owner picks the rules repo and the Brief's from the App's own list, and nothing but those", async () => {
+  const b = await anOwner();
+  const list = await b.call("GET", SETUP_ROUTES.repos);
+  assert.deepEqual(list.json["repos"], [{ name: "dana/rules", branch: "trunk" }, { name: "dana/issues", branch: "main" }]);
+  assert.equal((await b.press({ do: "repo", rules: "mallory/elsewhere" })).status, 400);
+  assert.equal((await b.press({ do: "repo", rules: "dana/rules", brief: "dana/issues" })).status, 200);
+  assert.deepEqual([env["LINES_RULES_REPO"], env["LINES_RULES_BRANCH"], env["LINES_REPO"]], ["dana/rules", "trunk", "dana/issues"]);
+  // The App's JWT and token went by the door, and nowhere else.
+  assert.ok(sent.some((s) => s.url === "https://api.github.com/app/installations"));
+});
+
+test("Slack: the prefilled link, the bot token checked and both sealed, the channel from a list, and the owner's claim", async () => {
+  const b = await anOwner();
+  assert.match(String(((await b.state()).json["slack"] as { link: string }).link), /^https:\/\/api\.slack\.com\/apps\?new_app=1&manifest_json=.*lines\.example/);
+  assert.equal((await b.press({ do: "slack-owner" })).status, 409);
+  assert.equal((await b.press({ do: "slack", token: "not a token", secret: "0".repeat(32) })).status, 400);
+  assert.equal((await b.press({ do: "slack", token: BOT, secret: "short" })).status, 400);
+  slackOk = false;
+  assert.equal((await b.press({ do: "slack", token: BOT, secret: "a".repeat(32) })).status, 400);
+  slackOk = true;
+  assert.equal((await b.press({ do: "slack", token: BOT, secret: "a".repeat(32) })).status, 200);
+  assert.deepEqual([env["SLACK_BOT_TOKEN"], env["SLACK_SIGNING_SECRET"]], [BOT, "a".repeat(32)]);
+  assert.doesNotMatch(JSON.stringify((await made.db.query(`select * from "lines_settings"`)).rows), /xoxb|aaaaaaaa/);
+  assert.deepEqual((await b.call("GET", SETUP_ROUTES.channels)).json["channels"], [{ id: "C0BRIEF", name: "brief" }, { id: "C0OTHER", name: "random" }]);
+  assert.equal((await b.press({ do: "channel", id: "C0NOTONE" })).status, 400);
+  assert.equal((await b.press({ do: "channel", id: "C0BRIEF" })).status, 200);
+  assert.equal(env["LINES_BRIEF_CHANNEL"], "brief");
+  // The owner's Slack identity, by the claim the Brief reads.
+  const claim = await b.press({ do: "slack-owner" });
+  assert.match(String(claim.json["code"]), /^\d{6}$/);
+  assert.equal(claim.json["say"], "In your Brief's channel, type @Lines and then this code. It works for 30 minutes.");
+  const kept = JSON.parse(env["LINES_OWNER_CLAIM"] ?? "{}") as { hash: string; until: string };
+  assert.equal(kept.hash, createHash("sha256").update(String(claim.json["code"]), "ascii").digest("base64url"));
+  assert.ok(Date.parse(kept.until) > Date.now() + 29 * 60_000);
+  // The morning Brief, on and off, from the page.
+  assert.deepEqual((await b.state()).json["morning"], { on: false, zone: "UTC" });
+  assert.equal((await b.press({ do: "morning", on: "yes" })).status, 400);
+  assert.equal((await b.press({ do: "morning", on: true })).status, 200);
+  assert.equal(env["LINES_MORNING"], "1");
+  await b.press({ do: "morning", on: false });
+  assert.equal(env["LINES_MORNING"], "");
+});
+
+test("only the owner goes on: one who signed in and is not the owner is refused each step", async () => {
+  await anOwner();
+  const eve = browser();
+  await eve.signUp("eve@example.com", "Eve");
+  for (const what of ["repo", "slack", "channel", "slack-owner", "manifest", "resend"]) assert.equal((await eve.press({ do: what })).status, 403, what);
+  assert.equal((await eve.call("GET", SETUP_ROUTES.repos)).status, 403);
+});
+
+test("a press from another site's page does nothing", async () => {
+  const b = browser();
+  await b.open();
+  const r = await route("POST", SETUP).handler(b.ask(SETUP, { method: "POST", body: JSON.stringify({ do: "manifest" }), headers: { "sec-fetch-site": "cross-site", origin: "https://evil.example" } }, false));
+  const s = await route("POST", SETUP).handler(b.ask(SETUP, { method: "POST", body: JSON.stringify({ do: "code", code: "made-up setup code" }) }, false));
+  assert.deepEqual([r.status, s.status], [403, 403]);
+});
+
+test("Resend's key, pasted with the code, turns the email way on with no redeploy", async () => {
+  const o = { ...outside, env: settingsEnv({ ...BASE, RESEND_API_KEY: undefined, LINES_EMAIL_FROM: undefined }), base: { ...BASE, RESEND_API_KEY: undefined, LINES_EMAIL_FROM: undefined } };
+  const r = (body: unknown, b = browser()) => hostedRoutes({} as never, o).find((x) => x.method === "POST" && x.path === SETUP)!.handler(b.ask(SETUP, { method: "POST", body: JSON.stringify(body) }));
+  const b = browser();
+  const opened = await r({ do: "code", code: "made-up setup code" }, b);
+  for (const c of opened.headers.getSetCookie()) b.jar.set(c.slice(0, c.indexOf("=")), c.slice(c.indexOf("=") + 1).split(";")[0]!);
+  assert.equal((await r({ do: "resend", key: "nope", from: "Lines <a@b.co>" }, b)).status, 400);
+  assert.equal((await r({ do: "resend", key: "re_madeUpKey123", from: "not an address" }, b)).status, 400);
+  assert.equal((await r({ do: "resend", key: "re_madeUpKey123", from: "Lines <sign-in@lines.example>" }, b)).status, 200);
+  assert.deepEqual([o.env["RESEND_API_KEY"], o.env["LINES_EMAIL_FROM"]], ["re_madeUpKey123", "Lines <sign-in@lines.example>"]);
+});
+
+test("before there is an owner, the code alone picks no repo, keeps no Slack, and makes no claim", async () => {
+  const b = browser();
+  await b.open();
+  for (const what of ["repo", "slack", "channel", "slack-owner", "morning"]) assert.equal((await b.press({ do: what })).status, 401, what);
+  assert.equal((await b.call("GET", SETUP_ROUTES.repos)).status, 401);
+  assert.equal((await b.call("GET", SETUP_ROUTES.channels)).status, 401);
+});
+
+test("the owner's lists are not read from another site's page", async () => {
+  const b = await anOwner();
+  for (const path of [SETUP_ROUTES.repos, SETUP_ROUTES.channels, SETUP]) {
+    const r = await route("GET", path).handler(b.ask(path, { headers: { "sec-fetch-site": "cross-site" } }));
+    assert.equal(r.status, 403, path);
+  }
+});

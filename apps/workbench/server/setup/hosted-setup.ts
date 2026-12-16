@@ -1,0 +1,324 @@
+// The setup page's routes, by Nate's order of Dec 16, Phase D: "a stranger installs Lines from the README with one Deploy button
+// and one setup page in the app. No terminal. No hand-run SQL. No second deploy."
+//
+// D3: it asks for LINES_SETUP_CODE first, and it locks for good once an owner exists: then the code opens nothing, and only the owner
+// goes on. Every route here is made with one guard, setupGuard, and every call outside goes by the one `send` it is handed, outside.ts's
+// door in agents/brief.
+// D4: the first person to sign in from the page, by any way that is on, holding the code's cookie, becomes the owner. The GitHub App is
+// made by manifest from the page, its keys kept sealed, and installed on the rules repo from the page.
+// D5: the Slack app is made from the runs lane's prefilled link; its bot token and signing secret are pasted and kept sealed; the
+// repo and the channel are picked from lists.
+//
+// It imports nothing that is not node's own.
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+
+import { appJwt, appKeyOf, seal, unseal } from "../app-token.ts";
+import { answer, bodyOf, no, type Route } from "../hosted.ts";
+import { loadSettings, saveFirst, saveSetting, type Saved, secretIsMade, type SettingsPool } from "../settings.ts";
+import { account, addressOf, AT, atHome, codeCounted, type Env, fromAnother, fromHere, kept, keeps, type Outside, waysOn } from "../sign-in.ts";
+import { manifestFor } from "./manifest.ts";
+
+export const SETUP = `${AT}/setup`;
+export const SETUP_ROUTES = { state: SETUP, made: `${SETUP}/made`, repos: `${SETUP}/repos`, channels: `${SETUP}/channels` } as const;
+/** The page, and where GitHub comes back to once the App is installed. */
+export const SETUP_PAGE = "/setup.html";
+
+/** The code's cookie, for 30 minutes: when it ends, and a keyed mark of that, so no one makes one up. */
+const OPEN = "lines.setup";
+const OPEN_SECONDS = 30 * 60;
+/** The manifest's state, for the 10 minutes a person may take at GitHub. */
+const STATE = "lines.setup-state";
+/** At most 5 tries of the code from one network in 10 minutes, counted as codes are. */
+const TRIES = 5;
+
+const GITHUB_API = "https://api.github.com";
+const GITHUB_HEADERS = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "lines-setup" };
+
+export type SetupKit = {
+  readonly pool: () => SettingsPool;
+  /** The Env as Vercel has it, under the saved settings: what saving and the made secret are read against. */
+  readonly base: Env;
+  /** Every call outside goes by this: outside.ts's door, in agents/brief. */
+  readonly send: typeof fetch;
+  /** The runs lane's prefilled Slack app link, for this Lines' own address. */
+  readonly slackLink?: ((address: string) => string) | undefined;
+  readonly now?: () => number;
+};
+
+const WORDS = {
+  locked: "This Lines is set up. Its owner signs in, and goes on from Rules.",
+  noCode: "This Lines has no setup code. Its owner sets LINES_SETUP_CODE on Vercel, with the project's other variables.",
+  wrongCode: "That is not this Lines' setup code. Check it, and try again.",
+  tooMany: "That is 5 tries in 10 minutes from this network. Wait a while, and try again.",
+  codeFirst: "Give the setup code first.",
+  ownerOnly: "Only this Lines' owner goes on from here.",
+  hasOwner: "This Lines has an owner already. Nothing changed.",
+  signInFirst: "Sign in first, by any way that is on, and then press this again.",
+  noDatabase: "This Lines could not reach its database. Look again before you press again.",
+  notAPress: "That is not a press Lines knows. Nothing changed.",
+  github: "GitHub could not do that just now. Nothing was kept. Try again.",
+  slack: "Slack did not take that bot token. Check it, from the app's OAuth & Permissions page, and paste it again.",
+} as const;
+
+/** A keyed mark, with the secret: for the code's cookie, and to compare the code without saying how near a guess came. */
+const mark = (secret: string, what: string) => createHmac("sha256", secret).update(what).digest("base64url");
+/** Equal, compared in constant time; one of another length is not equal, and says nothing more. */
+const same = (a: string, b: string) => {
+  const [x, y] = [Buffer.from(a), Buffer.from(b)];
+  return x.length === y.length && timingSafeEqual(x, y);
+};
+
+export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
+  const { pool, base, send, now = Date.now } = kit;
+  const env = () => outside.env;
+  const secret = () => env()["BETTER_AUTH_SECRET"] ?? "";
+  const locked = () => Boolean(env()["LINES_OWNER_ACCOUNT"]);
+  const isOpen = (request: Request): boolean => {
+    const [until, m] = (kept(request.headers, OPEN) ?? "").split(".");
+    return Boolean(until && m && Number(until) > now() / 1000 && same(m, mark(secret(), `setup:${until}`)));
+  };
+
+  type Who = { open: boolean; owner: boolean; signedIn: Awaited<ReturnType<typeof account>> };
+  /**
+   * The one guard. Every route here is made with it. "code": anyone, while there is no owner. "open": the code given, while there is
+   * no owner, or the owner. "owner": the owner alone. A press must come from this page, as every press in Lines must.
+   */
+  const setupGuard = (need: "any" | "code" | "open" | "owner", route: (request: Request, who: Who) => Promise<Response>, { fromGitHub = false, lockedSays = WORDS.locked as string } = {}) => async (request: Request): Promise<Response> => {
+    const address = addressOf(env());
+    if (!address || !atHome(request, address)) return no(404, WORDS.locked);
+    // GitHub sends the browser back from its own page, so that one way back comes from another site: a GET, and its state
+    // cookie, which this browser alone holds, says it began here.
+    const crossOk = fromGitHub && request.method === "GET";
+    if ((fromAnother(request) && !crossOk) || (request.method !== "GET" && !fromHere(request, env()))) return no(403, "That did not come from this page.");
+    try {
+      await loadSettings(pool(), base);
+    } catch {
+      return no(503, WORDS.noDatabase);
+    }
+    const signedIn = await account(request, outside);
+    const who: Who = { open: isOpen(request), owner: signedIn?.role === "owner", signedIn };
+    if (need === "owner" && !who.owner) return no(locked() ? 403 : 401, WORDS.ownerOnly);
+    if (need === "open" && !who.owner && (locked() || !who.open)) return no(locked() ? (lockedSays === WORDS.hasOwner ? 409 : 403) : 401, locked() ? lockedSays : WORDS.codeFirst);
+    if (need === "code" && locked() && !who.owner) return no(410, WORDS.locked);
+    const got = await route(request, who);
+    got.headers.set("cache-control", "no-store");
+    return got;
+  };
+
+  /** What the page shows. A visitor, once there is an owner, learns only that. Before, without the code, only that it is asked. */
+  const state = setupGuard("any", async (_request, who) => {
+    const e = env();
+    const address = addressOf(e) ?? "";
+    // Once there is an owner, anyone else learns only that, whatever cookie they hold; before, without the code, only that it is asked.
+    if (!who.owner && (locked() || !who.open)) return answer(200, { locked: locked(), needsCode: !locked() });
+    const app = (() => {
+      try {
+        const a = JSON.parse(e["LINES_GITHUB_APP"] ?? "null") as { slug?: unknown; installUrl?: unknown } | null;
+        return a && typeof a.slug === "string" && typeof a.installUrl === "string" ? { slug: a.slug, installUrl: a.installUrl } : null;
+      } catch {
+        return null;
+      }
+    })();
+    return answer(200, {
+      locked: locked(),
+      needsCode: false,
+      owner: who.owner,
+      signedIn: who.signedIn ? { name: who.signedIn.name, role: who.signedIn.role } : null,
+      ways: waysOn(outside),
+      secretMade: secretIsMade(base),
+      email: Boolean(e["RESEND_API_KEY"] && e["LINES_EMAIL_FROM"]),
+      app: app ?? (e["LINES_GITHUB_CLIENT_ID"] ? { slug: null, installUrl: null } : null),
+      repos: { rules: e["LINES_RULES_REPO"] ?? null, brief: e["LINES_REPO"] ?? null },
+      slack: { link: kit.slackLink && address ? kit.slackLink(address) : null, token: Boolean(e["SLACK_BOT_TOKEN"]), secret: Boolean(e["SLACK_SIGNING_SECRET"]), channel: e["LINES_BRIEF_CHANNEL"] ?? null },
+      slackOwner: Boolean(e["LINES_OWNER"]),
+      // The morning Brief, and the time zone its 8 o'clock is in: a Vercel variable, since eve fixes a schedule's zone at build.
+      morning: { on: e["LINES_MORNING"] === "1", zone: e["LINES_ZONE"] || "UTC" },
+    });
+  });
+
+  /** The setup code: compared in constant time, 5 tries from one network in 10 minutes. It opens the rest for 30 minutes. */
+  const code = async (request: Request): Promise<Response> => {
+    const b = await bodyOf(request);
+    const want = env()["LINES_SETUP_CODE"] ?? "";
+    if (!want) return no(404, WORDS.noCode);
+    const network = request.headers.get("x-vercel-forwarded-for") ?? request.headers.get("x-forwarded-for") ?? "";
+    if (!(await codeCounted(pool, secret(), network, { what: "lines setup", most: TRIES }))) return no(429, WORDS.tooMany);
+    const given = typeof b?.["code"] === "string" ? b["code"].trim() : "";
+    if (!same(mark(secret(), `code:${given}`), mark(secret(), `code:${want}`))) return no(400, WORDS.wrongCode);
+    const until = Math.floor(now() / 1000) + OPEN_SECONDS;
+    const opened = answer(200, { open: true });
+    opened.headers.append("set-cookie", keeps(OPEN, `${until}.${mark(secret(), `setup:${until}`)}`, OPEN_SECONDS, addressOf(env()) ?? ""));
+    return opened;
+  };
+
+  /** Resend's key and the address codes come from, so an email-only owner needs no redeploy: agreed with the runs lane. */
+  const resend = async (b: Record<string, unknown> | null): Promise<Response> => {
+    const key = typeof b?.["key"] === "string" ? b["key"].trim() : "";
+    const from = typeof b?.["from"] === "string" ? b["from"].trim() : "";
+    if (!/^re_[A-Za-z0-9_]{8,200}$/.test(key)) return no(400, "That is not a Resend API key: it begins re_. Nothing was kept.");
+    if (!/^(?:[^<>@\n]{1,80} <)?[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+>?$/.test(from) || from.includes("<") !== from.endsWith(">")) return no(400, "The address codes come from is an email address, such as Lines <sign-in@example.com>. Nothing was kept.");
+    await saveSetting(pool(), base, "RESEND_API_KEY", key);
+    await saveSetting(pool(), base, "LINES_EMAIL_FROM", from);
+    return answer(200, { kept: true });
+  };
+
+  /** What the page posts to GitHub to make the App: its manifest, and a state this browser alone holds. */
+  const manifest = (b: Record<string, unknown> | null): Response => {
+    const address = addressOf(env()) ?? "";
+    const org = typeof b?.["org"] === "string" && /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/.test(b["org"]) ? b["org"] : null;
+    const state = randomBytes(24).toString("base64url").replace(/[^A-Za-z0-9]/g, "").slice(0, 32);
+    const made = answer(200, {
+      to: `https://github.com/${org ? `organizations/${org}/` : ""}settings/apps/new?state=${state}`,
+      manifest: manifestFor({ origin: address, owner: org ?? "this Lines", via: env()["LINES_RULES_VIA"] === "pr" ? "pr" : "commit", port: 0, back: address + SETUP_ROUTES.made, installed: address + SETUP_PAGE }),
+    });
+    made.headers.append("set-cookie", keeps(STATE, state, 10 * 60, address));
+    return made;
+  };
+
+  /** The first to sign in from the page, holding the code, becomes the owner, by a single insert: a second is refused. */
+  const claim = async (who: Who): Promise<Response> => {
+    if (!who.signedIn) return no(401, WORDS.signInFirst);
+    if (!(await saveFirst(pool(), base, "LINES_OWNER_ACCOUNT", who.signedIn.handle))) return no(409, WORDS.hasOwner);
+    return answer(200, { owner: true });
+  };
+
+  /** The repos the App is installed on, each with its default branch. */
+  const reposOf = async (): Promise<{ name: string; branch: string }[] | null> => {
+    const key = await appKey();
+    const clientId = env()["LINES_GITHUB_CLIENT_ID"];
+    if (!key || !clientId) return null;
+    const jwt = { ...GITHUB_HEADERS, authorization: `Bearer ${appJwt(clientId, key, now())}` };
+    const found = await send(`${GITHUB_API}/app/installations`, { headers: jwt });
+    if (!found.ok) return null;
+    const all: { name: string; branch: string }[] = [];
+    for (const i of ((await found.json()) as { id?: unknown }[]).slice(0, 10)) {
+      if (typeof i.id !== "number") continue;
+      const t = await send(`${GITHUB_API}/app/installations/${i.id}/access_tokens`, { method: "POST", headers: { ...jwt, "content-type": "application/json" }, body: "{}" });
+      const { token } = (t.ok ? await t.json() : {}) as { token?: unknown };
+      if (typeof token !== "string") continue;
+      const r = await send(`${GITHUB_API}/installation/repositories?per_page=100`, { headers: { ...GITHUB_HEADERS, authorization: `Bearer ${token}` } });
+      const { repositories = [] } = (r.ok ? await r.json() : {}) as { repositories?: { full_name?: unknown; default_branch?: unknown }[] };
+      for (const x of repositories) if (typeof x.full_name === "string") all.push({ name: x.full_name, branch: typeof x.default_branch === "string" ? x.default_branch : "main" });
+    }
+    return all;
+  };
+  /** The App's key, unsealed, as C6 keeps it. */
+  const appKey = async (): Promise<string | null> => {
+    const [row] = (await pool().query(`select "sealed" from "lines_app" where "id" = 'app'`)).rows;
+    return typeof row?.["sealed"] === "string" ? unseal(secret(), row["sealed"]) : null;
+  };
+
+  /** The channels the bot is in, or may see, to pick the Brief's. */
+  const channelsOf = async (): Promise<{ id: string; name: string }[] | null> => {
+    const token = env()["SLACK_BOT_TOKEN"];
+    if (!token) return null;
+    const r = await send(`https://slack.com/api/conversations.list?${new URLSearchParams({ types: "public_channel,private_channel", exclude_archived: "true", limit: "200" })}`, { headers: { authorization: `Bearer ${token}` } });
+    const b = (r.ok ? await r.json() : {}) as { ok?: unknown; channels?: { id?: unknown; name?: unknown }[] };
+    if (b.ok !== true) return null;
+    return (b.channels ?? []).flatMap((c) => (typeof c.id === "string" && typeof c.name === "string" ? [{ id: c.id, name: c.name }] : []));
+  };
+
+  const press = async (request: Request): Promise<Response> => {
+    const b = await bodyOf(request);
+    const what = b?.["do"];
+    if (what === "code") return setupGuard("code", (r) => code(r))(new Request(request.url, { method: "POST", headers: request.headers, body: JSON.stringify(b) }));
+    const as: Record<string, "open" | "owner"> = { resend: "open", manifest: "open", claim: "open", repo: "owner", slack: "owner", channel: "owner", "slack-owner": "owner", morning: "owner" };
+    const need = typeof what === "string" ? as[what] : undefined;
+    if (!need) return no(400, WORDS.notAPress);
+    return setupGuard(need, async (_r, who) => {
+      try {
+        if (what === "resend") return await resend(b);
+        if (what === "manifest") return manifest(b);
+        if (what === "claim") return await claim(who);
+        if (what === "repo") {
+          const repos = await reposOf();
+          if (!repos) return no(502, WORDS.github);
+          const rules = repos.find((x) => x.name === b?.["rules"]);
+          const brief = b?.["brief"] === undefined ? rules : repos.find((x) => x.name === b?.["brief"]);
+          if (!rules || !brief) return no(400, "Pick a repo the App is installed on. Nothing was kept.");
+          await saveSetting(pool(), base, "LINES_RULES_REPO", rules.name);
+          await saveSetting(pool(), base, "LINES_RULES_BRANCH", rules.branch);
+          await saveSetting(pool(), base, "LINES_REPO", brief.name);
+          return answer(200, { kept: true });
+        }
+        if (what === "slack") {
+          const token = typeof b?.["token"] === "string" ? b["token"].trim() : "";
+          const signing = typeof b?.["secret"] === "string" ? b["secret"].trim() : "";
+          if (!/^xoxb-[A-Za-z0-9-]{10,250}$/.test(token)) return no(400, "That is not a bot token: it begins xoxb-. Nothing was kept.");
+          if (!/^[a-f0-9]{32}$/.test(signing)) return no(400, "That is not a signing secret: Slack's are 32 letters and digits, on the app's Basic Information page. Nothing was kept.");
+          const t = await send("https://slack.com/api/auth.test", { method: "POST", headers: { authorization: `Bearer ${token}` } });
+          const ok = t.ok && ((await t.json()) as { ok?: unknown }).ok === true;
+          if (!ok) return no(400, WORDS.slack);
+          await saveSetting(pool(), base, "SLACK_BOT_TOKEN", token);
+          await saveSetting(pool(), base, "SLACK_SIGNING_SECRET", signing);
+          return answer(200, { kept: true });
+        }
+        if (what === "channel") {
+          const channels = await channelsOf();
+          const picked = channels?.find((c) => c.id === b?.["id"]);
+          if (!picked) return no(400, "Pick a channel the Brief's bot can see. Nothing was kept.");
+          await saveSetting(pool(), base, "LINES_BRIEF_CHANNEL", picked.name);
+          return answer(200, { kept: true });
+        }
+        if (what === "morning") {
+          if (typeof b?.["on"] !== "boolean") return no(400, WORDS.notAPress);
+          await saveSetting(pool(), base, "LINES_MORNING", b["on"] ? "1" : "");
+          return answer(200, { kept: true });
+        }
+        if (what === "slack-owner") {
+          // The owner's Slack identity, by a claim the runs lane's Brief reads, agreed Dec 16: a 6-digit code, kept as the base64url
+          // SHA-256 of its digits, for 30 minutes. The owner types @Lines and the code in the Brief's channel, and the Brief keeps
+          // who typed it as LINES_OWNER. Three wrong tries end it, and the page makes a new one.
+          if (env()["LINES_OWNER"]) return no(409, "The Brief knows its owner in Slack already. Nothing changed.");
+          if (!env()["SLACK_BOT_TOKEN"] || !env()["LINES_BRIEF_CHANNEL"]) return no(409, "Connect Slack and pick the Brief's channel first.");
+          const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+          const hash = createHash("sha256").update(code, "ascii").digest("base64url");
+          await saveSetting(pool(), base, "LINES_OWNER_CLAIM", JSON.stringify({ hash, until: new Date(now() + 30 * 60_000).toISOString() }));
+          return answer(200, { code, say: "In your Brief's channel, type @Lines and then this code. It works for 30 minutes." });
+        }
+        return no(400, WORDS.notAPress);
+      } catch {
+        return no(503, WORDS.noDatabase);
+      }
+    }, what === "claim" ? { lockedSays: WORDS.hasOwner } : {})(request);
+  };
+
+  /** Where GitHub sends the browser with the code that makes the App: its keys, the private key too, kept sealed. */
+  const made = setupGuard("open", async (request) => {
+    const address = addressOf(env()) ?? "";
+    const q = new URL(request.url).searchParams;
+    const state = kept(request.headers, STATE);
+    const back = (why: string | null) => {
+      const r = new Response(null, { status: 302, headers: { location: `${SETUP_PAGE}${why ? `?trouble=${why}` : ""}`, "cache-control": "no-store" } });
+      r.headers.append("set-cookie", keeps(STATE, "", 0, address));
+      return r;
+    };
+    if (!state || q.get("state") !== state || !/^[A-Za-z0-9_-]{1,100}$/.test(q.get("code") ?? "")) return back("state");
+    const got = await send(`${GITHUB_API}/app-manifests/${q.get("code")}/conversions`, { method: "POST", headers: GITHUB_HEADERS, redirect: "error" });
+    if (got.status !== 201) return back("github");
+    const app = (await got.json().catch(() => null)) as { slug?: unknown; html_url?: unknown; client_id?: unknown; client_secret?: unknown; pem?: unknown } | null;
+    const key = appKeyOf(app?.pem);
+    if (!app || typeof app.slug !== "string" || typeof app.html_url !== "string" || !/^https:\/\/github\.com\//.test(app.html_url) || typeof app.client_id !== "string" || typeof app.client_secret !== "string" || !key) return back("github");
+    await pool().query(`insert into "lines_app" ("id", "sealed", "kept_at") values ('app', $1, now()) on conflict ("id") do update set "sealed" = excluded."sealed", "kept_at" = excluded."kept_at"`, [seal(secret(), key)]);
+    const keep: [Saved, string][] = [["LINES_GITHUB_CLIENT_ID", app.client_id], ["LINES_GITHUB_CLIENT_SECRET", app.client_secret], ["LINES_GITHUB_APP", JSON.stringify({ slug: app.slug, installUrl: `${app.html_url}/installations/new` })]];
+    for (const [name, value] of keep) await saveSetting(pool(), base, name, value);
+    return back(null);
+  }, { fromGitHub: true });
+
+  const repos = setupGuard("owner", async () => {
+    const r = await reposOf().catch(() => null);
+    return r ? answer(200, { repos: r }) : no(502, WORDS.github);
+  });
+  const channels = setupGuard("owner", async () => {
+    const c = await channelsOf().catch(() => null);
+    return c ? answer(200, { channels: c }) : no(502, "Slack did not list the channels. Check that the bot token is kept, and the app is installed.");
+  });
+
+  return [
+    { method: "GET", path: SETUP_ROUTES.state, handler: state },
+    { method: "POST", path: SETUP_ROUTES.state, handler: press },
+    { method: "GET", path: SETUP_ROUTES.made, handler: made },
+    { method: "GET", path: SETUP_ROUTES.repos, handler: repos },
+    { method: "GET", path: SETUP_ROUTES.channels, handler: channels },
+  ];
+}

@@ -34,3 +34,6 @@ export const createDecipheriv = notInTheWalk("createDecipheriv");
 export const createPrivateKey = notInTheWalk("createPrivateKey");
 export const hkdfSync = notInTheWalk("hkdfSync");
 export const sign = notInTheWalk("sign");
+// And server/setup/hosted-setup.ts, the setup page's routes: the walk never sets up.
+export const randomInt = notInTheWalk("randomInt");
+export const timingSafeEqual = notInTheWalk("timingSafeEqual");

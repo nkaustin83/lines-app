@@ -1,6 +1,6 @@
 import { defineSchedule } from "eve/schedules";
 
-import { briefChannel, slackFetch } from "../lib/outside";
+import { briefChannel, linesEnvFresh, slackFetch } from "../lib/outside";
 import { morningSaid, postBrief } from "../lib/post";
 import { zone } from "../lib/where";
 
@@ -12,13 +12,15 @@ export default defineSchedule({
   cron: "0 8 * * 1-5",
   timezone: zone(),
   async run() {
+    // What the setup page kept, read first, Phase D: a Vercel variable that is set still wins.
+    const env = await linesEnvFresh();
     // Off until the admin sets LINES_MORNING to 1.
-    if (process.env.LINES_SPIKE !== "1" && process.env.LINES_MORNING !== "1") {
+    if (env.LINES_SPIKE !== "1" && env.LINES_MORNING !== "1") {
       console.log("The morning Brief is off. Set LINES_MORNING to 1 to turn it on.");
       return;
     }
-    const channel = briefChannel();
-    const botToken = process.env.SLACK_BOT_TOKEN;
+    const channel = briefChannel(env);
+    const botToken = env.SLACK_BOT_TOKEN;
     if (channel === null || !botToken) throw new Error("Set LINES_BRIEF_CHANNEL to a channel's id, and SLACK_BOT_TOKEN.");
     const { callSlackApi } = await import("eve/channels/slack");
     const held = await postBrief(({ text, blocks }) =>

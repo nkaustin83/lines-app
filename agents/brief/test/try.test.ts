@@ -50,8 +50,12 @@ function reach(from: string, seen = new Map<string, string>(), outside = new Map
   seen.set(from, text);
   for (const m of text.matchAll(/(?:import|export)\s+(?:type\s+)?([^;"']*?)\s*from\s+"([^"]+)"|import\(\s*"([^"]+)"\s*\)|import\s+"([^"]+)"/g)) {
     const name = (m[2] ?? m[3] ?? m[4])!;
-    if (!name.startsWith(".")) outside.set(name, [...(outside.get(name) ?? []), m[1] ?? "*"]);
-    else if (!name.endsWith(".json")) reach(new URL(name.endsWith(".ts") ? name : `${name}.ts`, new URL(from, AGENT)).href.slice(AGENT.href.length), seen, outside);
+    // A file's data, such as a rule's JSON, holds no code: not followed, as before.
+    if (name.startsWith(".") && name.endsWith(".json")) continue;
+    const at = name.startsWith(".") ? new URL(name.endsWith(".ts") ? name : `${name}.ts`, new URL(from, AGENT)).href : null;
+    // A package, or code outside this folder, such as the workbench's server: named as it is imported, and not followed.
+    if (at === null || !at.startsWith(AGENT.href)) outside.set(name, [...(outside.get(name) ?? []), m[1] ?? "*"]);
+    else reach(at.slice(AGENT.href.length), seen, outside);
   }
   return { seen, outside };
 }

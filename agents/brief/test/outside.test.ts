@@ -210,7 +210,25 @@ test("the workbench reaches the one repo its rules are in, and reads the Brief's
     for (const VERCEL_ENV of ["preview", undefined]) assert.equal(await ask(method, url, { env: { VERCEL_ENV } }), false, `${VERCEL_ENV} ${url}`);
     assert.equal(await ask(method, url, { env: { VERCEL_ENV: "production", LINES_SPIKE: "1" } }), false);
   }
-  for (const [method, url] of rules) assert.equal(await ask(method, url, { place: null }), false, "no repo set");
+  for (const [method, url] of rules.filter(([, url]) => !url.endsWith("/access_tokens"))) assert.equal(await ask(method, url, { place: null }), false, "no repo set");
+  // The App's own calls, which the setup page makes before any repo is set, Phase D. In production alone.
+  const slack = "https://slack.com/api";
+  const setup = [
+    ["POST", `${api}/app/installations/123456/access_tokens`], ["POST", `${api}/app-manifests/a1b2c3d4e5/conversions`], ["GET", `${api}/app/installations`], ["GET", `${api}/app/installations?per_page=100`],
+    ["GET", `${api}/installation/repositories`], ["GET", `${api}/installation/repositories?per_page=100&page=2`], ["POST", `${slack}/auth.test`],
+    ["GET", `${slack}/conversations.list?types=public_channel%2Cprivate_channel&exclude_archived=true&limit=200`], ["GET", `${slack}/conversations.list?types=public_channel%2Cprivate_channel&exclude_archived=true&limit=200&cursor=dGVhbTpDMDYxRkE1UEI%3D`],
+  ] as const;
+  for (const [method, url] of setup) {
+    for (const where of [{}, { place: null }, { issues: null }]) assert.equal(await ask(method, url, where), true, `${method} ${url}`);
+    for (const VERCEL_ENV of ["preview", undefined]) assert.equal(await ask(method, url, { env: { VERCEL_ENV } }), false, `${VERCEL_ENV} ${url}`);
+  }
+  // And their neighbours: another method, another path, a query, another host, and Slack's other methods.
+  for (const [method, url] of [
+    ["GET", `${api}/app-manifests/a1b2c3d4e5/conversions`], ["POST", `${api}/app-manifests/a1b2/c3/conversions`], ["POST", `${api}/app-manifests/a1b2c3d4e5/conversions?x=1`], ["DELETE", `${api}/app/installations`], ["GET", `${api}/app/installations?per_page=100&x=1`],
+    ["GET", `${api}/app/installations/123456`], ["POST", `${api}/installation/repositories`], ["GET", `${api}/installation/repositories?visibility=all`], ["GET", `${api}/user/installations`],
+    ["GET", `${slack}/auth.test`], ["POST", `${slack}/conversations.list?types=public_channel%2Cprivate_channel&exclude_archived=true&limit=200`], ["GET", `${slack}/conversations.list`],
+    ["GET", `${slack}/conversations.history?channel=C0OTHER`], ["POST", `${slack}/chat.postMessage`], ["GET", `${slack}/users.list`], ["POST", "https://slack.com.evil.example/api/auth.test"], ["POST", "http://slack.com/api/auth.test"],
+  ] as const) assert.equal(await ask(method, url), false, `${method} ${url}`);
   for (const [method, url] of read) assert.equal(await ask(method, url, { issues: null }), false, "no issues to read");
   assert.equal(await ask("GET", `${api}/repos/null`, { issues: null }), false, "nor a repo by the name of none");
   for (const method of ["POST", "PATCH", "DELETE"]) for (const [, url] of read) assert.equal(await ask(method, url), false, `${method} ${url}`);
@@ -220,14 +238,20 @@ test("the workbench reaches the one repo its rules are in, and reads the Brief's
     ["GET", `${api}/repos/made-up/other/installation`], ["GET", `${api}/repos/made-up/sandbox/installation`], ["POST", `${repo}/installation`], ["DELETE", `${repo}/installation`],
     ["GET", `${api}/app/installations/123456/access_tokens`], ["PUT", `${api}/app/installations/123456/access_tokens`], ["POST", `${api}/app/installations/abc/access_tokens`], ["POST", `${api}/app/installations/123456`], ["DELETE", `${api}/app/installations/123456`],
     ["POST", `${api}/app/installations/123456/access_tokens/extra`], ["POST", `${api}/app/installations/123456/access_tokens?repositories=other`], ["POST", "https://api.github.com.evil.example/app/installations/123456/access_tokens"], ["POST", "http://api.github.com/app/installations/123456/access_tokens"],
-    ["GET", `${api}/app/installations`], ["GET", `${api}/app`], ["POST", `${api}/installation/token`]] as const) assert.equal(await ask(method, url), false, `${method} ${url}`);
+    ["GET", `${api}/app`], ["POST", `${api}/installation/token`]] as const) assert.equal(await ask(method, url), false, `${method} ${url}`);
 });
 
 test("nothing in the agent goes around the door", () => {
   const files = readdirSync(AGENT, { recursive: true, encoding: "utf8" }).map((f) => f.replace(/\\/g, "/")).filter((f) => f.endsWith(".ts") && f !== "lib/outside.ts");
   assert.ok(files.length > 8, "the agent's files were found");
   for (const file of files) {
-    const text = readFileSync(new URL(file, AGENT), "utf8").replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
+    let text = readFileSync(new URL(file, AGENT), "utf8").replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
+    // One link a person opens, never a call: Slack's page that makes the app from its manifest, D5. That file, that link, once.
+    if (file === "lib/slack-link.ts") {
+      const link = "`https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify(slackManifest(address)))}`";
+      assert.equal(text.split(link).length, 2, "the link, once");
+      text = text.replace(link, "");
+    }
     assert.doesNotMatch(text, /(?<![.\w])fetch\(|api\.github\.com|slack\.com|SLACK_API_BASE_URL|GITHUB_TOKEN|GITHUB_SANDBOX_TOKEN|GITHUB_API_BASE_URL|octokit|node:https?\b|response_?url/i, file);
     for (const call of text.matchAll(/\b(?:callSlackApi|slackChannel)\(\{/g)) {
       assert.match(text.slice(call.index, call.index + 400), /api: \{ fetch: slackFetch\(\) \}/, `${file} calls Slack around the door`);

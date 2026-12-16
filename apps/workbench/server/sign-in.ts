@@ -26,6 +26,8 @@ export const ROUTES = { in: `${AT}/sign-in`, back: `${AT}/auth/callback/github`,
 const BETTER_AUTH = `${AT}/auth`;
 /** Where an admin's page is. */
 const HOME = "/admin.html";
+/** The setup page, Phase D: a sign-in begun there comes back there, so the first may claim the owner at once. No other page. */
+const SETUP_HOME = "/setup.html";
 /** Where one who has just signed in is put: in Rules, where the bar says who they are. */
 const IN = "/admin.html?layout=canvas";
 /** And the one for someone turned away, by Nate's pick, Dec 11: Lines' own look, and the GitHub account they came as. */
@@ -127,10 +129,10 @@ export function signerOf(person: Person): string | null {
 }
 
 /** One cookie of ours, as the browser sent it, whichever way its name is written. */
-const kept = (headers: { get(name: string): string | null } | null | undefined, name: string): string | null =>
+export const kept = (headers: { get(name: string): string | null } | null | undefined, name: string): string | null =>
   new RegExp(`(?:^|;\\s*)(?:__Secure-)?${name.replace(".", "\\.")}=([^;]*)`).exec(headers?.get("cookie") ?? "")?.[1] ?? null;
 /** And one to set. No seconds takes it away. */
-const keeps = (name: string, value: string, seconds: number, address: string): string => {
+export const keeps = (name: string, value: string, seconds: number, address: string): string => {
   const secure = address.startsWith("https:");
   return `${secure ? "__Secure-" : ""}${name}=${value}; Max-Age=${seconds}; Path=/; HttpOnly${secure ? "; Secure" : ""}; SameSite=Lax`;
 };
@@ -244,7 +246,8 @@ export function signInOptions<D, P = never>(env: Env, database: D, kit: SignInKi
         overrideUserInfoOnSignIn: true,
         // Better Auth wants an email address of everyone, and Lines has no use for one. So it is given GitHub's own address for
         // that account's number, which reaches no one, and no person's real one is kept.
-        mapProfileToUser: (profile: { login: string; id: number | string; name?: string | null }) => ({ name: (profile.name || profile.login || "").slice(0, 80), login: profile.login, githubId: String(profile.id), email: `${profile.id}@users.noreply.github.com` }),
+        // Nor their picture's address: Lines shows no one's picture, so it keeps none, as for Google.
+        mapProfileToUser: (profile: { login: string; id: number | string; name?: string | null }) => ({ name: (profile.name || profile.login || "").slice(0, 80), login: profile.login, githubId: String(profile.id), email: `${profile.id}@users.noreply.github.com`, image: undefined }),
       } } : {}),
     },
     user: {
@@ -287,6 +290,13 @@ export function signInOptions<D, P = never>(env: Env, database: D, kit: SignInKi
     // signerOf, holds their name, and a link never changes it. In 1.7.30 a link's update is the one with no address in it
     // (oauth2/link-account.mjs, applyUpdateUserInfoOnLink); a sign-in's always has one.
     databaseHooks: {
+      // Google's ID token holds a person's name, address, Google number, and picture, and Lines needs it only while they sign in.
+      // 1.7.30 keeps it as Google sent it, unsealed (oauth2/link-account.mjs), so it is never kept: every account row is written
+      // with none. 1.7.30 lays what a hook gives over the row it writes (db/with-hooks.mjs).
+      account: {
+        create: { before: async (row: Record<string, unknown>) => ({ data: { ...row, idToken: null } }) },
+        update: { before: async (row: Record<string, unknown>) => ("idToken" in row ? { data: { ...row, idToken: null } } : undefined) },
+      },
       user: {
         update: {
           before: async (data: Record<string, unknown>) => {
@@ -308,7 +318,14 @@ export function signInOptions<D, P = never>(env: Env, database: D, kit: SignInKi
       // made-up one, so it never matches theirs. A link writes their GitHub login and number on their row.
       accountLinking: { enabled: true, disableImplicitLinking: true, allowDifferentEmails: true, updateUserInfoOnLink: true, allowUnlinkingAll: true },
     },
-    verification: { modelName: "lines_verification" },
+    verification: {
+      modelName: "lines_verification",
+      // A waiting code's row is named "sign-in-otp-<address>" (plugins/email-otp/utils.mjs), kept plain unless told. So it is kept
+      // as a keyed hash: no address is kept while a code waits, nor after. Keyed with the secret, as the code count is, since an
+      // unkeyed hash of an address can be matched against a list of addresses. 1.7.30's own option, verification.storeIdentifier,
+      // for that prefix alone: the other rows, a sign-in's state among them, are as they were.
+      storeIdentifier: { default: "plain" as const, overrides: { "sign-in-otp-": { hash: async (identifier: string) => createHmac("sha256", secret).update(`lines verification:${identifier}`).digest("base64url") } } },
+    },
     // Ten tries a minute from one place, counted in the database, so every copy of the server counts the same. A code is asked
     // for at most 3 times in 10 minutes from one network, by the plugin's own rule (CODES above), and checked at most 10 times a
     // minute: each code has its own 3 wrong tries. The 3 for one address are counted by codeCounted, beside these.
@@ -351,7 +368,7 @@ export type Outside = {
 };
 export type CodePool = { query(sql: string, values?: unknown[]): Promise<{ rows: Record<string, unknown>[] }> };
 /** Better Auth, when it can be had. With no database there is no sign-in, and the rest of Lines goes on. */
-function authOf({ auth }: Outside): Auth | null {
+export function authOf({ auth }: Outside): Auth | null {
   try {
     return auth();
   } catch {
@@ -363,7 +380,7 @@ function authOf({ auth }: Outside): Auth | null {
  * The request came to this Lines' own address. Vercel keeps every past deployment, each with the admins it was made with, at
  * an address of its own: at any but the one named here, no one signs in, so an old one lets no one back in.
  */
-const atHome = (request: Request, address: string): boolean => (request.headers.get("host") ?? new URL(request.url).host).toLowerCase() === new URL(address).host;
+export const atHome = (request: Request, address: string): boolean => (request.headers.get("host") ?? new URL(request.url).host).toLowerCase() === new URL(address).host;
 
 /** What a person may do here. The owner: everything. An admin also races. A member reads, chats, and drafts. One who waits: nothing. */
 export type Role = "owner" | "admin" | "member";
@@ -385,9 +402,20 @@ const OWNER_LINES = ((config as { lines?: unknown }).lines as string | undefined
 /** The id in a Lines account's written form, or null. */
 const linesId = (signer: string | null | undefined): string | null => /^lines:([A-Za-z0-9]{1,64}) /.exec(signer ?? "")?.[1] ?? null;
 
-/** LINES_ADMINS comes first, so what let a person in before accounts lets them in now. Then the owner's yes, on their row. */
+/** Two written signers are one person: a Lines account by its id, whatever the names say, and a login by its letters, as one. */
+export const sameSigner = (a: string | null | undefined, b: string | null | undefined): boolean => {
+  if (!a || !b) return false;
+  const [ia, ib] = [linesId(a), linesId(b)];
+  return ia !== null || ib !== null ? ia === ib : a.toLowerCase() === b.toLowerCase();
+};
+
+/**
+ * LINES_OWNER_ACCOUNT first: the owner the setup page kept, Phase D, who is the owner and needs no LINES_ADMINS. Then LINES_ADMINS, so what
+ * let a person in before accounts lets them in now. Then the owner's yes, on their row.
+ */
 export function roleOf({ env, owner = config.github, ownerLines = OWNER_LINES }: Outside, person: Person): Account["role"] {
   const { login, id, role } = person;
+  if (sameSigner(signerOf(person), env["LINES_OWNER_ACCOUNT"])) return "owner";
   if (isAdmin(env, person)) {
     // The owner is whoever matches either: their GitHub login, or their Lines account's id. The engine's rule, C7.
     const byLogin = Boolean(owner && typeof login === "string" && login.toLowerCase() === owner.toLowerCase());
@@ -441,7 +469,7 @@ async function tokenOf(request: Request, auth: Auth): Promise<string | null> {
 }
 
 /** A browser says when another site's page is asking. One that says nothing is not held to it: an old one, or no browser. */
-const fromAnother = (request: Request): boolean => ["cross-site", "same-site"].includes(request.headers.get("sec-fetch-site") ?? "");
+export const fromAnother = (request: Request): boolean => ["cross-site", "same-site"].includes(request.headers.get("sec-fetch-site") ?? "");
 
 /** The request came from this Lines' own page, as the browser says. One that says nothing is refused: it is not a page's. */
 export function fromHere(request: Request, env: Env): boolean {
@@ -450,7 +478,7 @@ export function fromHere(request: Request, env: Env): boolean {
 }
 
 const NO_STORE = { "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" };
-const say = (status: number, body: unknown): Response => Response.json(body, { status, headers: NO_STORE });
+export const say = (status: number, body: unknown): Response => Response.json(body, { status, headers: NO_STORE });
 
 const READS = ["GET", "HEAD"];
 export type Admin = Session & {
@@ -550,7 +578,8 @@ export async function signIn(request: Request, outside: Outside): Promise<Respon
   // From any other address, like an old deployment's, to this one, which starts the sign-in over.
   if (!atHome(request, address)) return go(address + ROUTES.in);
   try {
-    const got = await auth.handler(toBetterAuth(request, address, `${BETTER_AUTH}/sign-in/social`, { provider, callbackURL: HOME, errorCallbackURL: ROUTES.refused }));
+    const then = new URL(request.url).searchParams.get("then") === "setup" ? SETUP_HOME : HOME;
+    const got = await auth.handler(toBetterAuth(request, address, `${BETTER_AUTH}/sign-in/social`, { provider, callbackURL: then, errorCallbackURL: ROUTES.refused }));
     if (got.status === 429) return page(429, "Too many tries", TOO_MANY);
     const { url } = (await got.json()) as { url?: unknown };
     // Only ever to that way's own page.
@@ -582,9 +611,9 @@ export async function callback(request: Request, outside: Outside): Promise<Resp
     // Home, or the page that says why not. Nothing in the request can send a browser anywhere else.
     if (got.status !== 302 || to.origin !== address) return withCookies(again(), got);
     const why = to.searchParams.get("error") ?? "";
-    if (to.pathname !== HOME && why === NOT_LINKED) return withCookies(page(409, "Sign in another way", ALREADY), got);
-    if (to.pathname !== HOME && why === "account_already_linked_to_different_user") return withCookies(page(409, "Not linked", TAKEN), got);
-    if (to.pathname !== HOME && why === NO_ACCOUNT) {
+    if (to.pathname !== HOME && to.pathname !== SETUP_HOME && why === NOT_LINKED) return withCookies(page(409, "Sign in another way", ALREADY), got);
+    if (to.pathname !== HOME && to.pathname !== SETUP_HOME && why === "account_already_linked_to_different_user") return withCookies(page(409, "Not linked", TAKEN), got);
+    if (to.pathname !== HOME && to.pathname !== SETUP_HOME && why === NO_ACCOUNT) {
       const as = to.searchParams.get("error_description");
       const turned = go(TURNED_AWAY);
       if (isHandle(as)) turned.headers.append("set-cookie", keeps(CAME_AS, as, 120, address));
@@ -592,12 +621,12 @@ export async function callback(request: Request, outside: Outside): Promise<Resp
     }
     // They took too long, or began in two windows. Nothing was let through, so it begins again by itself, once: GitHub, which
     // they have already said yes to, sends them straight back.
-    if (to.pathname !== HOME && why === TOO_LONG && kept(request.headers, OVER) === null) {
+    if (to.pathname !== HOME && to.pathname !== SETUP_HOME && why === TOO_LONG && kept(request.headers, OVER) === null) {
       const over = go(back === ROUTES.backGoogle ? `${ROUTES.in}?with=google` : ROUTES.in);
       over.headers.append("set-cookie", keeps(OVER, "1", 60, address));
       return withCookies(over, got);
     }
-    const done = go(to.pathname === HOME ? IN : ROUTES.refused);
+    const done = go(to.pathname === HOME ? IN : to.pathname === SETUP_HOME ? SETUP_HOME : ROUTES.refused);
     if (kept(request.headers, CREATING) !== null) done.headers.append("set-cookie", keeps(CREATING, "", 0, address));
     return withCookies(done, got);
   } catch {
@@ -638,15 +667,15 @@ const bodyGiven = async (request: Request): Promise<Record<string, unknown> | nu
  * when this one may go. Each is a numbered place, 1 to 3, so two asks at the same moment cannot both take the third. The address
  * is never kept: only a keyed hash of it, with the secret, which no one can turn back into it.
  */
-export async function codeCounted(pool: () => CodePool, secret: string, email: string): Promise<boolean> {
-  const key = createHmac("sha256", secret).update(`lines code:${email}`).digest("hex");
+export async function codeCounted(pool: () => CodePool, secret: string, email: string, { what = "lines code", most = CODES.most }: { what?: string; most?: number } = {}): Promise<boolean> {
+  const key = createHmac("sha256", secret).update(`${what}:${email}`).digest("hex");
   const query = async (sql: string, values: unknown[] = []) => (await pool().query(sql, values)).rows;
   await query(`delete from "lines_codes" where "at" < now() - make_interval(secs => $1)`, [CODES.seconds]);
   for (let tries = 0; tries < 3; tries++) {
-    const took = await query(`insert into "lines_codes" ("key", "n") select $1, s from generate_series(1, $2::int) s where not exists (select 1 from "lines_codes" where "key" = $1 and "n" = s) order by s limit 1 on conflict do nothing returning "n"`, [key, CODES.most]);
+    const took = await query(`insert into "lines_codes" ("key", "n") select $1, s from generate_series(1, $2::int) s where not exists (select 1 from "lines_codes" where "key" = $1 and "n" = s) order by s limit 1 on conflict do nothing returning "n"`, [key, most]);
     if (took.length) return true;
     const [held] = await query(`select count(*)::int as "n" from "lines_codes" where "key" = $1`, [key]);
-    if (Number(held?.["n"] ?? 0) >= CODES.most) return false;
+    if (Number(held?.["n"] ?? 0) >= most) return false;
   }
   return false;
 }

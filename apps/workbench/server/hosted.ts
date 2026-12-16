@@ -8,6 +8,8 @@ import { draftRoutes } from "./drafts.ts";
 import { peopleRoutes, type PeoplePool } from "./people.ts";
 import { type AppPool, appKeyRoutes, appToken } from "./app-token.ts";
 import { type RaceKit, raceRoutes } from "./race.ts";
+import { setupRoutes } from "./setup/hosted-setup.ts";
+import type { SettingsPool } from "./settings.ts";
 import { admin, AT, callback, enterCode, linkGitHub, refused, ROUTES, sendCode, signIn, signOut, unlinkGitHub, who } from "./sign-in.ts";
 
 /** What packages/rules gives, as docs/lanes/engine.md says it. */
@@ -105,7 +107,7 @@ export function repoDoor(rules: Rules, env: Env) {
 }
 
 /** Everything the hosted workbench answers. The channel in agents/brief serves each as it is. `race` and `pool` are there where there is a database. */
-export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number; race?: RaceKit; pool?: () => PeoplePool; /** What carries the App token's two calls to GitHub: outside.ts's door, in agents/brief. */ send?: typeof fetch }): Route[] {
+export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number; race?: RaceKit; pool?: () => PeoplePool; /** What carries every call to GitHub and Slack: outside.ts's door, in agents/brief. */ send?: typeof fetch; /** The runs lane's prefilled Slack app link, for the setup page. */ slackLink?: (address: string) => string; /** The Env as Vercel has it, under the saved settings, when `env` is settingsEnv's: what a setting is saved against. */ base?: Env }): Route[] {
   const { env, now = () => Date.now() } = given;
   const base = given.pool ?? given.race?.pool;
   const rulesAt = repoOf(env);
@@ -163,6 +165,8 @@ export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number
     ...(pool ? peopleRoutes(pool, outside) : []),
     ...(pool ? draftRoutes(pool, outside) : []),
     ...(pool ? appKeyRoutes(pool as () => AppPool, outside) : []),
+    // The setup page, Phase D: only where there is a database to keep what it sets.
+    ...(pool ? setupRoutes(outside, { pool: pool as () => SettingsPool, base: given.base ?? env, send: given.send ?? fetch, slackLink: given.slackLink }) : []),
     ...(outside.race ? raceRoutes(outside.race, rules, { ...outside, now }) : []),
   ];
 }

@@ -1,0 +1,85 @@
+// D5: Slack's keys kept sealed by the setup page. The check that Slack sent a request, done here from the kept secret, and
+// the owner's claim by a code.
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { test } from "node:test";
+
+import "./agent-imports.ts";
+const { answerClaim, claimOf, codeHash, SAY_ENDED, SAY_LAST, SAY_NONE, SAY_OWNER, SAY_WRONG, SKEW_SECONDS, verifySlack } = await import("../agent/lib/slack-in.ts");
+
+const SECRET = ["made", "up", "signing", "secret"].join("-");
+const NOW = Date.parse("2026-12-16T22:00:00.000Z");
+const signed = (body: string, at = Math.floor(NOW / 1000), secret = SECRET) =>
+  new Headers({ "x-slack-request-timestamp": String(at), "x-slack-signature": `v0=${createHmac("sha256", secret).update(`v0:${at}:${body}`).digest("hex")}` });
+
+test("a request Slack signed is let in, and its body given to eve whole", () => {
+  const body = JSON.stringify({ type: "event_callback", event: { type: "app_mention", text: "<@U0LINES> brief" } });
+  assert.equal(verifySlack(signed(body), body, SECRET, NOW), body);
+  // Slack's own example, from its guide to verifying requests.
+  const slack = "token=xyzz0WbapA4vBCDEFasx0q6G&team_id=T1DC2JH3J&team_domain=testteamnow&channel_id=G8PSS9T3V&channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner&command=%2Fwebhook-collect&text=&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN&trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c";
+  const headers = new Headers({ "x-slack-request-timestamp": "1531420618", "x-slack-signature": "v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503" });
+  assert.equal(verifySlack(headers, slack, "8f742231b10e8888abcd99yyyzzz85a5", 1531420618_000), slack);
+});
+
+test("anything else is refused: a wrong secret, a changed body, an old or future time, no secret, and a made-up header", () => {
+  const body = '{"type":"event_callback"}';
+  assert.equal(verifySlack(signed(body, undefined, "another-secret"), body, SECRET, NOW), false);
+  assert.equal(verifySlack(signed(body), `${body} `, SECRET, NOW), false);
+  assert.equal(verifySlack(signed(body, Math.floor(NOW / 1000) - SKEW_SECONDS - 1), body, SECRET, NOW), false);
+  assert.equal(verifySlack(signed(body, Math.floor(NOW / 1000) + SKEW_SECONDS + 1), body, SECRET, NOW), false);
+  assert.equal(verifySlack(signed(body, Math.floor(NOW / 1000) - SKEW_SECONDS), body, SECRET, NOW), body, "at the edge, still in");
+  for (const none of [undefined, ""]) assert.equal(verifySlack(signed(body), body, none, NOW), false);
+  assert.equal(verifySlack(new Headers(), body, SECRET, NOW), false);
+  const bad = signed(body);
+  bad.set("x-slack-signature", `v1=${bad.get("x-slack-signature")!.slice(3)}`);
+  assert.equal(verifySlack(bad, body, SECRET, NOW), false);
+  bad.set("x-slack-signature", "v0=00");
+  assert.equal(verifySlack(bad, body, SECRET, NOW), false, "a short one, which a plain compare of lengths would throw on");
+});
+
+const CODE = "042917";
+const kept = (over: Record<string, unknown> = {}) => JSON.stringify({ hash: codeHash(CODE), until: new Date(NOW + 30 * 60_000).toISOString(), ...over });
+const mention = (over: Partial<Parameters<typeof answerClaim>[0]> = {}) =>
+  answerClaim({ text: `<@U0LINES> ${CODE}`, principalId: "slack:T0MADE:U0FIRST", isBot: false, channelId: "C0BRIEF", briefChannel: "C0BRIEF", owner: undefined, kept: kept(), now: NOW, ...over });
+
+test("the code the setup page kept makes the person who types it the owner, and ends the claim", () => {
+  // The hash as the page writes it: SHA-256 over the 6 digits, base64url, no padding.
+  assert.match(codeHash(CODE), /^[A-Za-z0-9_-]{43}$/);
+  assert.deepEqual(mention(), { kind: "owner", owner: "slack:T0MADE:U0FIRST", keep: "", say: SAY_OWNER });
+  assert.deepEqual(mention({ text: `<@U0LINES|lines>   ${CODE} ` }).kind, "owner");
+});
+
+test("a wrong code counts, and the third ends the claim", () => {
+  const first = mention({ text: "<@U0LINES> 111111" });
+  assert.equal(first.kind, "refused");
+  assert.equal(first.kind === "refused" && first.say, SAY_WRONG);
+  assert.deepEqual(claimOf(first.kind === "refused" ? first.keep! : ""), { hash: codeHash(CODE), until: JSON.parse(kept()).until, tries: 1 });
+  const second = mention({ text: "<@U0LINES> 222222", kept: kept({ tries: 1 }) });
+  assert.equal(second.kind === "refused" && claimOf(second.keep!)?.tries, 2);
+  assert.deepEqual(mention({ text: "<@U0LINES> 333333", kept: kept({ tries: 2 }) }), { kind: "refused", keep: "", say: SAY_LAST });
+  // The right code after three wrong ones does nothing.
+  assert.deepEqual(mention({ kept: kept({ tries: 3 }) }), { kind: "refused", keep: "", say: SAY_ENDED });
+});
+
+test("an ended claim, an ended time, or none at all makes no owner", () => {
+  assert.deepEqual(mention({ kept: kept({ until: new Date(NOW).toISOString() }) }), { kind: "refused", keep: "", say: SAY_ENDED });
+  assert.deepEqual(mention({ kept: "" }), { kind: "refused", keep: null, say: SAY_NONE });
+  assert.deepEqual(mention({ kept: undefined }), { kind: "refused", keep: null, say: SAY_NONE });
+  for (const odd of ["{", '{"hash":"short","until":"2027-01-01T00:00:00Z"}', JSON.stringify({ hash: codeHash(CODE), until: "soon" }), kept({ tries: -1 })]) {
+    assert.deepEqual(mention({ kept: odd }), { kind: "refused", keep: null, say: SAY_ENDED }, odd);
+  }
+});
+
+test("only a person's code alone, in the Brief's channel, while it has no owner, is read as a claim", () => {
+  for (const over of [
+    { owner: "slack:T0MADE:U0OWNER" },
+    { isBot: true },
+    { principalId: null },
+    { channelId: "C0OTHER" },
+    { briefChannel: null },
+    { principalId: "github:someone" },
+    { text: `<@U0LINES> my code is ${CODE}` },
+    { text: `<@U0LINES> ${CODE}7` },
+    { text: "<@U0LINES> brief" },
+  ]) assert.deepEqual(mention(over), { kind: "none" }, JSON.stringify(over));
+});

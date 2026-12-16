@@ -111,7 +111,13 @@ const askCode = async (page: Page, email: string) => {
   await button(page, "Email me a code").click();
   await expect(page.locator('[data-by-code="code"]')).toBeVisible();
 };
+/**
+ * Gives a code, once the box has finished what it was doing. A code is in the stand-in's mail before the answer to its send reaches
+ * the page, and that answer empties the box for the new code: filling before it lands is filling a box about to be emptied. So wait
+ * on the page's own state, never on the mail. Dec 16, under the queue's load, the 4:51 run.
+ */
 const giveCode = async (page: Page, code: string, press = "Sign in") => {
+  await expect(page.locator('[data-by-code="code"]:not([data-busy])')).toBeVisible();
   await page.getByLabel("The code").fill(code);
   await button(page, press).click();
 };

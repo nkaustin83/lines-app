@@ -4,18 +4,41 @@
 // Real Slack and the real repo open only in the production deployment, and never in a spike. A preview, eve dev, a
 // test, and a spike reach a stand-in on this machine or nothing, whatever an env file holds.
 
+import { installationToken } from "../../../../apps/workbench/server/app-token.ts";
+import { saveSetting, settingsEnv, settingsFresh } from "../../../../apps/workbench/server/settings.ts";
+import { thePool } from "./store.ts";
 import { whyNotReal, type Env } from "./where.ts";
 
 export { whyNotReal, type Env } from "./where.ts";
 
+/**
+ * What this copy reads, Phase D: a Vercel variable that is set, else what the setup page kept sealed in Postgres, as last read.
+ * What starts outside a route, the morning and Slack's own route, reads them again first, by settingsFresh.
+ */
+export const linesEnv = (): Env => settingsEnv(process.env);
+
+/** The same, read again first when it is more than 30 seconds old. With no database here, Vercel's variables alone. */
+export async function linesEnvFresh(): Promise<Env> {
+  try {
+    return await settingsFresh(thePool(), process.env);
+  } catch {
+    return linesEnv();
+  }
+}
+
+/** Keeps what a mention in Slack settles, sealed, as the setup page keeps its settings: the owner, and the claim's tries. */
+export async function keepSetting(name: "LINES_OWNER" | "LINES_OWNER_CLAIM", value: string): Promise<void> {
+  await saveSetting(thePool(), process.env, name, value);
+}
+
 /** The one Slack channel Lines may read or post in: LINES_BRIEF_CHANNEL, by its id. Null until it is set. */
-export function briefChannel(env: Env = process.env): string | null {
+export function briefChannel(env: Env = linesEnv()): string | null {
   const id = env.LINES_BRIEF_CHANNEL ?? "";
   return /^[CG][A-Z0-9]{2,}$/.test(id) ? id : null;
 }
 
 /** The one repo Lines may read or write to: LINES_REPO, as owner/name. Null until it is set. */
-export function briefRepo(env: Env = process.env): string | null {
+export function briefRepo(env: Env = linesEnv()): string | null {
   const name = env.LINES_REPO ?? "";
   return /^[\w.-]+\/[\w.-]+$/.test(name) && !name.includes("..") ? name : null;
 }
@@ -65,7 +88,7 @@ async function fieldsOf(request: Request): Promise<Record<string, unknown>> {
  * The fetch every Slack call goes through. eve hands it all of its Slack traffic when it is given no base address, so
  * the stand-in's address is never passed to eve: this sends the call there itself.
  */
-export function slackFetch(env: () => Env = () => process.env, send: typeof fetch = fetch): typeof fetch {
+export function slackFetch(env: () => Env = linesEnv, send: typeof fetch = fetch): typeof fetch {
   return async (input, init) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
@@ -98,12 +121,12 @@ function standInGitHub(env: Env): URL | null {
 }
 
 /** True when GitHub may be called at all from here: the real one in production, or a stand-in on this machine. */
-export function gitHubIsOpen(env: Env = process.env): boolean {
+export function gitHubIsOpen(env: Env = linesEnv()): boolean {
   return whyNotReal(env) === null || standInGitHub(env) !== null;
 }
 
 /** The issue a GitHub write may touch: one in the Brief's repo, in production, or one on a stand-in. Anything else throws. */
-export function issueAt(subject: string, env: Env = process.env): { readonly repo: string; readonly number: number } {
+export function issueAt(subject: string, env: Env = linesEnv()): { readonly repo: string; readonly number: number } {
   const match = /^([\w.-]+\/[\w.-]+)#([1-9]\d*)$/.exec(subject);
   if (match === null) refuse("that is not an issue.");
   const [, repo, number] = match as unknown as [string, string, string];
@@ -122,7 +145,7 @@ const GITHUB_MAY: readonly (readonly [method: string, path: RegExp])[] = [
 ];
 
 /** The one way to GitHub. The token is read here and nowhere else, and a stand-in never gets it. */
-export async function callGitHub(method: string, path: string, body?: unknown, env: Env = process.env, send: typeof fetch = fetch): Promise<Response> {
+export async function callGitHub(method: string, path: string, body?: unknown, env: Env = linesEnv(), send: typeof fetch = fetch): Promise<Response> {
   const repo = GITHUB_MAY.map(([m, shape]) => (m === method ? shape.exec(path)?.[1] : undefined)).find((r) => r !== undefined);
   if (repo === undefined || path.includes("..")) refuse(`the Brief never asks GitHub for ${method} ${path.split("?")[0]}.`);
 
@@ -132,8 +155,8 @@ export async function callGitHub(method: string, path: string, body?: unknown, e
   if (why === null) {
     if (env.GITHUB_API_BASE_URL) refuse("GITHUB_API_BASE_URL names a stand-in, and this is production.");
     if (repo !== (briefRepo(env) ?? refuse(NO_REPO))) refuse(`${repo} is not the Brief's repo.`);
-    if (!env.GITHUB_SANDBOX_TOKEN) refuse("GITHUB_SANDBOX_TOKEN is not set.");
   }
+  const key = why === null ? await gitHubKey(repo, env, send) : "stand-in";
   const origin = why === null ? "https://api.github.com" : (base as URL).origin;
   return send(`${origin}${path}`, {
     method,
@@ -142,11 +165,35 @@ export async function callGitHub(method: string, path: string, body?: unknown, e
       accept: "application/vnd.github+json",
       "x-github-api-version": "2022-11-28",
       "user-agent": "lines",
-      authorization: `Bearer ${why === null ? env.GITHUB_SANDBOX_TOKEN : "stand-in"}`,
+      authorization: `Bearer ${key}`,
       ...(body === undefined ? {} : { "content-type": "application/json" }),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
+}
+
+/**
+ * The Brief's own key to its repo: GITHUB_SANDBOX_TOKEN, else, where the setup page made Lines' GitHub App and installed it
+ * there, that installation's token for that one repo, Phase D. Neither: refused.
+ */
+async function gitHubKey(repo: string, env: Env, send: typeof fetch): Promise<string> {
+  if (env.GITHUB_SANDBOX_TOKEN) return env.GITHUB_SANDBOX_TOKEN;
+  const [owner = "", name = ""] = repo.split("/");
+  try {
+    return await installationToken(env, () => thePool(), { owner, repo: name }, { send: briefAppFetch(repo, send) });
+  } catch (error) {
+    refuse(`GITHUB_SANDBOX_TOKEN is not set, and ${error instanceof Error && error.message.startsWith("Lines' GitHub App") ? error.message : "there is no database to keep Lines' GitHub App's key."}`);
+  }
+}
+
+/** The App's two calls for the Brief's repo: which installation it has there, and that installation's token. Nothing else. */
+function briefAppFetch(repo: string, send: typeof fetch): typeof fetch {
+  return async (input, init) => {
+    const { method, url } = new Request(input, init);
+    const mine = (method === "GET" && url === `https://api.github.com/repos/${repo}/installation`) || (method === "POST" && APP_CALLS[0]![1].test(url));
+    if (!mine) refuse(`the Brief never asks GitHub for ${method} ${url.split("?")[0]}.`);
+    return send(input, init);
+  };
 }
 
 /** The repo an admin's rules are in, and the branch a yes goes to. */
@@ -171,22 +218,34 @@ const RULES_MAY = ({ branch }: RulesPlace): readonly (readonly [method: string, 
   ["GET", "/installation"],
 ];
 
-/** The App's one more call: an installation's token, by its number, and no other path, method, or host. C6. */
-const APP_TOKEN = /^https:\/\/api\.github\.com\/app\/installations\/\d+\/access_tokens$/;
+/**
+ * The App's own calls, each with the App's key, before a rules repo may be set: an installation's token, by its number, C6;
+ * and the setup page's, Phase D: making the App from its manifest, finding its installation, the repos it was given, and
+ * checking a Slack bot token and listing its channels, for the owner to pick from. No other path, method, or host.
+ */
+const APP_CALLS: readonly (readonly [method: string, url: RegExp])[] = [
+  ["POST", /^https:\/\/api\.github\.com\/app\/installations\/\d+\/access_tokens$/],
+  ["POST", /^https:\/\/api\.github\.com\/app-manifests\/[A-Za-z0-9_-]{1,100}\/conversions$/],
+  ["GET", /^https:\/\/api\.github\.com\/app\/installations(?:\?per_page=\d{1,3})?$/],
+  ["GET", /^https:\/\/api\.github\.com\/installation\/repositories(?:\?per_page=\d{1,3}(?:&page=\d{1,4})?)?$/],
+  ["POST", /^https:\/\/slack\.com\/api\/auth\.test$/],
+  ["GET", /^https:\/\/slack\.com\/api\/conversations\.list\?types=public_channel%2Cprivate_channel&exclude_archived=true&limit=\d{1,4}(?:&cursor=[A-Za-z0-9%=_-]{1,200})?$/],
+];
 
 /**
  * The fetch the workbench's rules and races go through. Each call carries a signed-in admin's own GitHub key, so it may
  * reach the one repo the rules are in, and read the issues of the one the Brief reads, in production, and nothing else.
  * For one with no GitHub, Lines' own App asks which installation it has on that repo, and for that installation's token.
+ * The setup page makes the App, finds the repos it was given, and checks Slack's bot token, by APP_CALLS alone.
  */
-export function rulesFetch(place: () => RulesPlace | null, issues: () => string | null, env: () => Env = () => process.env, send: typeof fetch = fetch): typeof fetch {
+export function rulesFetch(place: () => RulesPlace | null, issues: () => string | null, env: () => Env = linesEnv, send: typeof fetch = fetch): typeof fetch {
   return async (input, init) => {
     const why = whyNotReal(env());
     if (why !== null) refuse(`${why} No one signs in from here.`);
     const { method, url } = new Request(input, init);
     const read = `https://api.github.com/repos/${issues()}`;
-    const appToken = method === "POST" && APP_TOKEN.test(url) && place() !== null;
-    if (!appToken && (issues() === null || method !== "GET" || !(url === read || (url.startsWith(`${read}/issues?`) && /\/issues\?state=closed&per_page=100&page=\d+$/.test(url))))) {
+    const appCall = APP_CALLS.some(([m, may]) => m === method && may.test(url));
+    if (!appCall && (issues() === null || method !== "GET" || !(url === read || (url.startsWith(`${read}/issues?`) && /\/issues\?state=closed&per_page=100&page=\d+$/.test(url))))) {
       const at = place() ?? refuse("the repo the rules are in is not set.");
       const base = `https://api.github.com/repos/${at.owner}/${at.repo}`;
       const path = url.startsWith(`${base}/`) ? url.slice(base.length) : null;

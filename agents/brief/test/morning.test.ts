@@ -220,7 +220,8 @@ test("the cap reads the day's calls, and never every call ever made", () => {
 
 test("the morning Brief is off until LINES_MORNING is 1, and runs at 8 in the admin's own zone", async () => {
   const schedule = readFileSync(new URL("../agent/schedules/morning-brief.ts", import.meta.url), "utf8");
-  assert.match(schedule, /async run\(\) \{\s*(\/\/[^\n]*\n\s*)*if \(process\.env\.LINES_SPIKE !== "1" && process\.env\.LINES_MORNING !== "1"\) \{\s*console\.log\([^)]*\);\s*return;/);
+  // It reads the settings first, as the setup page may have kept LINES_MORNING, Phase D; a Vercel variable that is set still wins.
+  assert.match(schedule, /async run\(\) \{\s*(\/\/[^\n]*\n\s*)*const env = await linesEnvFresh\(\);\s*(\/\/[^\n]*\n\s*)*if \(env\.LINES_SPIKE !== "1" && env\.LINES_MORNING !== "1"\) \{\s*console\.log\([^)]*\);\s*return;/);
   assert.match(schedule, /cron: "0 8 \* \* 1-5",\s*timezone: zone\(\),/);
   const { zone } = await import("../agent/lib/where.ts");
   assert.deepEqual([zone({}), zone({ LINES_ZONE: "" }), zone({ LINES_ZONE: "Asia/Tokyo" })], ["UTC", "UTC", "Asia/Tokyo"]);

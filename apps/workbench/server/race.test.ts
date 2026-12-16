@@ -267,8 +267,8 @@ test("every route there is needs an admin", async () => {
     const res = await r.handler(new Request(ADDRESS + r.path, { method: r.method, headers: { origin: ADDRESS } }));
     if (res.status !== 401) open.push(`${r.method} ${r.path}`);
   }
-  // The sign-in's own eight, which are for anyone. A new one stops here.
-  assert.deepEqual(open.sort(), ["GET /eve/v1/lines/auth/callback/github", "GET /eve/v1/lines/auth/callback/google", "GET /eve/v1/lines/refused", "GET /eve/v1/lines/sign-in", "GET /eve/v1/lines/who", "POST /eve/v1/lines/sign-in/code", "POST /eve/v1/lines/sign-in/enter", "POST /eve/v1/lines/sign-out"]);
+  // The sign-in's own eight, which are for anyone, and the setup page's two, which ask for the setup code. A new one stops here.
+  assert.deepEqual(open.sort(), ["GET /eve/v1/lines/auth/callback/github", "GET /eve/v1/lines/auth/callback/google", "GET /eve/v1/lines/refused", "GET /eve/v1/lines/setup", "GET /eve/v1/lines/sign-in", "GET /eve/v1/lines/who", "POST /eve/v1/lines/setup", "POST /eve/v1/lines/sign-in/code", "POST /eve/v1/lines/sign-in/enter", "POST /eve/v1/lines/sign-out"]);
 });
 
 // The orchestrator's call, Dec 11, 3:45 p.m.: a race's cases may come from a repo of their own, which is only ever read.

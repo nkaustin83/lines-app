@@ -57,6 +57,7 @@ test.beforeAll(async () => {
   };
   build(`pnpm exec vite build --outDir "${dir}" --emptyOutDir`);
   build(`pnpm exec vite build --mode admin --outDir "${dir}" --emptyOutDir=false`);
+  build(`pnpm exec vite build --mode setup --outDir "${dir}" --emptyOutDir=false`);
   run(`node scripts/check-hosted.mjs "${dir}"`);
 
   const rules = { giveYes, convert, githubRepo: (at: Parameters<typeof githubRepo>[0]) => githubRepo({ ...at, send: gitHub.send }) };

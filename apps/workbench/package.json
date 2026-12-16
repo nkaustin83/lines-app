@@ -6,7 +6,7 @@
   "packageManager": "pnpm@10.15.0",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && vite build --mode admin --emptyOutDir=false && node scripts/check-hosted.mjs",
+    "build": "vite build && vite build --mode admin --emptyOutDir=false && vite build --mode setup --emptyOutDir=false && node scripts/check-hosted.mjs",
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json",
     "check": "node wxbase/check.mjs && node scripts/check-look.mjs",

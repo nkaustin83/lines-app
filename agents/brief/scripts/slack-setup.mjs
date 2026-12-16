@@ -4,37 +4,16 @@
 //
 // `lines setup` calls `setupSlack`. Everything it reaches is passed in, so a test reaches nothing.
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
-const MANIFEST = new URL("../slack-manifest.json", import.meta.url);
+import { addressOf, createLink, slackManifest } from "../agent/lib/slack-link.ts";
+
 export const agentDir = fileURLToPath(new URL("../", import.meta.url));
 
-/** The address Slack calls, as https and a host alone. Null when it is not one Slack could reach. */
-export function addressOf(text) {
-  const typed = String(text ?? "").trim();
-  const url = URL.parse(/^[a-z]+:\/\//i.test(typed) ? typed : `https://${typed}`);
-  if (url === null || url.protocol !== "https:" || url.username !== "" || !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(url.hostname)) return null;
-  return url.origin;
-}
-
-/** The Slack app, filled in with your address: what it may read, what it may do, and where Slack sends a tap. */
-export function slackManifest(address) {
-  const origin = addressOf(address);
-  if (origin === null) throw new Error("Lines' address must be one Slack can reach, such as https://lines.example.com.");
-  const manifest = JSON.parse(readFileSync(MANIFEST, "utf8"));
-  const door = `${origin}/eve/v1/slack`;
-  manifest.settings.event_subscriptions.request_url = door;
-  manifest.settings.interactivity.request_url = door;
-  return manifest;
-}
-
-/** Slack's own link to make an app, with the manifest in it. */
-export function createLink(address) {
-  return `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify(slackManifest(address)))}`;
-}
+// The manifest and its link live with the agent, so the setup page shows the same link.
+export { addressOf, createLink, slackManifest };
 
 /** A channel's id, from its link or the id itself. Null when it is neither. A direct message is not a channel. */
 export function channelId(text) {

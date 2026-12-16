@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { shutRules } from "../lib/act";
 import { labelIssue } from "../lib/label";
+import { linesEnvFresh } from "../lib/outside";
 import { mayApply } from "../lib/owner";
 import { theStore } from "../lib/store";
 
@@ -30,8 +31,8 @@ export default defineTool({
       return appMayApply(ticket) && !shut ? "approved" : "user-approval";
     },
     // Only the owner answers. Nate's Dec 7 ruling: anyone else's yes does nothing and says why.
-    response: ({ response }) => {
-      const verdict = mayApply(response.principal.principalId, process.env.LINES_OWNER);
+    response: async ({ response }) => {
+      const verdict = mayApply(response.principal.principalId, (await linesEnvFresh()).LINES_OWNER);
       return verdict.ok ? { status: "allowed" } : { status: "rejected", reason: verdict.why };
     },
     prompt: ({ input }) => words.get(input.ticketId) ?? `Apply the ticket ${input.ticketId}?`,
@@ -40,7 +41,7 @@ export default defineTool({
     const { apply } = await import("@eve-lines/lane");
     const responder = ctx.approval?.responder;
     if (responder) {
-      const verdict = mayApply(responder.principalId, process.env.LINES_OWNER);
+      const verdict = mayApply(responder.principalId, (await linesEnvFresh()).LINES_OWNER);
       if (!verdict.ok) throw new Error(verdict.why);
     }
     const actor: Actor = responder

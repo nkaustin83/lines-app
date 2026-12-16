@@ -27,12 +27,13 @@ function likely(): Ticket {
 const yes = (principalId: string) => tool.approval.response({ response: { decision: "approve", principal: { principalId } } });
 const run = (ticket: Ticket, principalId: string) => tool.execute({ ticketId: ticket.id }, { approval: { responder: { principalId } } });
 
-test("someone else's yes on an approval card is refused, and says why", () => {
+test("someone else's yes on an approval card is refused, and says why", async () => {
   process.env.LINES_OWNER = OWNER;
-  const answer = yes(STRANGER);
+  // It reads the owner as the setup page may have kept it, so it answers later.
+  const answer = await yes(STRANGER);
   assert.equal(answer.status, "rejected");
   assert.match(answer.reason, /Only the owner/);
-  assert.equal(yes(OWNER).status, "allowed");
+  assert.equal((await yes(OWNER)).status, "allowed");
 });
 
 test("even past the card, someone else's yes applies nothing", async () => {
@@ -54,7 +55,7 @@ test("the card names what a yes would do, though a database answers later", asyn
 test("with no owner set, no yes counts", async () => {
   delete process.env.LINES_OWNER;
   const ticket = likely();
-  assert.equal(yes(OWNER).status, "rejected");
+  assert.equal((await yes(OWNER)).status, "rejected");
   await assert.rejects(run(ticket, OWNER), /no owner set/);
   assert.equal(store.get(ticket.id)?.state, "open");
 });

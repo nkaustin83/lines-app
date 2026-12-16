@@ -23,18 +23,28 @@ async function postgres(t: TestContext): Promise<{ url: string; drop: () => void
 }
 
 /** Neon's own driver, its HTTP call answered from a Postgres here. */
-async function neon(t: TestContext): Promise<{ url: string; asked: string[] }> {
+async function neon(t: TestContext): Promise<{ url: string; asked: string[]; transactions: () => number }> {
   const db = new PGlite();
   await db.waitReady;
   const asked: string[] = [];
+  let transactions = 0;
   const as = (v: string) => v;
+  type Asked = { query: string; params: unknown[] };
+  const one = async (on: { query: typeof db.query }, { query, params }: Asked) => {
+    const got = await on.query(query, params, { rowMode: "array", parsers: Object.fromEntries([16, 20, 23, 25, 114, 1043, 3802].map((oid) => [oid, as])) });
+    return { fields: got.fields, rows: got.rows, rowCount: got.rows.length, command: "SELECT", rowAsArray: true };
+  };
   const before = neonConfig.fetchFunction;
   neonConfig.fetchFunction = async (url: string, init: { body: string }) => {
     asked.push(String(url));
-    const { query, params } = JSON.parse(init.body);
+    const sent = JSON.parse(init.body) as Asked | { queries: Asked[] };
     try {
-      const got = await db.query(query, params, { rowMode: "array", parsers: Object.fromEntries([16, 20, 23, 25, 114, 1043, 3802].map((oid) => [oid, as])) });
-      return Response.json({ fields: got.fields, rows: got.rows, rowCount: got.rows.length, command: "SELECT", rowAsArray: true });
+      // A transaction, as Neon's driver sends one: every statement in one call, all or none.
+      if ("queries" in sent) {
+        transactions += 1;
+        return Response.json({ results: await db.transaction(async (tx: { query: typeof db.query }) => { const out = []; for (const q of sent.queries) out.push(await one(tx, q)); return out; }) });
+      }
+      return Response.json(await one(db, sent));
     } catch (error) {
       return Response.json({ message: (error as Error).message }, { status: 400 });
     }
@@ -43,7 +53,7 @@ async function neon(t: TestContext): Promise<{ url: string; asked: string[] }> {
     neonConfig.fetchFunction = before;
     await db.close();
   });
-  return { url: `postgres://${WHO}@ep-made-up.us-east-2.aws.neon.tech/neondb?sslmode=require`, asked };
+  return { url: `postgres://${WHO}@ep-made-up.us-east-2.aws.neon.tech/neondb?sslmode=require`, asked, transactions: () => transactions };
 }
 
 /** The page a person runs, one statement at a time. */
@@ -97,9 +107,10 @@ test("a Postgres that is not at Neon is reached by the standard driver, and keep
 });
 
 test("a Postgres at Neon is reached by Neon's own driver, over HTTP, and keeps the same", async (t) => {
-  const { url, asked } = await neon(t);
+  const { url, asked, transactions } = await neon(t);
   await holds(url);
   assert.ok(asked.length > 10);
+  assert.equal(transactions(), 1, "its tables were made by one transaction, once");
   for (const to of asked) assert.equal(new URL(to).hostname, "api.us-east-2.aws.neon.tech");
 });
 

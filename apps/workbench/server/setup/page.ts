@@ -2,17 +2,8 @@
 // every value goes through `escapeHtml`, so a handle or an address can never add to the page.
 
 /** What GitHub is asked to make, as its manifest names it. */
-export type Manifest = {
-  name: string;
-  url: string;
-  redirect_url: string;
-  callback_urls: string[];
-  public: boolean;
-  hook_attributes: { url: string; active: boolean };
-  default_permissions: Record<string, "read" | "write">;
-  default_events: string[];
-  request_oauth_on_install: boolean;
-};
+export type { Manifest } from "./manifest.ts";
+import type { Manifest } from "./manifest.ts";
 
 const MARKS: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 export const escapeHtml = (text: string): string => text.replace(/[&<>"']/g, (c) => MARKS[c] ?? "");

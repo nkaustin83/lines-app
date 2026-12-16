@@ -38,11 +38,31 @@ More at [www.p-lines.co](https://www.p-lines.co). The workbench is built on [WX 
 
 ## Run it yourself
 
-It runs on your own Vercel project, Slack, GitHub repo, and database, with your own keys. You need Node 24 or later, pnpm 10, and the Vercel CLI.
+It runs on your own Vercel project, Slack, GitHub repo, and database, with your own keys. One button and one page set it up. No terminal.
 
-### 1. Make it yours
+### 1. Deploy it
 
-Fork this repo, then clone your fork. In it:
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fnkaustin83%2Flines-app&root-directory=agents%2Fbrief&project-name=lines&repository-name=lines&env=LINES_SETUP_CODE&envDescription=Make%20up%20a%20code.%20You%20type%20it%20once%20on%20your%20app%27s%20setup%20page.&stores=%5B%7B%22type%22%3A%22integration%22%2C%22integrationSlug%22%3A%22neon%22%2C%22productSlug%22%3A%22neon%22%2C%22protocol%22%3A%22storage%22%7D%5D)
+
+Vercel copies Lines into a new repo of yours, makes its project and a Neon database, and asks for one thing: `LINES_SETUP_CODE`. Make up a code. You type it once, on your app's setup page. If the form shows no root directory, type `agents/brief` there. Lines makes its own tables the first time it runs.
+
+### 2. Set it up
+
+Open `<your app's address>/setup.html` and type your code. The page goes in five steps, and nothing waits on a second deploy:
+
+1. **Email codes.** Optional. Paste a Resend API key, and the address it sends from, if you want to sign in with a code by email. Until you add a domain of your own at Resend, it sends only to your Resend account's own address. That is enough for you.
+2. **Lines' GitHub App.** One press makes it in your GitHub, for your app's address.
+3. **You, the owner.** Sign in, by any way that is on. With no email codes, make the App first, then sign in with GitHub. The first person to sign in here owns this Lines, and the page locks for good: after that, the code opens nothing.
+4. **The repos.** Install the App on the repo whose issues the Brief reads, and on the one your rules are in. They can be the same repo.
+5. **Slack, and the Brief's channel.** The page gives you a link that makes Lines' Slack app for your address. Install it, paste its bot token and signing secret, and pick the channel. Then, in that channel, type `@Lines` and the code the page shows. That makes you the owner in Slack too. The step's last switch posts the Brief at 8 each weekday, in UTC, or in `LINES_ZONE` once you set that in Vercel and deploy again.
+
+Every key the page takes is kept sealed in your own database, and never shown again. Lines makes the secret it seals them with the first time it runs, and keeps it in the same database. So a copy of one table gives nothing away, but a copy of the whole database does. To keep the secret apart, set `BETTER_AUTH_SECRET` in Vercel, to 32 or more random characters, before you open the page. One set there always wins. If it ever changes, what was sealed can no longer be read, and you paste those keys again.
+
+**Money.** Every model call goes through your own project's AI Gateway, and Lines asks each one for zero data retention. Vercel allows that only on a paid Pro or Enterprise plan, or on a team that has bought AI Gateway credit. Free credit does not count, and a call that asks without it is refused. So, before your first race or chat, buy AI Gateway credit, any amount, and set a budget on your project, in AI Gateway, under Budgets. A Brief whose rules have no signed lines calls no model.
+
+#### Or from your own machine
+
+You need Node 24 or later, pnpm 10, and the Vercel CLI. Fork this repo, then clone your fork. In it:
 
 ```sh
 pnpm install
@@ -52,8 +72,6 @@ pnpm lines init
 
 `lines init` asks for your GitHub handle. From then on, only your yes counts. The rules that came with it turn back into drafts, for you to accept or delete.
 
-### 2. Set it up
-
 Import your fork into Vercel, with `agents/brief` as its root directory, and deploy it. That gives you its address. Then:
 
 ```sh
@@ -61,10 +79,7 @@ vercel link --cwd agents/brief
 pnpm lines setup
 ```
 
-It connects your Slack, your repo, and your sign-in to the workbench, and saves each key in your Vercel project. `pnpm lines setup --dry-run` shows every step first, and does none of them. You also need:
-
-- **A database.** Add Neon from the Vercel Marketplace, or set `DATABASE_URL` in Vercel to any Postgres. Run [`agents/brief/tables.sql`](agents/brief/tables.sql) in it once.
-- **No model key.** The Brief's calls go through your project's AI Gateway.
+It connects your Slack, your repo, and your sign-in to the workbench, and saves each key in your Vercel project. `pnpm lines setup --dry-run` shows every step first, and does none of them. You also need a database: add Neon from the Vercel Marketplace, or set `DATABASE_URL` in Vercel to any Postgres. Lines makes its own tables in it.
 
 Deploy again, then sign in with GitHub at `<your app's address>/admin`. That page, the workbench, shows your rules and takes your yes to them. Vercel builds it by itself. To run it on your own machine:
 

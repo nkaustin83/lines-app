@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { PostgresStore, TicketStore, type Sql, type Store } from "@eve-lines/lane";
 import pg from "pg";
 
+import { makeLinesTables, once, tablesFirst } from "./tables.ts";
 import { FileTries, PostgresTries, type Tries } from "./tries.ts";
 import { whyNotReal, type Env } from "./where.ts";
 
@@ -18,6 +19,7 @@ export function isNeon(url: string): boolean {
 }
 
 const pools = new Map<string, pg.Pool>();
+const neonTables = new Map<string, () => Promise<void>>();
 
 /**
  * The address with its TLS said plainly. pg 8 treats sslmode prefer, require, and verify-ca as verify-full, and warns
@@ -38,7 +40,8 @@ export function withPlainTls(url: string): string {
 function poolAt(url: string): pg.Pool {
   const made = pools.get(url);
   if (made !== undefined) return made;
-  const pool = new pg.Pool({ connectionString: withPlainTls(url), max: 3, idleTimeoutMillis: 5_000, connectionTimeoutMillis: 10_000, allowExitOnIdle: true });
+  // It makes Lines' tables before its first question, so a fresh database needs no one to run tables.sql.
+  const pool = tablesFirst(new pg.Pool({ connectionString: withPlainTls(url), max: 3, idleTimeoutMillis: 5_000, connectionTimeoutMillis: 10_000, allowExitOnIdle: true }));
   // A connection dropped while idle is replaced by the next question. Unheard, it would stop the app.
   pool.on("error", () => console.error("A database connection was dropped while idle."));
   pools.set(url, pool);
@@ -68,6 +71,13 @@ export async function connectTo(url: string): Promise<Sql> {
   if (isNeon(url)) {
     const { neon } = await import("@neondatabase/serverless");
     const sql = neon(url, { fullResults: true });
+    // Its tables first, once in each process: by Neon's own transaction, all of tables.sql in one call.
+    let first = neonTables.get(url);
+    if (first === undefined) {
+      first = once(() => makeLinesTables({ query: (text, params) => sql.query(text, params), inOne: async (all) => void (await sql.transaction(all.map(([text, params]) => sql.query(text, params)))) }));
+      neonTables.set(url, first);
+    }
+    await first();
     return { query: (text, params) => sql.query(text, params) };
   }
   const pool = poolAt(url);

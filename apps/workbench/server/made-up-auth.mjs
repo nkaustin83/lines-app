@@ -38,7 +38,7 @@ export function madeUpGitHub() {
     }
     if (!github.token || request.headers.get("authorization") !== `Bearer ${github.token}`) return json({ message: "Bad credentials" }, 401);
     const { login, id, name, email, verified, status = 200 } = github.says;
-    if (at === "https://api.github.com/user") return json({ login, id, name, email: null, avatar_url: "" }, status);
+    if (at === "https://api.github.com/user") return json({ login, id, name, email: null, avatar_url: github.says.avatar ?? "" }, status);
     if (at === "https://api.github.com/user/emails") return json(email ? [{ email, primary: true, verified }] : []);
     throw new Error(`nothing here calls ${at}`);
   };

@@ -1,7 +1,7 @@
 export const TOKEN: string;
 export const CLIENT_SECRET: string;
 export type MadeUpGitHub = {
-  says: { login?: unknown; id?: unknown; name?: string; email?: string | null; verified?: boolean; expires?: number; status?: number; refreshes?: boolean };
+  says: { login?: unknown; id?: unknown; name?: string; email?: string | null; verified?: boolean; expires?: number; status?: number; refreshes?: boolean; avatar?: string };
   challenge: string;
   calls: string[];
   breaks: string | null;

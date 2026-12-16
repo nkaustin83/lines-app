@@ -15,22 +15,25 @@ import { AT, type Env, type Outside, owner } from "./sign-in.ts";
 export const APP_KEY = `${AT}/app-key`;
 export type AppPool = { query(sql: string, values?: unknown[]): Promise<{ rows: Record<string, unknown>[] }> };
 
-/** The seal's own key, from BETTER_AUTH_SECRET, for this use alone: the same secret, but never the same key as anything else. */
-const sealKey = (secret: string): Buffer => Buffer.from(hkdfSync("sha256", secret, "lines app key", "v1", 32));
+/** The seal's own key, from BETTER_AUTH_SECRET, for one use alone: the same secret, but never the same key for two uses. */
+const sealKey = (secret: string, purpose: string): Buffer => Buffer.from(hkdfSync("sha256", secret, purpose, "v1", 32));
+/** The App's key's purpose, as it was first sealed: a key kept before this reads as it did. */
+const APP_SEAL = "lines app key";
 
 /** Seals a private key with AES-256-GCM: v1.<iv>.<tag>.<sealed>, each base64url. Anyone with the database alone has nothing. */
-export function seal(secret: string, plain: string): string {
+export function seal(secret: string, plain: string, purpose = APP_SEAL): string {
   const iv = randomBytes(12);
-  const c = createCipheriv("aes-256-gcm", sealKey(secret), iv);
+  const c = createCipheriv("aes-256-gcm", sealKey(secret, purpose), iv);
   const sealed = Buffer.concat([c.update(plain, "utf8"), c.final()]);
   return ["v1", iv, c.getAuthTag(), sealed].map((p) => (typeof p === "string" ? p : p.toString("base64url"))).join(".");
 }
 /** The key a seal holds, or null when it was not sealed with this secret, or has been changed. */
-export function unseal(secret: string, sealedText: string): string | null {
+export function unseal(secret: string, sealedText: string, purpose = APP_SEAL): string | null {
   const [v, iv, tag, sealed, ...more] = sealedText.split(".");
-  if (v !== "v1" || !iv || !tag || !sealed || more.length) return null;
+  // An empty value seals to an empty last part: "" is a value, as the morning switch's off is.
+  if (v !== "v1" || !iv || !tag || sealed === undefined || more.length) return null;
   try {
-    const d = createDecipheriv("aes-256-gcm", sealKey(secret), Buffer.from(iv, "base64url"));
+    const d = createDecipheriv("aes-256-gcm", sealKey(secret, purpose), Buffer.from(iv, "base64url"));
     d.setAuthTag(Buffer.from(tag, "base64url"));
     return Buffer.concat([d.update(Buffer.from(sealed, "base64url")), d.final()]).toString("utf8");
   } catch {
@@ -73,12 +76,27 @@ const made = new Map<string, { token: string; until: number }>();
  * The App's installation token for the rules repo, or null: no key kept, the owner set "own tokens only", the App is not installed
  * there, or GitHub said no. It is made for that one repo alone, with what the App itself may do there.
  */
-export async function appToken(env: Env, pool: () => AppPool, repo: { owner: string; repo: string }, { send = fetch, now = Date.now }: { send?: typeof fetch; now?: () => number } = {}): Promise<string | null> {
+export async function appToken(env: Env, pool: () => AppPool, repo: { owner: string; repo: string }, how: { send?: typeof fetch; now?: () => number } = {}): Promise<string | null> {
+  return tokenFor(env, pool, repo, { ...how, forPeople: true });
+}
+
+/**
+ * The App's installation token for a repo, for the Brief itself, Phase D, agreed with the runs lane: to read LINES_REPO's issues and
+ * label them where no GITHUB_SANDBOX_TOKEN is set. "Own tokens only" is about what people write, so it does not hold here. It throws,
+ * in plain words, when there is none.
+ */
+export async function installationToken(env: Env, pool: () => AppPool, repo: { owner: string; repo: string }, how: { send?: typeof fetch; now?: () => number } = {}): Promise<string> {
+  const token = await tokenFor(env, pool, repo, { ...how, forPeople: false });
+  if (!token) throw new Error(`Lines' GitHub App has no token for ${repo.owner}/${repo.repo}: its key is not kept, or it is not installed there.`);
+  return token;
+}
+
+async function tokenFor(env: Env, pool: () => AppPool, repo: { owner: string; repo: string }, { send = fetch, now = Date.now, forPeople }: { send?: typeof fetch; now?: () => number; forPeople: boolean }): Promise<string | null> {
   const clientId = env["LINES_GITHUB_CLIENT_ID"];
   const secret = env["BETTER_AUTH_SECRET"];
   if (!clientId || !secret || secret.length < 32) return null;
   const set = await settingsOf(pool);
-  if (set.ownTokensOnly || !set.sealed) return null;
+  if ((forPeople && set.ownTokensOnly) || !set.sealed) return null;
   const at = `${repo.owner}/${repo.repo}`.toLowerCase();
   const had = made.get(at);
   if (had && had.until > now()) return had.token;

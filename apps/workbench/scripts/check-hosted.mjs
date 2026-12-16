@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 const dist = resolve(process.argv[2] ?? fileURLToPath(new URL("../dist", import.meta.url)));
 /** No page built may hold one. */
 const EVERYWHERE = [
-  [/\/eve\/v1(?!\/lines\/(?:rules|race|labels|who|people|chat|drafts|sign-in\?another|sign-in\?create|sign-in\?with=google&create|sign-in\?with=google|sign-in\/code|sign-in\/enter|link\/github|unlink\/github|app-key|sign-in|sign-out)(?=["'`]))/, "a route it may not ask"],
+  [/\/eve\/v1(?!\/lines\/(?:rules|race|labels|who|people|chat|drafts|sign-in\?another|sign-in\?create|sign-in\?with=google&create|sign-in\?with=google|sign-in\/code|sign-in\/enter|link\/github|unlink\/github|app-key|setup\/repos|setup\/channels|setup|sign-in\?create&then=setup|sign-in\?with=google&create&then=setup|sign-in|sign-out)(?=["'`]))/, "a route it may not ask"],
   [/eve\/client/, "eve's client"],
   [/sessions\.create/, "eve's client"],
   [/127\.0\.0\.1:4328/, "the agent's dev port"],
@@ -33,8 +33,8 @@ const VISITOR = [
   [/ruleset-drafts/, "an admin's drafts"],
   [/What you may do here|Waiting for your yes/, "the page a person signs in to"],
 ];
-/** The admin's own files. One by any other name is held to the stricter list. */
-const ADMINS = /^(admin\.html|assets\/admin-[\w-]+\.js)$/;
+/** The admin's own files, and the setup page's, Phase D, each built by itself. One by any other name is held to the stricter list. */
+const ADMINS = /^(admin\.html|assets\/admin-[\w-]+\.js|setup\.html|assets\/setup-[\w-]+\.js)$/;
 
 const files = (dir) => readdirSync(dir).flatMap((n) => (statSync(join(dir, n)).isDirectory() ? files(join(dir, n)) : [join(dir, n)]));
 const found = [];
@@ -53,6 +53,7 @@ for (const f of files(dist)) {
 const front = seen.includes("index.html") ? readFileSync(join(dist, "index.html"), "utf8") : "";
 if (!front || !seen.some((n) => /^assets\/index-/.test(n)) || /admin-/.test(front)) found.push("the page anyone may read is not there by itself");
 if (!seen.includes("admin.html") || !seen.some((n) => /^assets\/admin-/.test(n))) found.push("the page an admin signs in to is not there");
+if (!seen.includes("setup.html") || !seen.some((n) => /^assets\/setup-/.test(n))) found.push("the setup page is not there");
 if (found.length) {
   console.log(`A built page holds what it may not:\n${found.join("\n")}`);
   process.exit(1);

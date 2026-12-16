@@ -5,6 +5,7 @@ import { apply, isTicketId, NotATicketError, TicketRefusedError, type LabeledCas
 import { briefBlocks, leads } from "./brief";
 import { labelIssue } from "./label";
 import { itemsOf, shutNow } from "./morning";
+import { linesEnvFresh } from "./outside";
 import { mayApply } from "./owner";
 import { theStore } from "./store";
 
@@ -35,7 +36,7 @@ export async function answerTap(tap: Tap, slack: TapSlack): Promise<void> {
   const tell = (text: string) => slack.request("chat.postEphemeral", { channel, user: tap.userId, text });
 
   // Nate's pick 18: "Only me. Anyone else's tap does nothing and says why."
-  const verdict = mayApply(tap.principalId, process.env.LINES_OWNER);
+  const verdict = mayApply(tap.principalId, (await linesEnvFresh()).LINES_OWNER);
   if (!verdict.ok) {
     await tell(verdict.why);
     return;
