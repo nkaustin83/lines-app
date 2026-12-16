@@ -2,9 +2,14 @@
 
 # Lines
 
-Race decision models on your cases. Sign the winner. Your eve agent files, suggests, or asks.
+Lines builds decision rules for your EVE agent: race decision models on your own examples, sign the winner, and your agent acts, suggests, or asks.
 
 An agent makes the same small choices all day. Which label fits this issue? How urgent is it? Lines turns each one into a **decision rule**: one question, with fixed options, each described in a sentence a person wrote. A decision model scores the options. You decide how sure it has to be before your agent acts, and you sign that.
+
+1. **Write the rule.** Type its question and options, or draft them with the agent in the workbench.
+2. **Race models on your own examples.** A case is something the rule was asked, with the answer a person gave. Closed GitHub issues are the first source. You see the cost before anything is called.
+3. **Sign the winner's two lines.**
+4. **Your agent runs it.** It files, suggests, or asks. Every filing has Undo.
 
 Two lines on the model's score decide what your agent does:
 
@@ -18,6 +23,8 @@ Two lines on the model's score decide what your agent does:
 
 **Models never write.** They pick from options a person wrote.
 
+**It has run for real.** A race on 150 closed issues of [vercel/eve](https://github.com/vercel/eve) got 140 right, for under one cent. In Slack, the Brief has labeled real GitHub issues by itself on signed lines, and a real Undo took one back.
+
 **The Brief** is the agent that comes with it. It lists a GitHub repo's new issues in Slack, as cards you tap. To see its cards, with no key, no account, and nothing sent anywhere:
 
 ```sh
@@ -26,6 +33,8 @@ cd lines-app
 pnpm install
 pnpm --dir agents/brief cards
 ```
+
+More at [www.p-lines.co](https://www.p-lines.co). The workbench is built on [WX base](https://github.com/nkaustin83/wxbase), also MIT.
 
 ## Run it yourself
 
@@ -69,7 +78,19 @@ To check that a stranger can reach nothing: `node agents/brief/scripts/check-dep
 
 #### Who else gets in
 
-Anyone can make an account: at `<your app's address>/admin`, they press **Create an account** and sign in with GitHub. The account then waits. In **People**, you give it a yes, as an admin or a member, or a no, which deletes it. **Remove** ends someone's sessions and deletes them. Anyone `LINES_ADMINS` names is in already. `lines setup` makes your GitHub App public, so that people other than you can sign in with it.
+Anyone can make an account: at `<your app's address>/admin`, they press **Create an account** and come in by one of three ways. Each is on only when you set what it needs, in Vercel:
+
+| Way in | What it needs |
+|---|---|
+| GitHub | `LINES_GITHUB_CLIENT_ID` and `LINES_GITHUB_CLIENT_SECRET`, which `lines setup` writes. It makes your GitHub App public, so that people other than you can sign in with it |
+| A code by email | `RESEND_API_KEY`, which Resend sets when you add it from the Vercel Marketplace, and `LINES_EMAIL_FROM`, the address it sends from. A code is 6 digits, lasts 5 minutes, and takes 3 wrong tries |
+| Google | `LINES_GOOGLE_CLIENT_ID` and `LINES_GOOGLE_CLIENT_SECRET`, from an OAuth client in your Google Cloud account. Its redirect address is `<your app's address>/eve/v1/lines/auth/callback/google` |
+
+The account then waits. In **People**, you give it a yes, as an admin or a member, or a no, which deletes it. **Remove** ends someone's sessions and deletes them. Anyone `LINES_ADMINS` names is in already: a GitHub handle and its number, as ana:1234, or an email address, once they prove it by a code or by Google. Lines never joins two accounts because their addresses match.
+
+**Someone with no GitHub can still give a yes.** A yes is a commit in your rules repo. One who has GitHub linked makes it with their own GitHub key, as before. One with none makes it through your GitHub App, the one people sign in with: in **People**, under **Lines' GitHub App key**, paste the private key GitHub gives you once, and press **Keep this key**. Lines keeps it sealed in your database and never shows it again, to anyone. The commit names the person by their Lines account. With **Own tokens only** on, no one writes without their own GitHub.
+
+**An email address never goes in git.** Where Lines writes who did something, it writes a GitHub handle, or a Lines account's id and name. A check refuses a commit with an address in a rule's folder or in `rules/yeses.json`.
 
 | | You, the owner | An admin | A member |
 |---|---|---|---|
@@ -122,13 +143,13 @@ Commit, push, and let Vercel deploy. Then, in your channel, mention Lines with t
 
 `pnpm lines help` lists every command. [`agents/brief/.env.example`](agents/brief/.env.example) names every variable. [`SECURITY.md`](SECURITY.md) says what Lines can and cannot reach.
 
-## How it sits beside eve's `auto()`
+## How it sits beside EVE's `auto()`
 
-[eve](https://eve.dev) already has an approval helper called `auto()`. It asks a decision model to review one tool call. A `clear` runs, and a `caution` goes to a person. Lines does not replace it. Keep using it to guard your tools.
+[EVE](https://eve.dev) already has an approval helper called `auto()`. It asks a decision model to review one tool call. A `clear` runs, and a `caution` goes to a person. Lines does not replace it. Keep using it to guard your tools.
 
 Lines adds what `auto()` does not have: a choice among your own options, a score, two lines you set for each rule from your own cases, and your signature on them.
 
-## Mount a rule in your own eve agent
+## Mount a rule in your own EVE agent
 
 Each rule's folder, such as [`rules/type`](rules/type), has a `SKILL.md` you can hand to a coding agent, and a ready-made mount. By hand, it is three steps:
 
@@ -138,18 +159,24 @@ Each rule's folder, such as [`rules/type`](rules/type), has a `SKILL.md` you can
 
 Your agent gets one tool. A person gets the question, and your function gets the answer. Your agent's own model never sees the options, so it cannot pick one.
 
+
 ## What works today
 
 | | |
 |---|---|
 | Rules: write, accept, pause, undo, delete | Works |
 | Cases, the race, and signing, from the command line | Works |
-| The Brief, its taps, Undo, and the stop at 3 undos | Runs on a real Slack and GitHub: it labels by itself on signed lines, and a tap labels. Undo, and the stop at 3, are tested on stand-ins, and not yet on real ones |
+| The Brief in Slack, and its taps | Runs on a real Slack and GitHub. It labels by itself on signed lines, and a tap labels |
+| Undo | Works on a real Slack and GitHub: it takes the label off the issue, and the rule counts it |
+| The stop at 3 undos | Tested on stand-ins. Live, it has counted one undo, not yet three |
 | Connecting Slack from one link | Tested without Slack. Not yet run on a real one |
 | Postgres | Runs on Neon. Tested with Neon's driver and the standard one, on a Postgres inside the tests |
-| Export: a rule's folder, with its mount | Works. The mount is on npm as `@eve-lines/eve` |
+| Export: a rule's folder, with its mount | Works. The mount is on npm as [`@eve-lines/eve`](https://www.npmjs.com/package/@eve-lines/eve) |
 | The workbench, on your own machine | Works |
-| The workbench, on the web | Runs on Vercel, and its admin has signed in. Its yes is tested with a stand-in GitHub, and not yet on the real one |
+| The workbench, on the web: sign-in, accounts, and People | Works with real GitHub sign-in, tested with a second real person |
+| The workbench, on the web: the chat | Works. A real model answers and drafts rules |
+| The workbench, on the web: a race | Works. The 150-issue race above ran there |
+| The workbench, on the web: a yes becomes a commit | Tested with a stand-in GitHub. Not yet on a real repo |
 
 To watch the Brief run, with real taps on the stand-ins: `pnpm --dir agents/brief prove`.
 

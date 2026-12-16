@@ -226,6 +226,20 @@ function nothingGroup(items: readonly BriefItem[], fold: boolean): Block[] {
   return [{ type: "container", title: { type: "plain_text", text: name }, is_collapsible: true, default_collapsed: true, child_blocks: [section(words)] }];
 }
 
+/** What a posted Brief held, as counts alone: never an issue's number, title, or words, nor anyone's name. */
+export interface BriefCounts {
+  readonly issues: number;
+  readonly cards: number;
+  readonly filed: number;
+  readonly asking: number;
+  readonly waiting: number;
+}
+
+export function briefCounts(items: readonly BriefItem[], waiting: number): BriefCounts {
+  const of = (state: CardState) => items.filter((item) => standing(item) === state).length;
+  return { issues: new Set(items.map((item) => item.subject)).size, cards: items.length, filed: of("filed"), asking: of("open"), waiting };
+}
+
 export function briefBlocks(repo: string, all: readonly BriefItem[], options: BriefOptions = {}): { text: string; blocks: Block[] } {
   // Whole issues, oldest first, while there is room. Morning asks no more than fit, so this holds only as a stop.
   const items: BriefItem[] = [];

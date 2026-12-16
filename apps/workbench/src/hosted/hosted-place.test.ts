@@ -36,7 +36,7 @@ const setUp = (how: { at?: string; runs?: string; via?: "commit" | "pr"; status?
 };
 
 test("the page and the server name the same routes", () => {
-  assert.deepEqual(AT, { rules: RULES, race: RACE, who: ROUTES.who, in: ROUTES.in, another: `${ROUTES.in}?another`, create: `${ROUTES.in}?create`, drafts: DRAFTS, labels: LABELS, out: ROUTES.out });
+  assert.deepEqual(AT, { rules: RULES, race: RACE, who: ROUTES.who, in: ROUTES.in, another: `${ROUTES.in}?another`, create: `${ROUTES.in}?create`, google: `${ROUTES.in}?with=google`, createGoogle: `${ROUTES.in}?with=google&create`, code: ROUTES.code, enter: ROUTES.enter, link: ROUTES.link, unlink: ROUTES.unlink, drafts: DRAFTS, labels: LABELS, out: ROUTES.out });
 });
 
 test("it reads the rules from the server, and says who is signed in and where a change goes", async () => {
@@ -130,6 +130,11 @@ test("Sign out signs out, and one that failed never shows as done", async () => 
 
 test("who is in: no answer, or one that is not an answer, is no one", async () => {
   const of = (res: () => Response | Promise<Response>) => whoIsIn((async () => res()) as typeof fetch);
-  assert.deepEqual(await of(() => Response.json({ setUp: true, handle: "ana" })), { setUp: true, handle: "ana" });
+  const none = { github: false, google: false, email: false };
+  // A server from before Phase C says nothing of ways: GitHub is its one way.
+  assert.deepEqual(await of(() => Response.json({ setUp: true, handle: "ana" })), { setUp: true, ways: { ...none, github: true }, handle: "ana" });
+  assert.deepEqual((await of(() => Response.json({ setUp: false, handle: null }))).ways, none);
+  // Which ways are on, and the name to show, as the server says: a way it does not say is off.
+  assert.deepEqual(await of(() => Response.json({ setUp: true, ways: { github: true, email: true, google: "yes" }, handle: "lines:Xk3 Dana", name: "Dana", github: null })), { setUp: true, ways: { github: true, google: false, email: true }, handle: "lines:Xk3 Dana", name: "Dana", github: null });
   for (const bad of [() => Response.json({ handle: "ana" }, { status: 500 }), () => new Response("<html>"), () => Promise.reject(new Error("offline")), () => Response.json({ handle: 5 })]) assert.equal((await of(bad)).handle, null);
 });

@@ -53,7 +53,7 @@ const someone = async (login: string | null, id = 1, how: "create" | "in" = "cre
   }
   const call = async (method: "GET" | "POST", body?: unknown, origin = ADDRESS) => {
     const r = await routes.find((x) => x.method === method && x.path === PEOPLE)!.handler(ask(PEOPLE, { method, ...(method === "POST" ? { headers: { origin }, body: JSON.stringify(body) } : {}) }));
-    return { status: r.status, body: (await r.json()) as { people?: { id: string; login: string; name: string; role: string; named: boolean }[]; why?: string } };
+    return { status: r.status, body: (await r.json()) as { people?: { id: string; login: string; name: string; email?: string | null; role: string; named: boolean }[]; why?: string } };
   };
   return { call, role: async () => (await account(ask("/"), outside))?.role ?? null };
 };
@@ -65,7 +65,9 @@ test("the owner sees everyone: who is in, how, and who waits", async () => {
   const { status, body } = await ana.call("GET");
   assert.equal(status, 200);
   assert.deepEqual(body.people!.map(({ login, name, role, named }) => [login, name, role, named]), [["ana", "ana of Lines", "owner", true], ["mallory", "mallory of Lines", "waiting", false]]);
-  assert.deepEqual(Object.keys(body.people![0]!).sort(), ["id", "login", "name", "named", "role", "since"]);
+  assert.deepEqual(Object.keys(body.people![0]!).sort(), ["email", "id", "login", "name", "named", "role", "since"]);
+  // A GitHub account's address is GitHub's own, which reaches no one: it is not shown.
+  assert.deepEqual(body.people!.map((p) => p["email"]), [null, null]);
 });
 
 test("a yes lets them in at once, as what it says, and can be changed", async () => {

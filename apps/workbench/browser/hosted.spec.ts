@@ -214,7 +214,8 @@ test("off and on are commits, and another admin may look and change nothing", as
 test("someone with no account is told so, and is not let in", async ({ page }) => {
   signsInAs("mallory", 9);
   await signIn(page);
-  await expect(page.getByText("You have no account here yet. Create one with GitHub, and this Lines' owner says yes or no.")).toBeVisible();
+  // By any way that is on, not GitHub alone, since Nate's order of Dec 16, C9.
+  await expect(page.getByText("You have no account here yet. Create one, and this Lines' owner says yes or no.")).toBeVisible();
   await expect(page.getByText("You came from GitHub as mallory")).toBeVisible();
   // Nor does it say who could.
   await expect(page.getByText(new RegExp(`${owner}|ana`, "i"))).toHaveCount(0);

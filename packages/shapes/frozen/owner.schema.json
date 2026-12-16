@@ -15,6 +15,10 @@
           "type": "null"
         }
       ]
+    },
+    "lines": {
+      "type": "string",
+      "pattern": "^lines:([A-Za-z0-9]{1,64}) ([^\\s@\\p{Cc}](?:[^@\\p{Cc}]{0,78}[^\\s@\\p{Cc}])?)$"
     }
   },
   "required": [

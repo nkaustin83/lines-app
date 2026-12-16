@@ -3,6 +3,8 @@ import { convert, giveYes, readRuleset } from "@eve-lines/rules";
 import { parseLines, parseRule } from "@eve-lines/shapes";
 import { githubRepo } from "@eve-lines/rules/github";
 import { betterAuth } from "better-auth";
+import { emailOTP } from "better-auth/plugins";
+import { waitUntil } from "@vercel/functions";
 import { defineChannel, GET, POST } from "eve/channels";
 
 import { hostedRoutes, repoDoor, repoOf, type Rules } from "../../../../apps/workbench/server/hosted.ts";
@@ -26,7 +28,7 @@ const door = rulesFetch(() => repoOf(process.env), () => casesRepo(process.env))
 let made: Auth | null = null;
 function auth(): Auth | null {
   if (made !== null) return made;
-  const options = signInOptions(process.env, thePool());
+  const options = signInOptions(process.env, thePool(), { emailOTP, waitUntil });
   return options === null ? null : (made = betterAuth(options) as unknown as Auth);
 }
 
@@ -41,7 +43,9 @@ const kit = {
   ask: whyNotReal(process.env) === null ? race.gatewayAsk() : null,
 };
 
-const outside = { env: process.env, auth };
+// `send` is the door for the App's two calls, C6: which installation it has on the rules repo, and its token. Until the
+// workbench takes it, those two go by plain fetch.
+const outside = { env: process.env, auth, send: door };
 const routes = hostedRoutes(rules as unknown as Rules, { ...outside, race: kit as unknown as RaceKit });
 
 // The chat. It is made with the workbench's one guard too, and asks a model in production alone. It reads the rules from

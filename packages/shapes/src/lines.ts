@@ -9,11 +9,12 @@
 // parseLinesFile is the one place a line from this file becomes one.
 import { z } from "zod";
 
+import { signer } from "./signer.ts";
+
 /** Lowercase words joined by dashes: a rule's id. */
 const slug = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "lowercase words joined by dashes");
 const modelId = z.string().regex(/^[a-z0-9-]+\/[a-z0-9.-]+$/, "a gateway id such as typesafe-ai/jev-1.14.0");
 const share = z.number().min(0).max(1);
-const githubHandle = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/, "a GitHub handle");
 
 /** The calibration cases at or above a line, and how many of them the model got right. */
 export const AboveLineSchema = z
@@ -55,9 +56,9 @@ export const LineSchema = z
     call: share,
     zeroDataRetention: z.boolean(),
     /** Who signed the exemption, when zero retention is off. */
-    exemptionSignedBy: githubHandle.optional(),
-    /** Nate's GitHub handle. Nothing signs for him. */
-    signedBy: githubHandle,
+    exemptionSignedBy: signer.optional(),
+    /** The owner, by GitHub handle or Lines account. Nothing signs for them. */
+    signedBy: signer,
     /** The time of the saved answer that signed it. */
     signedAt: z.iso.datetime(),
     evidence: EvidenceSchema,

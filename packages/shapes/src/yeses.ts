@@ -11,8 +11,9 @@
 // changed and which lane follows.
 import { z } from "zod";
 
+import { signer } from "./signer.ts";
+
 const slug = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "lowercase words joined by dashes");
-const githubHandle = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/, "a GitHub handle");
 const fingerprint = z.string().regex(/^sha256:[a-f0-9]{64}$/, "a fingerprint");
 const share = z.number().min(0).max(1);
 
@@ -22,8 +23,8 @@ export const YES_KINDS = ["accept", "sign", "off", "on", "reopen", "undo", "dele
 /** What every yes says: which rule, who gave it, and when. */
 const given = {
   rule: slug,
-  /** The owner's GitHub handle. Nothing gives a yes for them. */
-  by: githubHandle,
+  /** The owner, by GitHub handle or Lines account. Nothing gives a yes for them. */
+  by: signer,
   /** When, with its offset. */
   at: z.iso.datetime({ offset: true }),
   /** Where it was given, when that was the hosted workbench, by the owner signed in with GitHub. */

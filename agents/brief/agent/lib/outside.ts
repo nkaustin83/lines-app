@@ -167,11 +167,17 @@ const RULES_MAY = ({ branch }: RulesPlace): readonly (readonly [method: string, 
   ["PATCH", `/git/refs/heads/${branch}`],
   ["POST", "/git/refs"],
   ["POST", "/pulls"],
+  // Lines' own GitHub App on the rules repo, for one with no GitHub, by Nate's order of Dec 16, C6: which installation it is.
+  ["GET", "/installation"],
 ];
+
+/** The App's one more call: an installation's token, by its number, and no other path, method, or host. C6. */
+const APP_TOKEN = /^https:\/\/api\.github\.com\/app\/installations\/\d+\/access_tokens$/;
 
 /**
  * The fetch the workbench's rules and races go through. Each call carries a signed-in admin's own GitHub key, so it may
  * reach the one repo the rules are in, and read the issues of the one the Brief reads, in production, and nothing else.
+ * For one with no GitHub, Lines' own App asks which installation it has on that repo, and for that installation's token.
  */
 export function rulesFetch(place: () => RulesPlace | null, issues: () => string | null, env: () => Env = () => process.env, send: typeof fetch = fetch): typeof fetch {
   return async (input, init) => {
@@ -179,7 +185,8 @@ export function rulesFetch(place: () => RulesPlace | null, issues: () => string 
     if (why !== null) refuse(`${why} No one signs in from here.`);
     const { method, url } = new Request(input, init);
     const read = `https://api.github.com/repos/${issues()}`;
-    if (issues() === null || method !== "GET" || !(url === read || (url.startsWith(`${read}/issues?`) && /\/issues\?state=closed&per_page=100&page=\d+$/.test(url)))) {
+    const appToken = method === "POST" && APP_TOKEN.test(url) && place() !== null;
+    if (!appToken && (issues() === null || method !== "GET" || !(url === read || (url.startsWith(`${read}/issues?`) && /\/issues\?state=closed&per_page=100&page=\d+$/.test(url))))) {
       const at = place() ?? refuse("the repo the rules are in is not set.");
       const base = `https://api.github.com/repos/${at.owner}/${at.repo}`;
       const path = url.startsWith(`${base}/`) ? url.slice(base.length) : null;

@@ -5,6 +5,11 @@
 import { thinkingPort } from "@wxbase/seam";
 
 import { showAlone, SignIn, TurnedAway, Waiting } from "./hosted/alone.tsx";
+import { AppKeyBox } from "./hosted/app-key.tsx";
+import { appKeyDoor } from "./hosted/app-key-door.ts";
+import { AccountPanel } from "./hosted/account.tsx";
+import { accountDoor } from "./hosted/account-door.ts";
+import { codeDoor } from "./hosted/code-door.ts";
 import { CHAT_UNREAD, chatThink, shownInPane } from "./hosted/chat.ts";
 import { AT, hostedPlace, inbox, outbox, whoIsIn } from "./hosted/hosted-place.ts";
 import { peopleDoor, waitingIn } from "./hosted/people-door.ts";
@@ -22,11 +27,16 @@ const CHAT_WORDS = { title: "Chat with eve", prompt: "Ask eve what is going on i
 const go = (to: string) => location.assign(to);
 const home = () => go("/");
 const create = () => go(AT.create);
-const { setUp, handle, role, running, cameAs } = await whoIsIn(get);
+const { setUp, ways, handle, name = handle ?? "", github = null, role, running, cameAs } = await whoIsIn(get);
 
 if (!handle || !role) {
-  if (new URLSearchParams(location.search).has("refused")) showAlone("Ask the owner", <TurnedAway cameAs={cameAs ?? null} go={{ create, another: () => go(AT.another), home }} />);
-  else showAlone("Sign in to Lines", <SignIn setUp={setUp} go={{ in: () => go(AT.in), create, home }} />);
+  const asked = new URLSearchParams(location.search);
+  // With GitHub alone, Create an account goes straight there; with more ways, to this page, asking how.
+  const onlyGitHub = ways.github && !ways.google && !ways.email;
+  const createHere = () => (onlyGitHub ? create() : go("/admin.html?create"));
+  const signIn = { in: () => go(AT.in), google: () => go(AT.google), create, createGoogle: () => go(AT.createGoogle), home, done: go };
+  if (asked.has("refused")) showAlone("Ask the owner", <TurnedAway cameAs={cameAs ?? null} go={{ create: createHere, another: () => go(AT.another), home }} />);
+  else showAlone(asked.has("create") ? "Create an account" : "Sign in to Lines", <SignIn setUp={setUp} ways={ways} codes={codeDoor(get)} creating={asked.has("create")} go={signIn} />);
 } else if (role === "waiting") {
   const out = async () => {
     const res = await get(AT.out, { method: "POST" }).catch(() => null);
@@ -34,19 +44,20 @@ if (!handle || !role) {
     home();
     return null;
   };
-  showAlone("Your account waits", <Waiting handle={handle} go={{ look: () => location.reload(), out }} />);
+  showAlone("Your account waits", <Waiting handle={name} go={{ look: () => location.reload(), out }} />);
 } else {
   // Known by their own handle. Only the owner's is the owner's, and only the owner accepts.
-  const me: Looking = { kind: "person", id: sameHandle(handle, owner) ? owner : handle, name: handle };
+  const me: Looking = { kind: "person", id: sameHandle(handle, owner) ? owner : handle, name };
   const built = await readRuleset(rulesetFiles, null, owner);
   const people = role === "owner" ? peopleDoor(get) : null;
   const more = () => (role === "member" ? [{ about: "What you may do here", words: "member" }] : []);
   // Races, and the signing of their lines: Nate passed the walk, Dec 11, "2. Done."
-  const host = hostedPlace({ handle, fetch: get, go, running: running ?? null, races: true, more, ...(role === "member" ? { built: rulesetFiles } : {}) });
+  const host = hostedPlace({ handle, name, fetch: get, go, running: running ?? null, races: true, more, ...(role === "member" ? { built: rulesetFiles } : {}) });
   // A draft goes to the owner by Send to owner, and the owner's Rules shows what was sent: the orchestrator's call, Dec 11, B.
   const sent = role === "owner" ? { inbox: inbox(get) } : { outbox: outbox(get) };
-  const door = rulesDoor({ built, me, owner, store: localStorage, host, drafter: `${handle}, by hand`, ...sent });
-  if (people) door.people = { waiting: () => waitingIn(people.now()).length, listen: people.listen, body: <PeopleList door={people} /> };
+  const door = rulesDoor({ built, me, owner, store: localStorage, host, drafter: `${name}, by hand`, ...sent });
+  door.account = { body: <AccountPanel me={{ name, handle, github, role }} gitHubOn={ways.github} door={accountDoor(get)} go={{ to: go, again: () => location.reload() }} /> };
+  if (people) door.people = { waiting: () => waitingIn(people.now()).length, listen: people.listen, body: (<><PeopleList door={people} /><AppKeyBox door={appKeyDoor(get)} /></>) };
   if (people) {
     void people.refresh();
     addEventListener("focus", () => void people.refresh());

@@ -68,6 +68,18 @@ const [{ betterAuth }, { getMigrations }, { PGlite }] = await Promise.all([from(
 made = await madeUpAuth({ betterAuth, getMigrations, PGlite, signInOptions }, env);
 
 const jar = new Map();
+/**
+ * What /who says, with its ways taken out once they are held to their shape: exactly github, google, and email, each true or
+ * false, and nothing that names a person. Here GitHub alone is set up, so only it is on.
+ */
+async function whoSays() {
+  const { ways, ...rest } = await (await ask(ROUTES.who)).json();
+  assert.deepEqual(Object.keys(ways ?? {}).sort(), ["email", "github", "google"]);
+  for (const on of Object.values(ways)) assert.equal(typeof on, "boolean");
+  assert.deepEqual(ways, { github: true, google: false, email: false });
+  return rest;
+}
+
 /** Goes on as whoever these cookies are. */
 let owners = new Map();
 const be = (cookies) => {
@@ -103,7 +115,7 @@ const STEPS = [
     signsIn.says = { ...signsIn.says, login: "someone-else", id: 8, email: "someone@example.com" };
     assert.equal((await signIn()).headers.get("location"), "/admin.html?refused");
     // What that page is told: who they came as, and nothing of who could.
-    assert.deepEqual(await (await ask(ROUTES.who)).json(), { setUp: true, handle: null, cameAs: "someone-else" });
+    assert.deepEqual(await whoSays(), { setUp: true, handle: null, cameAs: "someone-else" });
     assert.equal((await ask(RULES)).status, 401);
     for (const table of ["lines_user", "lines_account", "lines_session"]) assert.deepEqual(await made.rows(table), [], `${table} holds someone turned away`);
     signsIn.says = { ...signsIn.says, login: OWNER, id: 7, email: "owner@example.com" };
@@ -143,7 +155,7 @@ const STEPS = [
     jar.clear();
     signsIn.says = { ...signsIn.says, login: "someone-else", id: 8, name: "Someone Else", email: "someone@example.com" };
     await signIn("?create");
-    assert.deepEqual(await (await ask(ROUTES.who)).json(), { setUp: true, handle: "someone-else", role: "waiting" });
+    assert.deepEqual(await whoSays(), { setUp: true, handle: "someone-else", name: "Someone Else", github: "someone-else", role: "waiting" });
     for (const path of [RULES, PEOPLE]) assert.equal((await ask(path)).status, 403, path);
     const [, row] = await made.rows("lines_user");
     assert.deepEqual([row.login, row.name, row.role, JSON.stringify(row).includes("someone@example.com")], ["someone-else", "Someone Else", null, false]);
@@ -155,7 +167,7 @@ const STEPS = [
     const id = people.find((p) => p.login === "someone-else").id;
     assert.equal((await ask(PEOPLE, { method: "POST", body: { do: "member", id }, origin: ADDRESS })).status, 200);
     be(theirs);
-    assert.equal((await (await ask(ROUTES.who)).json()).role, "member");
+    assert.equal((await whoSays()).role, "member");
     assert.deepEqual([(await press({ do: "off", rule: "proof-of-hosting" })).status, (await ask(PEOPLE)).status, gitHub.messages().length], [403, 403, 3]);
   }],
   ["the owner removes them, and they are signed out, with nothing of them kept", async () => {
@@ -164,7 +176,7 @@ const STEPS = [
     const { people } = await (await ask(PEOPLE)).json();
     assert.equal((await ask(PEOPLE, { method: "POST", body: { do: "remove", id: people.find((p) => p.login === "someone-else").id }, origin: ADDRESS })).status, 200);
     be(theirs);
-    assert.equal((await (await ask(ROUTES.who)).json()).handle, null);
+    assert.equal((await whoSays()).handle, null);
     for (const table of ["lines_user", "lines_account", "lines_session"]) assert.equal((await made.rows(table)).length, 1, table);
     be(owners);
   }],

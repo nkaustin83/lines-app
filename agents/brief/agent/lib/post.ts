@@ -1,5 +1,5 @@
 // Posts one Brief, however it was started: by the owner's mention, or by the morning schedule.
-import { briefBlocks, type Block } from "./brief";
+import { briefBlocks, briefCounts, type Block, type BriefCounts } from "./brief";
 import { itemsOf, morningBrief, shutNow } from "./morning";
 import { theStore } from "./store";
 
@@ -10,7 +10,8 @@ export class BriefError extends Error {
   override readonly name = "BriefError";
 }
 
-export async function postBrief(send: Send): Promise<void> {
+/** Posts the Brief, and says what it held, as counts alone. */
+export async function postBrief(send: Send): Promise<BriefCounts> {
   const brief = await morningBrief();
   const items = await itemsOf(brief);
   const shut = await shutNow();
@@ -22,7 +23,7 @@ export async function postBrief(send: Send): Promise<void> {
       // Saved only once it is posted. An issue counts as asked when a saved Brief holds it, so a Brief that never
       // reached Slack loses nothing: the next one asks again.
       await (await theStore()).saveBrief(brief);
-      return;
+      return briefCounts(items, brief.waiting);
     }
     refused = response.error;
     if (refused !== "invalid_blocks") break;
@@ -53,4 +54,9 @@ export async function briefOnAsk(send: Send, tell: (text: string) => Promise<unk
   } finally {
     running = false;
   }
+}
+
+/** The morning run's one log line on a good run: counts alone. */
+export function morningSaid(held: BriefCounts): string {
+  return `The morning Brief posted: ${held.issues} issues, ${held.cards} cards, ${held.filed} labels put on by itself, ${held.asking} questions, ${held.waiting} left for the next.`;
 }

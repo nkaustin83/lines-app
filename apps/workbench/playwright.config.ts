@@ -10,6 +10,8 @@ export default defineConfig({
   testDir: "browser",
   outputDir: "test-results/out",
   fullyParallel: true,
+  // At most two at once, by Nate's pick of Dec 15, 2 A: the join queue runs on his laptop, and memory is shared.
+  workers: 2,
   forbidOnly: true,
   retries: 0,
   reporter: [["list"], ["json", { outputFile: "test-results/kit.json" }]],

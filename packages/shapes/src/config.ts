@@ -3,11 +3,18 @@
 // that says what changed and which lane follows.
 import { z } from "zod";
 
-const slug = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "lowercase words joined by dashes");
-const githubHandle = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/, "a GitHub handle");
+import { GITHUB_HANDLE, LINES_ACCOUNT } from "./signer.ts";
 
-/** config/owner.json: the one person whose yes counts. Null until `lines init` says who. With no owner, no yes counts. */
-export const OwnerSchema = z.object({ about: z.string().optional(), github: githubHandle.nullable() }).strict();
+const slug = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "lowercase words joined by dashes");
+const githubHandle = z.string().regex(GITHUB_HANDLE, "a GitHub handle");
+const linesAccount = z.string().regex(LINES_ACCOUNT, 'a Lines account written "lines:<id> <name>"');
+
+/**
+ * config/owner.json: the one person whose yes counts. Null until `lines init` says who. With no owner, no yes counts.
+ * `github` is their GitHub handle, or null. `lines`, when there, is their Lines account: a yes in either form is theirs.
+ * Added Dec 16 by the order's C7; every owner.json before it still reads.
+ */
+export const OwnerSchema = z.object({ about: z.string().optional(), github: githubHandle.nullable(), lines: linesAccount.optional() }).strict();
 
 /** rules/brief.json: the project and workflow whose rules the Brief runs. A rule labeled for another never runs there. */
 export const BriefOfSchema = z.object({ kind: z.literal("lines-brief"), version: z.literal(1), project: slug, workflow: slug }).strict();

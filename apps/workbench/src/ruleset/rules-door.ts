@@ -67,7 +67,8 @@ export function rulesDoor({ built, me, owner, store, drafter, folder, placeOf, h
     const mine = draftItems();
     return [...sentItems(), ...mine, ...inRules().filter((i) => i.state !== "draft" || !mine.some((d) => d.rule.id === i.rule.id))];
   };
-  const build = (): Ruleset => ({ items: items(), lists: withAdded(read.lists, added()), problems: read.problems, folder: folderNow() });
+  let reads = 0;
+  const build = (): Ruleset => ({ items: items(), lists: withAdded(read.lists, added()), problems: read.problems, folder: folderNow(), reading: reads > 0 });
   let now = build();
   const changed = () => {
     now = build();
@@ -87,6 +88,8 @@ export function rulesDoor({ built, me, owner, store, drafter, folder, placeOf, h
   // a write holds what was written.
   let reading: Promise<void> = Promise.resolve();
   const readNow = async (from: Place): Promise<void> => {
+    reads++;
+    changed();
     try {
       const { files, answers } = await from.read();
       read = await readRuleset(files, answers, owner);
@@ -94,6 +97,7 @@ export function rulesDoor({ built, me, owner, store, drafter, folder, placeOf, h
     } catch (e) {
       trouble = host ? `${e instanceof Error && e.message ? e.message : "Your rules could not be read."} These are your rules as last read.` : `Your Lines folder could not be read, so these are your rules as last read${e instanceof Error && e.message ? `: ${e.message}` : "."}`;
     }
+    reads--;
     changed();
   };
   const refresh = (): Promise<void> => {

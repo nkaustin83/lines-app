@@ -5,7 +5,7 @@
 //
 // A car moves only when its calls have come back: until the first count, the cars sit on the grid. With reduced motion, the line
 // and the cars hold still, and only the words and the numbers change. Black, white, and grey; red only on the lights.
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { money } from "./race.ts";
 
@@ -53,14 +53,15 @@ export function CostWait({ from, since }: { from: string; since: number }) {
   );
 }
 
-/** The five lights, once per race: they fill red, 0.4 seconds apart, then all go out together. */
-function Lights({ onOut }: { onOut: () => void }) {
+/** The five lights, once per race: they fill red, 0.4 seconds apart, then all go out together. Each step waits for the one
+ *  before it to be drawn, so all five are always seen, even on a busy machine: two timers set ahead of time could fire
+ *  in one turn, and five would never be drawn. onOut is held steady by the track, so a new render never starts them over. */
+function Lights({ onOut }: { onOut: (lit: number) => void }) {
   const [lit, setLit] = useState(0);
   useEffect(() => {
-    const ts = [1, 2, 3, 4, 5].map((n) => setTimeout(() => setLit(n), n * 400));
-    ts.push(setTimeout(() => (setLit(0), onOut()), 2400));
-    return () => ts.forEach(clearTimeout);
-  }, [onOut]);
+    const t = setTimeout(() => (lit < 5 ? setLit(lit + 1) : onOut(lit)), 400);
+    return () => clearTimeout(t);
+  }, [lit, onOut]);
   return (
     <div data-lights={lit} aria-hidden="true" className="flex gap-2">
       {[1, 2, 3, 4, 5].map((n) => (
@@ -99,12 +100,15 @@ const order = (models: RaceProgress["models"]) => [...models].sort((a, b) => Num
 /** 2A: the race, from the lights to the finish. `progress` is null until the server has counted the first calls back. */
 export function RaceTrack({ progress, planned, lights, finished, stopped }: { progress: RaceProgress | null; planned: RaceProgress; lights: boolean; finished: boolean; stopped?: string | null }) {
   const [out, setOut] = useState(() => !lights || stillWanted());
+  // How many lights were drawn before they went out here, held, so a check waits on it, never on the lights' passing moments.
+  const [ran, setRan] = useState<number | null>(null);
+  const lightsOut = useCallback((lit: number) => (setRan(lit), setOut(true)), []);
   const now = progress ?? planned;
   const ranked = order(now.models);
   const leader = ranked[0] && ranked[0].back > 0 && !ranked[0].dropped ? ranked[0].id : null;
   return (
-    <div data-race-track="" data-finished={finished ? "" : undefined} className="grid gap-3">
-      {out ? null : <Lights onOut={() => setOut(true)} />}
+    <div data-race-track="" data-finished={finished ? "" : undefined} data-lights-out={ran ?? undefined} className="grid gap-3">
+      {out ? null : <Lights onOut={lightsOut} />}
       <div className="grid gap-2">
         {now.models.map((m) => {
           const at = m.calls > 0 ? Math.min(1, m.back / m.calls) : 0;

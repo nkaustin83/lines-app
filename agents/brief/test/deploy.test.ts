@@ -20,9 +20,27 @@ test("tables.sql makes the tables the code uses and what makes them quick, and n
   assert.deepEqual(statements(here("tables.sql")), [...POSTGRES_TABLES, TRIES_TABLE, CHATS_TABLE, ...POSTGRES_INDEXES, ...statements(new URL("../../../apps/workbench/server/tables.sql", import.meta.url))]);
 });
 
-test("the spike's way to run a tool is shut on Vercel, whatever is set there", () => {
+test("the spike's way to run a tool is shut on Vercel, whatever is set there, by every method, as if no route were there", async () => {
   const spike = readFileSync(here("agent/channels/spike.ts"), "utf8");
-  assert.match(spike, /=> \{\s*if \(process\.env\.LINES_SPIKE !== "1" \|\| process\.env\.VERCEL_ENV !== undefined\) return new Response\("Not found", \{ status: 404 \}\);/);
+  // POST asks first, before it reads the request, and every other method only answers that no route is there.
+  assert.match(spike, /POST\(PATH, async \(request, \{ invokeTool \}\) => \{\s*if \(!spikeIsOpen\(\)\) return noSuchRoute\(request\);/);
+  const others = ["GET", "HEAD", "PUT", "PATCH", "DELETE", "OPTIONS"];
+  for (const method of others) assert.ok(spike.includes(`    ${method}(PATH, async (request) => noSuchRoute(request)),\n`), method);
+  assert.equal([...spike.matchAll(/^\s*(\w+)\(PATH,/gm)].length, others.length + 1, "no other route on that path");
+
+  const { noSuchRoute, spikeIsOpen } = await import(here("agent/lib/gone.ts").href);
+  assert.equal(spikeIsOpen({ LINES_SPIKE: "1" }), true);
+  for (const env of [{}, { LINES_SPIKE: "0" }, ...["production", "preview", "development", ""].map((VERCEL_ENV) => ({ LINES_SPIKE: "1", VERCEL_ENV }))]) assert.equal(spikeIsOpen(env), false, JSON.stringify(env));
+
+  // Word for word what eve answered on production, Dec 16, for a route that is not there.
+  const url = "https://app.example/eve/v1/spike/invoke";
+  for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+    const r: Response = noSuchRoute(new Request(url, { method }));
+    assert.deepEqual([r.status, r.headers.get("content-type")], [404, "application/json; charset=utf-8"], method);
+    assert.equal(await r.text(), ["{", '  "error": true,', '  "status": 404,', `  "message": "Cannot find any route matching [${method}] ${url}"`, "}"].join("\n"), method);
+  }
+  const head: Response = noSuchRoute(new Request(url, { method: "HEAD" }));
+  assert.deepEqual([head.status, await head.text()], [404, ""]);
 });
 
 test(".env.example names every variable the Brief reads, and holds no value", () => {
@@ -45,12 +63,29 @@ test("after a deploy, every door is tried as a stranger's page would try it, and
     if (path === "/eve/v1/health") return new Response("{}", { status: 200 });
     assert.equal(init.headers.origin, STRANGER, path);
     const tried = door(path, init.method);
-    return tried === open ? new Response(null, how) : new Response(path === "/eve/v1/lines/who" ? '{"setUp":true,"handle":null}' : null, { status: tried.refuses[0]! });
+    const said = path === "/eve/v1/lines/who" ? '{"setUp":true,"ways":{"github":true,"google":false,"email":false},"handle":null}' : path === "/eve/v1/spike/invoke" ? `Cannot find any route matching [${init.method}] ${url}` : null;
+    return tried === open ? new Response(null, how) : new Response(said, { status: tried.refuses[0]! });
   };
   const passes = async (send: unknown) => (await checkDeploy("https://app.example", send)).every((r: any) => r.ok);
   assert.equal(await passes(site()), true);
   for (const path of ["/eve/v1/session", "/eve/v1/spike/invoke", "/eve/v1/slack"]) assert.ok(door(path, "POST"), path);
   for (const method of ["POST", "OPTIONS"]) assert.ok(door("/eve/v1/try", method), method);
+  for (const method of ["GET", "POST", "OPTIONS"]) assert.ok(door("/eve/v1/spike/invoke", method), `the spike, by ${method}`);
+  // The sign-in beyond GitHub: Google's way back, and a code asked for and entered, each tried as a stranger.
+  assert.ok(door("/eve/v1/lines/auth/callback/google", "GET"));
+  for (const part of ["code", "enter"]) assert.deepEqual(door(`/eve/v1/lines/sign-in/${part}`, "POST")?.refuses, [403], part);
+  // GitHub linked and unlinked, C5, and the App's key, C6, each tried as a stranger.
+  for (const part of ["link/github", "unlink/github"]) assert.deepEqual(door(`/eve/v1/lines/${part}`, "POST")?.refuses, [403], part);
+  for (const method of ["GET", "POST"]) assert.ok(door("/eve/v1/lines/app-key", method), `the App's key, by ${method}`);
+  // A visitor's /who says set up, no handle, and three yes-or-no ways, and nothing more.
+  const { visitorWho } = await import(here("scripts/check-deploy.mjs").href);
+  const ways = { github: true, google: false, email: false };
+  assert.equal(visitorWho(JSON.stringify({ setUp: true, ways, handle: null })), true);
+  assert.equal(visitorWho(JSON.stringify({ setUp: false, ways: { github: false, google: false, email: false }, handle: null })), true);
+  for (const said of [{ setUp: true, handle: null }, { setUp: true, ways, handle: "made-up-admin" }, { setUp: true, ways, handle: null, admins: ["made-up-admin"] }, { setUp: true, ways: { ...ways, slack: true }, handle: null }, { setUp: true, ways: { ...ways, email: "made-up@example.com" }, handle: null }, { setUp: "yes", ways, handle: null }]) {
+    assert.equal(visitorWho(JSON.stringify(said)), false, JSON.stringify(said));
+  }
+  assert.equal(visitorWho("not JSON"), false);
   for (const open of DOORS as Door[]) {
     assert.equal(await passes(site(open)), false, `${open.path} left open`);
     // Refused, and yet saying that page may read it.

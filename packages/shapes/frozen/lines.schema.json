@@ -45,11 +45,11 @@
           },
           "exemptionSignedBy": {
             "type": "string",
-            "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$"
+            "pattern": "(?:^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$)|(?:^lines:([A-Za-z0-9]{1,64}) ([^\\s@\\p{Cc}](?:[^@\\p{Cc}]{0,78}[^\\s@\\p{Cc}])?)$)"
           },
           "signedBy": {
             "type": "string",
-            "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$"
+            "pattern": "(?:^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$)|(?:^lines:([A-Za-z0-9]{1,64}) ([^\\s@\\p{Cc}](?:[^@\\p{Cc}]{0,78}[^\\s@\\p{Cc}])?)$)"
           },
           "signedAt": {
             "type": "string",

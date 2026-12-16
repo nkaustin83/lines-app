@@ -87,6 +87,10 @@ test("the whole walk: refused, signed in, converted, raced, signed, the commit, 
   await expect(sign).toBeDisabled();
   await one.getByRole("textbox").fill(RULE);
   await sign.click();
+  // Signing answers, and then Rules reads the rules again: wait on those two, never on a time. Dec 11, a fixed five seconds
+  // ran out under load before the second read was back.
+  await expect(page.getByRole("status").filter({ hasText: "lines are signed" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("[data-ruleset]:not([data-reading])")).toBeVisible({ timeout: 30_000 });
   await expect(row).toContainText("Signed");
   await expect(step(page)).toHaveText("Step 6 of 7");
   await page.getByRole("link", { name: /github\.com/ }).click();

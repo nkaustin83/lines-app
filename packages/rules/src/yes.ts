@@ -20,7 +20,7 @@ import {
 
 import { briefRulesSource } from "./brief.ts";
 import { asText, GENERATED, isId, LISTS, NotItsShape, readAs, ruleFile, sameText, textOf, withChange, YESES, type Files, type NewFiles } from "./files.ts";
-import { isOwner, readRuleset, type Ruleset, type RuleState } from "./ruleset.ts";
+import { isOwner, ownersFormOf, readRuleset, type Ruleset, type RuleState } from "./ruleset.ts";
 
 /** A line as a race proposes it: lines.json's, with no one's signature on it. */
 export type UnsignedLine = Omit<SignedLine, "signedBy" | "signedAt">;
@@ -52,12 +52,13 @@ export type Result =
 const no = (why: string): Result => ({ ok: false, why });
 const staleNow = (why: string): Result => ({ ok: false, why, stale: true });
 
-/** The owner's own spelling of their handle, when this yes is theirs, or why it does not count. */
+/** The owner's own form, as config/owner.json writes it, when this yes is theirs, or why it does not count. */
 function theirs(set: Ruleset, given: Given): { by: string } | { why: string } {
   if (set.owner === null) return { why: "No one owns this copy yet, so no yes counts. Run lines init, and say who does." };
-  if (!isOwner(given.by, set.owner)) return { why: `Only ${set.owner} gives a yes here, and this one is ${given.by}'s.` };
+  const by = ownersFormOf(given.by, set.ownerSigners);
+  if (by === null) return { why: `Only ${set.owner} gives a yes here, and this one is ${given.by}'s.` };
   if (Number.isNaN(Date.parse(given.at))) return { why: "The yes has no time." };
-  return { by: set.owner };
+  return { by };
 }
 
 /** Adds a yes at the end of the record. */
@@ -121,7 +122,7 @@ export async function giveYes(files: Files, ask: Ask, given: Given): Promise<Res
     const draft = state.state === "draft";
     // A yes counts by its time. One from before the last of its kind would say it counts, and change nothing.
     const kin = [["off", "on"], ["accept", "undo", "delete"], ["sign"], ["reopen"]].find((k) => k.includes(ask.kind)) ?? [];
-    const before = inOrder(set.yeses.yeses.filter((y) => y.rule === id && isOwner(y.by, set.owner) && kin.includes(y.kind))).at(-1);
+    const before = inOrder(set.yeses.yeses.filter((y) => y.rule === id && isOwner(y.by, set.ownerSigners) && kin.includes(y.kind))).at(-1);
     if (before && Date.parse(given.at) < Date.parse(before.at)) return no(`This yes is from before your last one, at ${before.at}. Check this computer's clock, and give it again.`);
     const base = { rule: id, by, at: given.at, ...(given.via ? { via: given.via } : {}), ...(given.answer ? { answer: given.answer } : {}) };
     const put = (change: NewFiles, yes: Yes, what: string) => done(files, { ...withYes(files, yes), ...change }, `rules/${id}: ${what}, by ${by} at ${given.at}`);

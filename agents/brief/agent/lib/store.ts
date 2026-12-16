@@ -20,13 +20,25 @@ export function isNeon(url: string): boolean {
 const pools = new Map<string, pg.Pool>();
 
 /**
+ * The address with its TLS said plainly. pg 8 treats sslmode prefer, require, and verify-ca as verify-full, and warns
+ * once in each process that pg 9 will not: "If you want the current behavior, explicitly use 'sslmode=verify-full'",
+ * pg-connection-string 2.14.1, index.js:226. So those three are written as verify-full, which is what each does today,
+ * and the warning stops. An address that asks for libpq's own meaning, by uselibpqcompat, and any other mode, are left as
+ * they are. Only that one value changes, as text, so nothing else in the address is read again or written another way.
+ */
+export function withPlainTls(url: string): string {
+  if (/[?&]uselibpqcompat=/.test(url)) return url;
+  return url.replace(/([?&]sslmode=)(prefer|require|verify-ca)(?=&|#|$)/, "$1verify-full");
+}
+
+/**
  * The standard driver, `pg`, one pool for each address. It holds few connections and drops an idle one soon, since many
  * copies of a deployed app may run at once. An address says whether it uses TLS, by sslmode, as Postgres addresses do.
  */
 function poolAt(url: string): pg.Pool {
   const made = pools.get(url);
   if (made !== undefined) return made;
-  const pool = new pg.Pool({ connectionString: url, max: 3, idleTimeoutMillis: 5_000, connectionTimeoutMillis: 10_000, allowExitOnIdle: true });
+  const pool = new pg.Pool({ connectionString: withPlainTls(url), max: 3, idleTimeoutMillis: 5_000, connectionTimeoutMillis: 10_000, allowExitOnIdle: true });
   // A connection dropped while idle is replaced by the next question. Unheard, it would stop the app.
   pool.on("error", () => console.error("A database connection was dropped while idle."));
   pools.set(url, pool);

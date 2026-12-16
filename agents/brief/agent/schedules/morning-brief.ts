@@ -1,7 +1,7 @@
 import { defineSchedule } from "eve/schedules";
 
 import { briefChannel, slackFetch } from "../lib/outside";
-import { postBrief } from "../lib/post";
+import { morningSaid, postBrief } from "../lib/post";
 import { zone } from "../lib/where";
 
 // The morning Brief: it reads, decides, bands, files the sure ones as the app, and posts the cards, with no
@@ -21,8 +21,10 @@ export default defineSchedule({
     const botToken = process.env.SLACK_BOT_TOKEN;
     if (channel === null || !botToken) throw new Error("Set LINES_BRIEF_CHANNEL to a channel's id, and SLACK_BOT_TOKEN.");
     const { callSlackApi } = await import("eve/channels/slack");
-    await postBrief(({ text, blocks }) =>
+    const held = await postBrief(({ text, blocks }) =>
       callSlackApi({ api: { fetch: slackFetch() }, botToken, operation: "chat.postMessage", body: { channel, text, blocks: JSON.stringify(blocks) } }),
     );
+    // One line on a good run, so the logs show it ran: counts alone, never an issue's number or title, nor a name.
+    console.log(morningSaid(held));
   },
 });

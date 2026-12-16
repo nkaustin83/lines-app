@@ -12,6 +12,7 @@ import {
   parseRule,
   parseYeses,
   reopenedTimes,
+  sameSigner,
   wordsFingerprint,
   type BriefOf,
   type Labels,
@@ -45,8 +46,10 @@ export interface RuleState {
 }
 
 export interface Ruleset {
-  /** The owner's GitHub handle, or null until someone is. */
+  /** The owner, by GitHub handle, or by Lines account when they have no handle; null until someone is. */
   readonly owner: string | null;
+  /** Every form the owner is known by in config/owner.json: their handle, their Lines account, or both. */
+  readonly ownerSigners: readonly string[];
   readonly rules: readonly RuleState[];
   readonly lists: Lists | null;
   readonly order: Order | null;
@@ -55,9 +58,18 @@ export interface Ruleset {
   readonly problems: readonly { readonly file: string; readonly problem: string }[];
 }
 
-/** Whether a handle is the owner's. GitHub reads big and small letters as one. No one is the owner of a copy with none. */
-export function isOwner(handle: string | null, owner: string | null): boolean {
-  return handle !== null && owner !== null && handle.toLowerCase() === owner.toLowerCase();
+/**
+ * Whether a signer is the owner: a GitHub handle, where GitHub reads big and small letters as one, or a Lines account,
+ * by its id alone. `owner` is one form or every form the owner is known by. No one is the owner of a copy with none.
+ */
+export function isOwner(signer: string | null, owner: string | readonly string[] | null): boolean {
+  if (signer === null || owner === null) return false;
+  return (typeof owner === "string" ? [owner] : owner).some((o) => sameSigner(signer, o));
+}
+
+/** The owner's own form for this signer, as config/owner.json writes it, or null when the signer is not the owner. */
+export function ownersFormOf(signer: string | null, ownerSigners: readonly string[]): string | null {
+  return signer === null ? null : (ownerSigners.find((o) => sameSigner(signer, o)) ?? null);
 }
 
 /** Reads it all. A file that does not fit its shape is a problem in words, and never stops the rest. */
@@ -72,10 +84,12 @@ export async function readRuleset(files: Files): Promise<Ruleset> {
       return null;
     }
   };
-  const owner = read(OWNER, parseOwner)?.github ?? null;
+  const ownerFile = read(OWNER, parseOwner);
+  const ownerSigners = [ownerFile?.github, ownerFile?.lines].filter((s): s is string => typeof s === "string");
+  const owner = ownerSigners[0] ?? null;
   const yeses = read(YESES, parseYeses) ?? { kind: "lines-yeses", version: 1, yeses: [] };
   // Only the owner's yes counts.
-  const theirs: Yeses = { ...yeses, yeses: yeses.yeses.filter((y) => isOwner(y.by, owner)) };
+  const theirs: Yeses = { ...yeses, yeses: yeses.yeses.filter((y) => isOwner(y.by, ownerSigners)) };
   const reopened = reopenedTimes(theirs);
   const latest = <K extends Yes["kind"]>(id: string, kinds: readonly K[]) => inOrder(theirs.yeses.filter((y): y is Extract<Yes, { kind: K }> => y.rule === id && (kinds as readonly string[]).includes(y.kind))).at(-1);
   const lists = read(LISTS, parseLists);
@@ -93,13 +107,13 @@ export async function readRuleset(files: Files): Promise<Ruleset> {
     if (labels && lists) for (const off of offTheLists(labels, lists)) problems.push({ file: ruleFile(id, "labels.json"), problem: `In it, ${off}.` });
     const words = await wordsFingerprint(rule);
     // The mark in its file holds only by the owner's latest word on record, and only in the words that yes was to.
-    const marked = isOwner(rule.acceptedBy, owner) && !rule.madeUp;
+    const marked = isOwner(rule.acceptedBy, ownerSigners) && !rule.madeUp;
     const word = latest(id, ["accept", "undo", "delete"]);
     const accepted = marked && word?.kind === "accept" && word.words === words;
     const lines = read(ruleFile(id, "lines.json"), parseLines);
     const signed = latest(id, ["sign"])?.line;
     const isSigned = (l: SignedLine) => signed !== undefined && signed.model === l.model && signed.call === l.call && signed.file === l.file && signed.words === words;
-    const mine = lines && !lines.madeUp ? lines.lines.filter((l) => l.rule === id && isOwner(l.signedBy, owner) && l.evidence.questionFingerprint === words && l.evidence.model === l.model && isSigned(l)) : [];
+    const mine = lines && !lines.madeUp ? lines.lines.filter((l) => l.rule === id && isOwner(l.signedBy, ownerSigners) && l.evidence.questionFingerprint === words && l.evidence.model === l.model && isSigned(l)) : [];
     // Two lines for one rule open neither, as the lane has it.
     const line = accepted && mine.length === 1 ? (mine[0] ?? null) : null;
     rules.push({
@@ -109,11 +123,11 @@ export async function readRuleset(files: Files): Promise<Ruleset> {
       words,
       state: line ? "signed" : accepted ? "accepted" : "draft",
       changedSinceAccepted: marked && word?.kind === "accept" && word.words !== words,
-      acceptedBySomeoneElse: rule.acceptedBy !== null && !isOwner(rule.acceptedBy, owner) ? rule.acceptedBy : null,
+      acceptedBySomeoneElse: rule.acceptedBy !== null && !isOwner(rule.acceptedBy, ownerSigners) ? rule.acceptedBy : null,
       line,
       off: isOff(theirs, id),
       reopenedAt: reopened[id] ?? null,
     });
   }
-  return { owner, rules, lists, order: read(ORDER, parseOrder), briefOf: read(BRIEF_OF, parseBriefOf), yeses, problems };
+  return { owner, ownerSigners, rules, lists, order: read(ORDER, parseOrder), briefOf: read(BRIEF_OF, parseBriefOf), yeses, problems };
 }

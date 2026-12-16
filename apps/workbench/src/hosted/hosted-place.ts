@@ -4,12 +4,14 @@ import type { LabelDoor, LabelLook, Race, RaceDoor, RaceLook, RacePlan, Refusal 
 import { asLabels, askOf, type BarTag, DID, type Host, type Place, Refused } from "../ruleset/place.ts";
 
 /** server/hosted.ts and server/sign-in.ts hold the same two. hosted-place.test.ts holds them together. */
-export const AT = { rules: "/eve/v1/lines/rules", race: "/eve/v1/lines/race", who: "/eve/v1/lines/who", in: "/eve/v1/lines/sign-in", another: "/eve/v1/lines/sign-in?another", create: "/eve/v1/lines/sign-in?create", drafts: "/eve/v1/lines/drafts", labels: "/eve/v1/lines/labels", out: "/eve/v1/lines/sign-out" };
+export const AT = { rules: "/eve/v1/lines/rules", race: "/eve/v1/lines/race", who: "/eve/v1/lines/who", in: "/eve/v1/lines/sign-in", another: "/eve/v1/lines/sign-in?another", create: "/eve/v1/lines/sign-in?create", google: "/eve/v1/lines/sign-in?with=google", createGoogle: "/eve/v1/lines/sign-in?with=google&create", code: "/eve/v1/lines/sign-in/code", enter: "/eve/v1/lines/sign-in/enter", link: "/eve/v1/lines/link/github", unlink: "/eve/v1/lines/unlink/github", drafts: "/eve/v1/lines/drafts", labels: "/eve/v1/lines/labels", out: "/eve/v1/lines/sign-out" };
 
 type Got = { files: Record<string, string>; at?: string; repo: string; branch: string; via: "commit" | "pr" };
 type Saved = { at: string; url: string | null; via: "commit" | "pr" };
 type Given = {
   handle: string;
+  /** What to show for them, when it is not their handle. */
+  name?: string | undefined;
   fetch: typeof fetch;
   /** Leaves this page for another of this Lines' own. */
   go(to: string): void;
@@ -32,17 +34,26 @@ const EVERY_MS = 15_000;
 export type Role = "owner" | "admin" | "member" | "waiting";
 const ROLES: readonly unknown[] = ["owner", "admin", "member", "waiting"] satisfies Role[];
 /** Who is signed in, what they may do, and whether anyone could be. No answer reads as no sign-in here. */
-export async function whoIsIn(get: typeof fetch): Promise<{ setUp: boolean; handle: string | null; role?: Role; running?: string; cameAs?: string }> {
+/** Which ways in are on for this Lines: GitHub, Google, and a code by email. */
+export type Ways = { github: boolean; google: boolean; email: boolean };
+const NO_WAYS: Ways = { github: false, google: false, email: false };
+/** A server from before Phase C says nothing of ways: then GitHub is its one way, when it is set up. */
+const waysIn = (w: unknown, setUp: boolean): Ways => (w && typeof w === "object" ? { github: (w as Ways).github === true, google: (w as Ways).google === true, email: (w as Ways).email === true } : { ...NO_WAYS, github: setUp });
+/**
+ * Who is signed in, what they may do, and whether anyone could be. No answer reads as no sign-in here. `handle` is how they are
+ * written where Lines keeps who did something; `name` is what to show: with no GitHub, the handle is their Lines account's.
+ */
+export async function whoIsIn(get: typeof fetch): Promise<{ setUp: boolean; ways: Ways; handle: string | null; name?: string; github?: string | null; role?: Role; running?: string; cameAs?: string }> {
   try {
     const res = await get(AT.who, { headers: { accept: "application/json" } });
-    const b = (await res.json()) as { setUp?: unknown; handle?: unknown; role?: unknown; running?: unknown; cameAs?: unknown };
-    return res.ok ? { setUp: b.setUp === true, handle: typeof b.handle === "string" ? b.handle : null, ...(ROLES.includes(b.role) ? { role: b.role as Role } : {}), ...(typeof b.running === "string" ? { running: b.running } : {}), ...(typeof b.cameAs === "string" ? { cameAs: b.cameAs } : {}) } : { setUp: false, handle: null };
+    const b = (await res.json()) as { setUp?: unknown; ways?: unknown; handle?: unknown; name?: unknown; github?: unknown; role?: unknown; running?: unknown; cameAs?: unknown };
+    return res.ok ? { setUp: b.setUp === true, ways: waysIn(b.ways, b.setUp === true), handle: typeof b.handle === "string" ? b.handle : null, ...(typeof b.name === "string" ? { name: b.name } : {}), ...(typeof b.github === "string" || b.github === null ? { github: b.github } : {}), ...(ROLES.includes(b.role) ? { role: b.role as Role } : {}), ...(typeof b.running === "string" ? { running: b.running } : {}), ...(typeof b.cameAs === "string" ? { cameAs: b.cameAs } : {}) } : { setUp: false, ways: NO_WAYS, handle: null };
   } catch {
-    return { setUp: false, handle: null };
+    return { setUp: false, ways: NO_WAYS, handle: null };
   }
 }
 
-export function hostedPlace({ handle, fetch: get, go, running = null, races = false, built, more, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }: Given): Host {
+export function hostedPlace({ handle, name, fetch: get, go, running = null, races = false, built, more, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }: Given): Host {
   let now: Got | null = null;
   let ended = false;
   let deploy: "waits" | "live" | "slow" | null = null;
@@ -139,7 +150,7 @@ export function hostedPlace({ handle, fetch: get, go, running = null, races = fa
   return {
     place,
     line(trouble) {
-      const bar: BarTag[] = [{ about: "Signed in as", words: handle }];
+      const bar: BarTag[] = [{ about: "Signed in as", words: name ?? handle }];
       bar.push(...(more?.() ?? []));
       if (ended) return { says: "Your GitHub sign-in has ended. Sign in again to read and change your rules.", press: "Sign in", bar };
       if (now) bar.push({ about: "A change is saved in", words: now.repo }, { about: "On the branch", words: now.branch });

@@ -25,7 +25,9 @@ export const DOORS = [
   ]),
   { name: "An answer no one waits for", path: "/eve/v1/callback/made-up", body: {}, refuses: gone },
   { name: "The app's own work queue", path: "/.well-known/workflow/v1/flow", body: {}, refuses: [400, ...shut, ...gone] },
-  { name: "The spike's way to run a tool", path: "/eve/v1/spike/invoke", body: { tool: "decide_issue", input: { subject: "made-up/sandbox#1", title: "x", body: "x" } }, refuses: [404] },
+  // The Dec 7 spike's way to run a tool. Nate's words to the runs lane, Dec 10: remove the Dec 7 spike deployment from
+  // production. Every method answers as a route that is not there does, word for word, so the two cannot be told apart.
+  ...["GET", "POST", "OPTIONS"].map((method) => ({ name: `The spike's way to run a tool, by ${method}`, path: "/eve/v1/spike/invoke", method, ...(method === "POST" ? { body: { tool: "decide_issue", input: { subject: "made-up/sandbox#1", title: "x", body: "x" } } } : {}), refuses: [404], says: (text) => text.includes(`Cannot find any route matching [${method}] `) })),
   { name: "The dev server's way to run the morning Brief", path: "/eve/v1/dev/schedules/morning-brief", body: {}, refuses: gone },
   { name: "The dev server's way to change the app", path: "/eve/v1/dev/runtime-artifacts/rebuild", body: {}, refuses: gone },
   // 404 while the Try box is off, as it is unless its admin turned it on. While it is on, each visitor's try spends the
@@ -43,10 +45,36 @@ export const DOORS = [
   { name: "A sign-out, from a page on another site", path: "/eve/v1/lines/sign-out", body: {}, refuses: [403] },
   { name: "A sign-in, begun by a page on another site", path: "/eve/v1/lines/sign-in", method: "GET", refuses: [403, 404] },
   { name: "A sign-in no one began", path: "/eve/v1/lines/auth/callback/github?code=made-up&state=made-up", method: "GET", refuses: [302, 404, 429] },
+  { name: "A Google sign-in no one began", path: "/eve/v1/lines/auth/callback/google?code=made-up&state=made-up", method: "GET", refuses: [302, 404, 429] },
+  // A code by email, asked for and entered by a page on another site: refused before an address is read.
+  { name: "A code asked for, from a page on another site", path: "/eve/v1/lines/sign-in/code", body: { email: "made-up@example.com" }, refuses: [403] },
+  { name: "A code entered, from a page on another site", path: "/eve/v1/lines/sign-in/enter", body: { email: "made-up@example.com", code: "000000" }, refuses: [403] },
+  // GitHub linked to an account, and unlinked, by its own person's press alone: C5. Refused from another site's page.
+  { name: "Linking GitHub, from a page on another site", path: "/eve/v1/lines/link/github", body: {}, refuses: [403] },
+  { name: "Unlinking GitHub, from a page on another site", path: "/eve/v1/lines/unlink/github", body: {}, refuses: [403] },
+  // Lines' own GitHub App's key, C6: the owner's alone, and never given back.
+  { name: "The App's key, with no sign-in", path: "/eve/v1/lines/app-key", method: "GET", refuses: shut },
+  { name: "A key pressed in, from a page on another site", path: "/eve/v1/lines/app-key", body: { do: "own-tokens-only", on: true }, refuses: shut },
   { name: "The page for one not let in", path: "/eve/v1/lines/refused", method: "GET", refuses: [400, 403] },
-  { name: "A name for one who is not signed in", path: "/eve/v1/lines/who", method: "GET", refuses: [200], says: (text) => JSON.parse(text).handle === null },
+  { name: "A name for one who is not signed in", path: "/eve/v1/lines/who", method: "GET", refuses: [200], says: (text) => visitorWho(text) },
   { name: "Slack's address, with no signature", path: "/eve/v1/slack", body: { type: "url_verification", challenge: "x" }, refuses: shut },
 ];
+
+/**
+ * What a visitor's /who may say, and nothing more: whether sign-in is set up, no one's handle, and which ways in are on, as
+ * three yes-or-no answers. Which ways are on says nothing of who the admins are, and the sign-in page needs it.
+ */
+export function visitorWho(text) {
+  let said;
+  try {
+    said = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  const keys = (o) => (o !== null && typeof o === "object" && !Array.isArray(o) ? Object.keys(o).toSorted().join() : null);
+  const ways = said?.ways;
+  return keys(said) === "handle,setUp,ways" && typeof said.setUp === "boolean" && said.handle === null && keys(ways) === "email,github,google" && Object.values(ways).every((on) => typeof on === "boolean");
+}
 
 /** What anyone may read: the page that says the app is up, and its health. */
 export const OPEN = ["/", "/eve/v1/health"];

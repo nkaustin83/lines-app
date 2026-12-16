@@ -16,7 +16,7 @@ const dir = mkdtempSync(join(tmpdir(), "lines-store-"));
 Object.assign(process.env, { LINES_SPIKE: "1", LINES_DECISION_MODEL: "mock", LINES_OWNER: OWNER, LINES_STORE_DIR: dir });
 delete process.env.GITHUB_API_BASE_URL;
 const { openKeep, StoreError, useKeep } = await import("../agent/lib/store.ts");
-const { postBrief, briefOnAsk } = await import("../agent/lib/post.ts");
+const { postBrief, briefOnAsk, morningSaid } = await import("../agent/lib/post.ts");
 const { answerTap } = await import("../agent/lib/tap.ts");
 const { FileTries, PostgresTries, TRIES_TABLE } = await import("../agent/lib/tries.ts");
 
@@ -61,8 +61,17 @@ test("the whole Brief runs on Postgres: it posts, takes a tap, undoes one, and a
   useKeep({ store, tries: new FileTries(dir) });
   const posts: any[] = [];
   const send = async (message: any) => (posts.push(message.blocks), { ok: true });
-  await postBrief(send);
+  const held = await postBrief(send);
   const before = posts[0];
+  // What the morning run logs on a good run: counts that match the cards, and nothing of an issue's or a person's.
+  const header = posts[0][0].text.text as string;
+  assert.ok(header.includes(` ${held.issues} issue`), header);
+  assert.ok(header.includes(`${held.asking} question`), header);
+  if (held.filed > 0) assert.ok(header.includes(`Lines put ${held.filed} label`), header);
+  const said = morningSaid(held);
+  assert.equal(said, `The morning Brief posted: ${held.issues} issues, ${held.cards} cards, ${held.filed} labels put on by itself, ${held.asking} questions, ${held.waiting} left for the next.`);
+  assert.ok(held.issues > 0 && held.asking > 0, said);
+  assert.doesNotMatch(said, /#|made-up|sandbox|U0NATE|[A-Z][a-z]+ [a-z]+ when/);
   const cards = (blocks: any[]) => blocks.filter((b) => b.type === "actions").length;
   assert.equal((await store.briefs()).length, 1);
 

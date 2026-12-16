@@ -105,9 +105,9 @@ test("an admin signs in, and is known by the next request, by their own login, w
   const b = browser();
   const r = await b.full();
   assert.deepEqual([r.status, r.headers.get("location")], [302, "/admin.html?layout=canvas"]);
-  assert.deepEqual(await b.who(), { handle: "Ana", id: "42", role: "admin" });
+  assert.deepEqual(await b.who(), { handle: "Ana", id: "42", name: "Ana", github: "Ana", role: "admin" });
   assert.equal(await b.token(), TOKEN);
-  assert.deepEqual(await (await who(b.ask(ROUTES.who), b.outside)).json(), { setUp: true, handle: "Ana", role: "admin", running: null });
+  assert.deepEqual(await (await who(b.ask(ROUTES.who), b.outside)).json(), { setUp: true, ways: { github: true, google: false, email: false }, handle: "Ana", name: "Ana", github: "Ana", role: "admin", running: null });
   const { running } = (await (await who(b.ask(ROUTES.who), { ...b.outside, env: { ...ENV, VERCEL_GIT_COMMIT_SHA: "abc" } })).json()) as { running: string };
   assert.equal(running, "abc");
   assert.deepEqual(await counts(), { lines_user: 1, lines_account: 1, lines_session: 1 });
@@ -131,7 +131,7 @@ test("someone turned away is told which account they came as, and only what GitH
   gitHub.says = { ...gitHub.says, login: "Mallory-2", id: 99 };
   const b = browser();
   await b.full();
-  assert.deepEqual(await (await who(b.ask("/"), b.outside)).json(), { setUp: true, handle: null, cameAs: "Mallory-2" });
+  assert.deepEqual(await (await who(b.ask("/"), b.outside)).json(), { setUp: true, ways: { github: true, google: false, email: false }, handle: null, cameAs: "Mallory-2" });
   assert.match(b.set.find((c) => c.includes("came-as"))!, /^__Secure-lines\.came-as=Mallory-2; Max-Age=120; Path=\/; HttpOnly; Secure; SameSite=Lax$/);
   // A login no account can have is not kept, and a made-up cookie shows nothing that is not one.
   for (const login of ["<img src=x>", "a b", "x; Domain=evil", "-x"]) {
@@ -170,7 +170,7 @@ test("a stranger with an admin's own email address is not that admin", async () 
   gitHub.says = { ...gitHub.says, login: "bo", id: 8 };
   const c = browser();
   await c.full();
-  assert.deepEqual(await c.who(), { handle: "bo", id: "8", role: "admin" });
+  assert.deepEqual(await c.who(), { handle: "bo", id: "8", name: "Ana", github: "bo", role: "admin" });
   // And no one's own address is kept.
   assert.deepEqual((await made.rows("lines_user")).map((u) => [u.login, u.email]), [["ana", "7@users.noreply.github.com"], ["bo", "8@users.noreply.github.com"]]);
 });
@@ -200,7 +200,7 @@ test("an admin who changes their login to another on the list is known by the ne
   gitHub.says = { ...gitHub.says, login: "Bo" };
   const b = browser();
   await b.full();
-  assert.deepEqual(await b.who(), { handle: "Bo", id: "7", role: "admin" });
+  assert.deepEqual(await b.who(), { handle: "Bo", id: "7", name: "Ana", github: "Bo", role: "admin" });
   assert.equal((await made.rows("lines_user")).length, 1);
 });
 
@@ -348,7 +348,7 @@ test("an admin cannot change their own login, even through Better Auth's own rou
   await b.full();
   const r = await made.auth.handler(b.ask("/eve/v1/lines/auth/update-user", { method: "POST", origin: ADDRESS, headers: { "content-type": "application/json" }, body: JSON.stringify({ login: "bo", githubId: "8" }) }));
   assert.equal(r.status, 404);
-  assert.deepEqual(await b.who(), { handle: "ana", id: "7", role: "admin" });
+  assert.deepEqual(await b.who(), { handle: "ana", id: "7", name: "Ana", github: "ana", role: "admin" });
 });
 
 test("another site's page reads nothing, does nothing, and cannot use up a person's tries", async () => {
@@ -420,7 +420,7 @@ test("with any of its settings missing or too weak, or no database, no one signs
     assert.equal(await session(b.ask("/"), o), null, what);
     assert.equal((await signIn(b.ask(ROUTES.in), o)).status, 404, what);
     assert.equal((await callback(b.ask(`${ROUTES.back}?code=x&state=y`), o)).status, 404, what);
-    assert.deepEqual(await (await who(b.ask("/"), o)).json(), { setUp: false, handle: null }, what);
+    assert.deepEqual(await (await who(b.ask("/"), o)).json(), { setUp: false, ways: { github: false, google: false, email: false }, handle: null }, what);
     assert.ok([401, 403].includes((await admin(() => Response.json({}), o)(b.ask("/", { method: "POST", origin: ADDRESS }))).status), what);
   };
   for (const lack of ["LINES_GITHUB_CLIENT_ID", "LINES_GITHUB_CLIENT_SECRET", "BETTER_AUTH_SECRET", "BETTER_AUTH_URL"]) await closed(under({ ...ENV, [lack]: undefined }), lack);
@@ -526,7 +526,7 @@ test("the tables are the ones in tables.sql, and it makes them by itself", async
   await db.exec(sql);
   // Run twice, as a person might, it changes nothing.
   await db.exec(sql);
-  const shape = `select table_name, column_name, data_type, is_nullable from information_schema.columns where table_schema = 'public' and table_name not in ('lines_races', 'lines_drafts', 'lines_labels') order by 1, 2`;
+  const shape = `select table_name, column_name, data_type, is_nullable from information_schema.columns where table_schema = 'public' and table_name not in ('lines_races', 'lines_drafts', 'lines_labels', 'lines_codes', 'lines_app') order by 1, 2`;
   assert.deepEqual((await db.query(shape)).rows, (await made.db.query(shape)).rows);
   await db.close();
 });
@@ -539,8 +539,8 @@ test("Create an account keeps a login and a name, marked waiting, and lets no on
   const b = browser();
   const r = await b.create();
   assert.deepEqual([r.status, r.headers.get("location")], [302, "/admin.html?layout=canvas"]);
-  assert.deepEqual([await b.who(), await b.account()], [null, { handle: "Mallory", id: "99", role: "waiting" }]);
-  assert.deepEqual(await (await who(b.ask("/"), b.outside)).json(), { setUp: true, handle: "Mallory", role: "waiting" });
+  assert.deepEqual([await b.who(), await b.account()], [null, { handle: "Mallory", id: "99", name: "Mallory M", github: "Mallory", role: "waiting" }]);
+  assert.deepEqual(await (await who(b.ask("/"), b.outside)).json(), { setUp: true, ways: { github: true, google: false, email: false }, handle: "Mallory", name: "Mallory M", github: "Mallory", role: "waiting" });
   for (const guard of [member, admin, owner]) {
     const got = await guard(() => assert.fail("let in"), b.outside)(b.ask("/x"));
     assert.deepEqual([got.status, await got.json()], [403, { why: "Your account waits for the owner's yes." }]);

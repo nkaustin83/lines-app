@@ -1,6 +1,8 @@
 // The two drivers, each the real one, each to PGlite: Postgres itself, run in this process. `pg` reaches it over a
 // real socket, in Postgres's own wire protocol. Neon's reaches it through its own HTTP call, sent here in place of Neon.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
@@ -11,7 +13,7 @@ import { PostgresStore, type CallLogEntry, type Sql, type Ticket } from "@eve-li
 import "./agent-imports.ts";
 // @ts-expect-error A script, with no types of its own.
 const { PGlite, postgresHere, WHO } = await import("../scripts/postgres-here.mjs");
-const { connectTo, isNeon, openKeep, StoreError, thePool } = await import("../agent/lib/store.ts");
+const { connectTo, isNeon, openKeep, StoreError, thePool, withPlainTls } = await import("../agent/lib/store.ts");
 
 /** A Postgres on a port of its own, gone when the test is. */
 async function postgres(t: TestContext): Promise<{ url: string; drop: () => void; opened: () => number }> {
@@ -104,6 +106,26 @@ test("a Postgres at Neon is reached by Neon's own driver, over HTTP, and keeps t
 test("which driver goes by the address's host alone", () => {
   for (const url of [`postgres://${WHO}@ep-a-1.us-east-2.aws.neon.tech/db`, `postgresql://${WHO}@ep-a-1-pooler.eu-central-1.aws.neon.tech:5432/db?sslmode=require`, `postgres://${WHO}@x.neon.build/db`]) assert.equal(isNeon(url), true, url);
   for (const url of [`postgres://${WHO}@db.example.com/neon.tech`, `postgres://${["neon.tech", "p"].join(":")}@localhost/db`, `postgres://${WHO}@notneon.tech/db`, `postgres://${WHO}@neon.tech.evil.example/db`, `postgres://${WHO}@localhost:5432/db`, "not an address"]) assert.equal(isNeon(url), false, url);
+});
+
+test("the pool's address says verify-full plainly, which is what pg 8 does today, so pg's warning on every cold start stops", () => {
+  const at = (query: string) => `postgresql://${WHO}@ep-a-1-pooler.us-east-2.aws.neon.tech/db${query}`;
+  // Neon's address as the integration sets it, with channel_binding beside it.
+  assert.equal(withPlainTls(at("?sslmode=require&channel_binding=require")), at("?sslmode=verify-full&channel_binding=require"));
+  for (const mode of ["prefer", "require", "verify-ca"]) assert.equal(withPlainTls(at(`?sslmode=${mode}`)), at("?sslmode=verify-full"), mode);
+  assert.equal(withPlainTls(at("?channel_binding=require&sslmode=prefer")), at("?channel_binding=require&sslmode=verify-full"));
+  // Left as they are: no mode, verify-full already, no TLS, libpq's own meaning asked for, and a word that only starts the same.
+  for (const query of ["", "?sslmode=verify-full", "?sslmode=disable", "?sslmode=no-verify", "?uselibpqcompat=true&sslmode=require", "?sslmode=required", "?xsslmode=require"]) assert.equal(withPlainTls(at(query)), at(query), query);
+
+  // pg's own parser, in a fresh process, since it warns once a process: the address as set warns, and the pool's does not.
+  const pgAt = createRequire(import.meta.url).resolve("pg");
+  const warns = (url: string) => spawnSync(process.execPath, ["-e", `const p = require(require.resolve("pg-connection-string", { paths: [${JSON.stringify(pgAt)}] })); p.parse(${JSON.stringify(url)}); setTimeout(() => {}, 10);`], { encoding: "utf8" }).stderr;
+  assert.match(warns(at("?sslmode=require")), /SECURITY WARNING: The SSL modes/, "the warning is there to be seen");
+  assert.doesNotMatch(warns(withPlainTls(at("?sslmode=require&channel_binding=require"))), /SECURITY WARNING/);
+
+  // The pool itself is made with it. Made, and never asked anything, so nothing connects.
+  const pool = thePool({ VERCEL_ENV: "production", DATABASE_URL: at("?sslmode=require&channel_binding=require") });
+  assert.equal((pool as unknown as { options: { connectionString: string } }).options.connectionString, at("?sslmode=verify-full&channel_binding=require"));
 });
 
 test("there is one pool, the store's own, and production alone may have it", async (t) => {

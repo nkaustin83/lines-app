@@ -165,9 +165,12 @@ test("2A: lights out, then a time trial: the car sits on the grid, moves only as
   await pickAndCost(page);
   await go(page);
   const track = panel(page).locator("[data-race-track]");
-  await expect(track.locator("[data-lights]")).toHaveAttribute("data-lights", "5");
-  await shot(page, "race-2a-lights");
-  await expect(track.locator("[data-lights]")).toHaveCount(0, { timeout: 4000 });
+  // Wait on what the track holds once all five lights were drawn and went out, never on the lights' passing moments: Dec 16,
+  // under the queue's load, five was a moment the check missed. The picture of the lights is for the review alone: taken
+  // when they are still up, and nothing rests on it.
+  if (await track.locator("[data-lights]").isVisible()) await shot(page, "race-2a-lights");
+  await expect(track).toHaveAttribute("data-lights-out", "5");
+  await expect(track.locator("[data-lights]")).toHaveCount(0);
   // One model: one car, one row. On the grid until the first count.
   await expect(track.locator("[data-car]")).toHaveCount(1);
   await expect(track.locator("[data-tower-row]")).toHaveCount(1);

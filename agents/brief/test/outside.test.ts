@@ -204,7 +204,7 @@ test("the workbench reaches the one repo its rules are in, and reads the Brief's
   const api = "https://api.github.com";
   const repo = `${api}/repos/made-up/rules`;
   const read = [["GET", `${api}/repos/made-up/sandbox`], ["GET", `${api}/repos/made-up/sandbox/issues?state=closed&per_page=100&page=2`]] as const;
-  const rules = [["GET", `${repo}/git/ref/heads/main`], ["GET", `${repo}/git/commits/${sha}`], ["GET", `${repo}/git/trees/${sha}?recursive=1`], ["GET", `${repo}/git/blobs/${sha}`], ["POST", `${repo}/git/trees`], ["POST", `${repo}/git/commits`], ["PATCH", `${repo}/git/refs/heads/main`], ["POST", `${repo}/git/refs`], ["POST", `${repo}/pulls`]] as const;
+  const rules = [["GET", `${repo}/git/ref/heads/main`], ["GET", `${repo}/git/commits/${sha}`], ["GET", `${repo}/git/trees/${sha}?recursive=1`], ["GET", `${repo}/git/blobs/${sha}`], ["POST", `${repo}/git/trees`], ["POST", `${repo}/git/commits`], ["PATCH", `${repo}/git/refs/heads/main`], ["POST", `${repo}/git/refs`], ["POST", `${repo}/pulls`], ["GET", `${repo}/installation`], ["POST", `${api}/app/installations/123456/access_tokens`]] as const;
   for (const [method, url] of [...read, ...rules]) {
     assert.equal(await ask(method, url), true, `${method} ${url}`);
     for (const VERCEL_ENV of ["preview", undefined]) assert.equal(await ask(method, url, { env: { VERCEL_ENV } }), false, `${VERCEL_ENV} ${url}`);
@@ -214,7 +214,13 @@ test("the workbench reaches the one repo its rules are in, and reads the Brief's
   for (const [method, url] of read) assert.equal(await ask(method, url, { issues: null }), false, "no issues to read");
   assert.equal(await ask("GET", `${api}/repos/null`, { issues: null }), false, "nor a repo by the name of none");
   for (const method of ["POST", "PATCH", "DELETE"]) for (const [, url] of read) assert.equal(await ask(method, url), false, `${method} ${url}`);
-  for (const [method, url] of [["GET", `${api}/repos/made-up/other/git/ref/heads/main`], ["GET", `${api}/repos/made-up/rules-2/git/ref/heads/main`], ["PATCH", `${repo}/git/refs/heads/other`], ["DELETE", `${repo}/git/refs/heads/main`], ["DELETE", repo], ["PUT", `${repo}/contents/x`], ["GET", `${repo}/../other/git/ref/heads/main`], ["GET", `${api}/user`], ["POST", "https://github.com/login/oauth/access_token"], ["POST", `${api}/repos/made-up/sandbox/issues`], ["GET", `${api}/repos/made-up/sandbox-2`], ["GET", `${api}/repos/made-up/sandbox/issues?state=open&per_page=100&page=2`], ["GET", `${api}/repos/null`], ["POST", `${repo}/actions/workflows/1/dispatches`], ["GET", "https://api.github.com.evil.example/user"], ["GET", "http://api.github.com/user"]] as const) assert.equal(await ask(method, url), false, `${method} ${url}`);
+  for (const [method, url] of [["GET", `${api}/repos/made-up/other/git/ref/heads/main`], ["GET", `${api}/repos/made-up/rules-2/git/ref/heads/main`], ["PATCH", `${repo}/git/refs/heads/other`], ["DELETE", `${repo}/git/refs/heads/main`], ["DELETE", repo], ["PUT", `${repo}/contents/x`], ["GET", `${repo}/../other/git/ref/heads/main`], ["GET", `${api}/user`], ["POST", "https://github.com/login/oauth/access_token"], ["POST", `${api}/repos/made-up/sandbox/issues`], ["GET", `${api}/repos/made-up/sandbox-2`], ["GET", `${api}/repos/made-up/sandbox/issues?state=open&per_page=100&page=2`], ["GET", `${api}/repos/null`], ["POST", `${repo}/actions/workflows/1/dispatches`], ["GET", "https://api.github.com.evil.example/user"], ["GET", "http://api.github.com/user"],
+    // The App's two calls, and their neighbours: another repo's installation, the token by GET, a number that is not one, the
+    // installation itself, every installation, another host, a query, and the App's other doors.
+    ["GET", `${api}/repos/made-up/other/installation`], ["GET", `${api}/repos/made-up/sandbox/installation`], ["POST", `${repo}/installation`], ["DELETE", `${repo}/installation`],
+    ["GET", `${api}/app/installations/123456/access_tokens`], ["PUT", `${api}/app/installations/123456/access_tokens`], ["POST", `${api}/app/installations/abc/access_tokens`], ["POST", `${api}/app/installations/123456`], ["DELETE", `${api}/app/installations/123456`],
+    ["POST", `${api}/app/installations/123456/access_tokens/extra`], ["POST", `${api}/app/installations/123456/access_tokens?repositories=other`], ["POST", "https://api.github.com.evil.example/app/installations/123456/access_tokens"], ["POST", "http://api.github.com/app/installations/123456/access_tokens"],
+    ["GET", `${api}/app/installations`], ["GET", `${api}/app`], ["POST", `${api}/installation/token`]] as const) assert.equal(await ask(method, url), false, `${method} ${url}`);
 });
 
 test("nothing in the agent goes around the door", () => {

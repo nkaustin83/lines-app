@@ -8,14 +8,14 @@
 // jobFromRule in packages/lane is the one place a rule becomes one.
 import { z } from "zod";
 
+import { signer } from "./signer.ts";
+
 /** Lowercase words joined by dashes: a rule's id, and each option's. */
 const slug = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "lowercase words joined by dashes");
 
 /** Words a person reads: one line, with no space at either end. */
 const words = z.string().min(1).regex(/^\S(.*\S)?$/, "one line, with no space at either end");
 
-/** A GitHub handle: the person who accepts a rule is named the way a signer is. */
-const githubHandle = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/, "a GitHub handle");
 
 /** One option: its id, and the one sentence a card shows for it. */
 export const OptionSchema = z
@@ -49,7 +49,7 @@ export const RuleSchema = z
     /** Who drafted the rule: a person, or a model at build time. */
     draftedBy: words,
     /** Who accepted it, or null while it is a draft. A draft never runs. */
-    acceptedBy: githubHandle.nullable(),
+    acceptedBy: signer.nullable(),
     /** When it was accepted, with its offset, or null while it is a draft. */
     acceptedAt: z.iso.datetime({ offset: true }).nullable(),
     /** Present, and true, only on a made-up example. A made-up rule never runs. */

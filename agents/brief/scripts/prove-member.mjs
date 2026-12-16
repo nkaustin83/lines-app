@@ -90,7 +90,8 @@ try {
   check("They wait: until the owner says yes, they cannot chat or draft, and no model is called", waiting.join() === "403,403,403" && gateway() === 0 && (await rows("select seq from lines_chats")).length === 0, waiting.join(" "));
 
   // 3. The owner, signed in, says yes to them as a member.
-  await postgres.db.query(`insert into "lines_user" ("id", "name", "email", "emailVerified", "login", "githubId") values ('owner-row', 'owner', 'owner@example.com', true, $1, '1')`, [owner]);
+  // As a GitHub sign-in keeps the owner: GitHub's own address for their number, which reaches no one, and no real one.
+  await postgres.db.query(`insert into "lines_user" ("id", "name", "email", "emailVerified", "login", "githubId") values ('owner-row', 'owner', '1@users.noreply.github.com', true, $1, '1')`, [owner]);
   await postgres.db.query(`insert into "lines_session" ("id", "expiresAt", "token", "updatedAt", "userId") values ('owner-session', now() + interval '1 hour', 'owner-token', now(), 'owner-row')`);
   const ownerCookie = `lines.session_token=${encodeURIComponent(`owner-token.${createHmac("sha256", SECRET).update("owner-token").digest("base64")}`)}`;
   const yes = await fetch(`${at}/people`, { method: "POST", headers: { origin: base, "content-type": "application/json", cookie: ownerCookie }, body: JSON.stringify({ do: "member", id: made?.id }) });

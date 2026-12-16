@@ -6,8 +6,9 @@
 import type { Admin, Env, Outside } from "./sign-in.ts";
 import { draftRoutes } from "./drafts.ts";
 import { peopleRoutes, type PeoplePool } from "./people.ts";
+import { type AppPool, appKeyRoutes, appToken } from "./app-token.ts";
 import { type RaceKit, raceRoutes } from "./race.ts";
-import { admin, AT, callback, refused, ROUTES, signIn, signOut, who } from "./sign-in.ts";
+import { admin, AT, callback, enterCode, linkGitHub, refused, ROUTES, sendCode, signIn, signOut, unlinkGitHub, who } from "./sign-in.ts";
 
 /** What packages/rules gives, as docs/lanes/engine.md says it. */
 export type Texts = Readonly<Record<string, string>>;
@@ -41,6 +42,7 @@ export function repoOf(env: Env): { owner: string; repo: string; branch: string;
 
 const NOT_SET = "This Lines does not know which GitHub repo its rules are in. Its owner sets LINES_RULES_REPO and LINES_RULES_BRANCH, or LINES_RULES_VIA, on Vercel. Nothing changed.";
 const SIGN_IN_AGAIN = "Your GitHub sign-in has ended. Sign in again. Nothing changed.";
+const NO_GITHUB = "You have no GitHub linked, and this Lines does not write for you through its own GitHub App: its owner keeps no key for it, or set own tokens only. Link GitHub in Your account, or ask the owner. Nothing changed.";
 const GITHUB = "GitHub could not do that. Check that your GitHub App is installed on the repo your rules are in, and that you can write to it.";
 const MOVED = "The rules changed since this page read them, so nothing was saved. Look again, then press again.";
 
@@ -90,7 +92,7 @@ export function repoDoor(rules: Rules, env: Env) {
     const repo = repoOf(env);
     const token = await a.token();
     if (!repo) return no(500, NOT_SET);
-    if (!token) return no(401, SIGN_IN_AGAIN, { again: true });
+    if (!token) return a.github ? no(401, SIGN_IN_AGAIN, { again: true }) : no(403, NO_GITHUB);
     return { ...repo, door: rules.githubRepo({ token, owner: repo.owner, repo: repo.repo, branch: repo.branch, ...(repo.via === "pr" ? { pullRequest: true } : {}) }) };
   };
   /** What went wrong. packages/rules' own words are fit to show, and hold no token. Any other error's may not be. */
@@ -103,8 +105,12 @@ export function repoDoor(rules: Rules, env: Env) {
 }
 
 /** Everything the hosted workbench answers. The channel in agents/brief serves each as it is. `race` and `pool` are there where there is a database. */
-export function hostedRoutes(rules: Rules, outside: Outside & { now?: () => number; race?: RaceKit; pool?: () => PeoplePool }): Route[] {
-  const { env, now = () => Date.now() } = outside;
+export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number; race?: RaceKit; pool?: () => PeoplePool; /** What carries the App token's two calls to GitHub: outside.ts's door, in agents/brief. */ send?: typeof fetch }): Route[] {
+  const { env, now = () => Date.now() } = given;
+  const base = given.pool ?? given.race?.pool;
+  const rulesAt = repoOf(env);
+  // One with no GitHub writes through Lines' own GitHub App, where the owner kept its key: C6. Never by another person's token.
+  const outside = { ...given, ...(base && rulesAt ? { appToken: () => appToken(env, base as () => AppPool, rulesAt, given.send ? { send: given.send } : {}) } : {}) };
   const { at, trouble } = repoDoor(rules, env);
 
   const read = admin(async (_request, a) => {
@@ -139,9 +145,16 @@ export function hostedRoutes(rules: Rules, outside: Outside & { now?: () => numb
   }, outside);
 
   const pool = outside.pool ?? outside.race?.pool;
+  // The sign-in counts codes for each address in the same database.
+  const signing = { ...outside, pool };
   return [
     { method: "GET", path: ROUTES.in, handler: (r) => signIn(r, outside) },
     { method: "GET", path: ROUTES.back, handler: (r) => callback(r, outside) },
+    { method: "GET", path: ROUTES.backGoogle, handler: (r) => callback(r, outside) },
+    { method: "POST", path: ROUTES.code, handler: (r) => sendCode(r, signing) },
+    { method: "POST", path: ROUTES.enter, handler: (r) => enterCode(r, signing) },
+    { method: "POST", path: ROUTES.link, handler: (r) => linkGitHub(r, signing) },
+    { method: "POST", path: ROUTES.unlink, handler: (r) => unlinkGitHub(r, signing) },
     { method: "GET", path: ROUTES.refused, handler: async () => refused() },
     { method: "POST", path: ROUTES.out, handler: (r) => signOut(r, outside) },
     { method: "GET", path: ROUTES.who, handler: (r) => who(r, outside) },
@@ -149,6 +162,7 @@ export function hostedRoutes(rules: Rules, outside: Outside & { now?: () => numb
     { method: "POST", path: RULES, handler: press },
     ...(pool ? peopleRoutes(pool, outside) : []),
     ...(pool ? draftRoutes(pool, outside) : []),
+    ...(pool ? appKeyRoutes(pool as () => AppPool, outside) : []),
     ...(outside.race ? raceRoutes(outside.race, rules, { ...outside, now }) : []),
   ];
 }

@@ -142,7 +142,7 @@ const mountGuide = () => {
 
 if (screen === "github") showAlone("GitHub", <GitHubs />);
 else if (screen === "refused") showAlone("Ask the owner", <TurnedAway cameAs="mallory" go={{ create: () => show("github"), another: () => show("github"), home: () => show("visitor") }} />);
-else if (screen === "sign-in") showAlone("Sign in to Lines", <SignIn setUp go={{ in: () => show("github"), create: () => show("github"), home: () => show("visitor") }} />);
+else if (screen === "sign-in") showAlone("Sign in to Lines", <SignIn setUp ways={{ github: true, google: false, email: false }} go={{ in: () => show("github"), google: () => show("github"), create: () => show("github"), createGoogle: () => show("github"), home: () => show("visitor"), done: () => show("visitor") }} />);
 else {
   const built = await readRuleset(rulesetFiles, null, owner);
   const signedIn = screen === "admin" && now(RULE.id).who === owner;

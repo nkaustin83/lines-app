@@ -7,11 +7,13 @@ import { createHmac } from "node:crypto";
 import { cpSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { checkDeploy, DOORS, OPEN, STRANGER } from "./check-deploy.mjs";
+import { checkDeploy, DOORS, OPEN, STRANGER, visitorWho } from "./check-deploy.mjs";
 import { agentDir, check, finish, freePort, reached, seedCatalog, tried, wait, watcher, work } from "./harness.mjs";
 import { postgresHere } from "./postgres-here.mjs";
 
 const SITE = "https://a-listed-site.example";
+/** Link, unlink, the key's look, and a key press, for a visitor, a made-up sign-in, and an account that waits. */
+const WAITING_LINKS = ["401,401,401,401", "401,401,401,401", "403,403,403,403"].join();
 /** Nothing of this machine's own but what a program needs to start. */
 const plain = Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(path|systemroot|temp|tmp|tmpdir|home|userprofile|comspec|pathext|appdata|localappdata|programdata|lang)$/i.test(name)));
 
@@ -92,8 +94,9 @@ await asProduction("with-sign-in", SIGN_IN, async (base, out, calls) => {
   check("Signing in goes to GitHub, and nowhere else", go.status === 302 && to?.origin + to?.pathname === "https://github.com/login/oauth/authorize" && to.searchParams.get("client_id") === "made-up-id" && to.searchParams.get("redirect_uri") === `${at}/auth/callback/github`, `HTTP ${go.status}`);
   const own = (part, cookie) => fetch(`${at}/${part}`, { method: "POST", headers: { origin: base, "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: JSON.stringify({ do: "off", rule: "made-up" }) });
   check("A press from its own page needs a sign-in", (await own("rules")).status === 401 && (await own("race")).status === 401);
-  // A session in the database, for one whose account waits for the owner's yes, and a cookie no secret made.
-  await postgres.db.query(`insert into lines_user ("id", "name", "email", "emailVerified", "login", "githubId") values ('u', 'made-up', 'made-up@example.com', true, 'made-up-other', '5')`);
+  // A session in the database, for one whose account waits for the owner's yes, and a cookie no secret made. A GitHub sign-in
+  // keeps GitHub's own address for the account's number, which reaches no one, and no person's real one.
+  await postgres.db.query(`insert into lines_user ("id", "name", "email", "emailVerified", "login", "githubId") values ('u', 'made-up', '5@users.noreply.github.com', true, 'made-up-other', '5')`);
   await postgres.db.query(`insert into lines_session ("id", "expiresAt", "token", "updatedAt", "userId") values ('s', now() + interval '1 hour', 'made-up-token', now(), 'u')`);
   const signedWith = (secret, token) => `lines.session_token=${encodeURIComponent(`${token}.${createHmac("sha256", secret).update(token).digest("base64")}`)}`;
   const named = async (cookie) => (await (await fetch(`${at}/who`, { headers: { cookie } })).json()).handle;
@@ -113,6 +116,16 @@ await asProduction("with-sign-in", SIGN_IN, async (base, out, calls) => {
   const people = [(await fetch(`${at}/people`, { headers: { cookie: offList } })).status, (await fetch(`${at}/people`, { method: "POST", headers: { origin: base, "content-type": "application/json", cookie: offList }, body: JSON.stringify({ do: "admin", id: "u" }) })).status];
   const { rows: still } = await postgres.db.query("select role from lines_user where id = 'u'");
   check("and it cannot say yes to itself, or see who else has an account", people.join() === "403,403" && still[0]?.role == null, people.join(" "));
+  // GitHub linked and unlinked by a person's own press, C5, and the App's key, the owner's alone, C6: a visitor and a made-up
+  // sign-in are asked to sign in, and an account that waits gets no further: "Your account waits for the owner's yes."
+  const pressAt = (part, cookie, body = {}) => fetch(`${at}/${part}`, { method: "POST", headers: { origin: base, "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: JSON.stringify(body) });
+  const keyAsked = async () => (await postgres.db.query("select id from lines_app")).rows.length;
+  const theirOwn = [];
+  for (const cookie of ["", forged, offList]) {
+    theirOwn.push((await pressAt("link/github", cookie)).status, (await pressAt("unlink/github", cookie)).status);
+    theirOwn.push((await fetch(`${at}/app-key`, { headers: cookie ? { cookie } : {} })).status, (await pressAt("app-key", cookie, { do: "own-tokens-only", on: true })).status);
+  }
+  check("Linking GitHub, unlinking it, and the App's key: none for a visitor, a made-up sign-in, or an account that waits", theirOwn.join() === WAITING_LINKS && (await keyAsked()) === 0, theirOwn.join(" "));
   // The chat, asked the same three ways.
   const chats = async () => (await postgres.db.query("select seq from lines_chats")).rows.length;
   const ask = (cookie, from = base) => fetch(`${at}/chat`, { method: "POST", headers: { origin: from, "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: JSON.stringify({ turns: [{ by: "person", text: "made up" }], draft: null }) });
@@ -120,7 +133,8 @@ await asProduction("with-sign-in", SIGN_IN, async (base, out, calls) => {
   for (const cookie of ["", forged, offList]) turnedAway.push((await ask(cookie)).status, (await fetch(`${at}/chat`, { headers: cookie ? { cookie } : {} })).status);
   check("A visitor, a made-up sign-in, and an account that waits start no chat", turnedAway.join() === "401,401,401,401,403,403" && (await chats()) === 0, turnedAway.join(" "));
   const who = await (await fetch(`${at}/who`)).text();
-  check("It tells no one who the admins are", who === JSON.stringify({ setUp: true, handle: null }), who);
+  // Set up, no one's handle, and which ways in are on, as three yes-or-no answers. Anything more fails it.
+  check("It tells no one who the admins are", visitorWho(who) && JSON.parse(who).setUp === true, who);
   check("and nothing left this machine", out().length === 0, out().join(", "));
   // A sign-in begun here, with a made-up code brought back: it asks GitHub alone, and the watcher stops it there.
   const cookie = go.headers.getSetCookie().map((one) => one.split(";")[0]).join("; ");
@@ -128,7 +142,7 @@ await asProduction("with-sign-in", SIGN_IN, async (base, out, calls) => {
   const { rows } = await postgres.db.query("select id from lines_user where id <> 'u'");
   check("A sign-in begun here asks GitHub, and no one else, and lets no one in", [302, 502].includes(back.status) && rows.length === 0 && out().join() === "github.com", `HTTP ${back.status}, ${out().join(", ")}`);
   // And one who is on the list is let in, so the refusals above are the list's, and not a door that opens for no one.
-  await postgres.db.query(`insert into lines_user ("id", "name", "email", "emailVerified", "login", "githubId") values ('a', 'made-up', 'made-up-admin@example.com', true, 'made-up-admin', '1234')`);
+  await postgres.db.query(`insert into lines_user ("id", "name", "email", "emailVerified", "login", "githubId") values ('a', 'made-up', '1234@users.noreply.github.com', true, 'made-up-admin', '1234')`);
   await postgres.db.query(`insert into lines_session ("id", "expiresAt", "token", "updatedAt", "userId") values ('t', now() + interval '1 hour', 'made-up-token-2', now(), 'a'), ('old', now() - interval '1 hour', 'made-up-token-3', now(), 'a')`);
   const admin = signedWith(SIGN_IN.BETTER_AUTH_SECRET, "made-up-token-2");
   const seen = await (await fetch(`${at}/race`, { headers: { cookie: admin } })).json();
@@ -140,6 +154,8 @@ await asProduction("with-sign-in", SIGN_IN, async (base, out, calls) => {
   const chat = await (await fetch(`${at}/chat`, { headers: { cookie: admin } })).json();
   check("An admin who is signed in may chat, up to 5 cents an ask", chat.can === true && chat.askCapUsd === 0.05 && chat.todayUsd === 0, JSON.stringify(chat));
   check("and not from another site's page", (await ask(admin, STRANGER)).status === 403 && (await chats()) === 0);
+  const keyed = [(await fetch(`${at}/app-key`, { headers: { cookie: admin } })).status, (await pressAt("app-key", admin, { do: "own-tokens-only", on: true })).status];
+  check("The App's key is the owner's alone: an admin is refused it", keyed.join() === "403,403" && (await keyAsked()) === 0, keyed.join(" "));
   const before = calls().length;
   const answer = await ask(admin);
   const went = calls().slice(before);
@@ -147,6 +163,26 @@ await asProduction("with-sign-in", SIGN_IN, async (base, out, calls) => {
   let last = 0;
   for (let i = 0; i < 12; i += 1) last = (await fetch(`${at}/sign-in`, { redirect: "manual" })).status;
   check("Too many tries are turned away", last === 429, `HTTP ${last}`);
+});
+
+// The email way on, with a made-up Resend key, so the codes' doors are tried with it open. Its sends are stopped by the
+// watcher. An address with an account and one with none get the same answer, so no one can learn who has one here: C4.
+await asProduction("with-email", { ...SIGN_IN, RESEND_API_KEY: "made-up", LINES_EMAIL_FROM: "sign-in@made-up.example" }, async (base, out) => {
+  stranger(await checkDeploy(base), ", with the email way on");
+  const at = `${base}/eve/v1/lines`;
+  const who = await (await fetch(`${at}/who`)).text();
+  check("The email way is on, and a visitor still learns no one's name", visitorWho(who) && JSON.parse(who).ways.email === true, who);
+  const post = (part, body) => fetch(`${at}/${part}`, { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify(body) });
+  const seen = async (r) => ({ status: r.status, text: await r.text(), cookies: r.headers.getSetCookie().map((one) => one.split("=")[0]).toSorted().join() });
+  const sessions = async () => (await postgres.db.query("select id from lines_session")).rows.length;
+  const before = await sessions();
+  // made-up@example.com has an account, one made by a code, with no GitHub. made-up-nobody@example.com has none.
+  await postgres.db.query(`insert into lines_user ("id", "name", "email", "emailVerified") values ('e', 'made-up', 'made-up@example.com', true)`);
+  const [known, unknown] = [await seen(await post("sign-in/code", { email: "made-up@example.com" })), await seen(await post("sign-in/code", { email: "made-up-nobody@example.com" }))];
+  check("A code asked for an address with an account, and for one with none: the same answer", known.status === 200 && JSON.stringify(known) === JSON.stringify(unknown), `${known.status} ${known.text} | ${unknown.status} ${unknown.text}`);
+  const [wrongKnown, wrongUnknown] = [await seen(await post("sign-in/enter", { email: "made-up@example.com", code: "000000" })), await seen(await post("sign-in/enter", { email: "made-up-nobody@example.com", code: "000000" }))];
+  check("A wrong code for each: the same answer, and no one is let in", wrongKnown.status === 400 && JSON.stringify(wrongKnown) === JSON.stringify(wrongUnknown) && (await sessions()) === before, `${wrongKnown.status} ${wrongKnown.text} | ${wrongUnknown.status} ${wrongUnknown.text}`);
+  check("and nothing but Resend was asked for", out().every((host) => host === "api.resend.com"), out().join(", ") || "nothing");
 });
 
 // With Vercel's Skew Protection on, an old deployment could let back in someone taken off the list. So no one signs in.

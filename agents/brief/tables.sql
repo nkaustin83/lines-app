@@ -9,10 +9,16 @@ CREATE INDEX IF NOT EXISTS lines_calls_at ON lines_calls (((body ->> 'at') COLLA
 
 -- The hosted workbench's tables, as apps/workbench/server/tables.sql has them.
 -- The sign-in's five, as Better Auth 1.7.30 makes them, by npx auth@latest migrate. sign-in.test.ts holds the two the same.
+-- A person's role is null while their account waits for the owner's yes. Their GitHub login and number are null when they came
+-- another way, by Nate's order of Dec 16, Phase C: a code by email, or Google.
 
-create table if not exists "lines_user" ("id" text not null primary key, "name" text not null, "email" text not null unique, "emailVerified" boolean not null, "image" text, "createdAt" timestamptz default CURRENT_TIMESTAMP not null, "updatedAt" timestamptz default CURRENT_TIMESTAMP not null, "login" text not null, "githubId" text not null, "role" text);
+create table if not exists "lines_user" ("id" text not null primary key, "name" text not null, "email" text not null unique, "emailVerified" boolean not null, "image" text, "createdAt" timestamptz default CURRENT_TIMESTAMP not null, "updatedAt" timestamptz default CURRENT_TIMESTAMP not null, "login" text, "githubId" text, "role" text);
 
 alter table "lines_user" add column if not exists "role" text;
+
+alter table "lines_user" alter column "login" drop not null;
+
+alter table "lines_user" alter column "githubId" drop not null;
 
 create table if not exists "lines_session" ("id" text not null primary key, "expiresAt" timestamptz not null, "token" text not null unique, "createdAt" timestamptz default CURRENT_TIMESTAMP not null, "updatedAt" timestamptz not null, "ipAddress" text, "userAgent" text, "userId" text not null references "lines_user" ("id") on delete cascade);
 
@@ -27,6 +33,14 @@ create index if not exists "lines_session_userId_idx" on "lines_session" ("userI
 create index if not exists "lines_account_userId_idx" on "lines_account" ("userId");
 
 create index if not exists "lines_verification_identifier_idx" on "lines_verification" ("identifier");
+
+-- The codes asked for each address in the last 10 minutes, at most 3, C3: each a numbered place, 1 to 3. The address is never kept,
+-- only a keyed hash of it. Better Auth's own count, for each network, is in lines_rate_limit.
+create table if not exists "lines_codes" ("key" text not null, "n" integer not null, "at" timestamptz default CURRENT_TIMESTAMP not null, primary key ("key", "n"));
+
+-- Lines' own GitHub App, for one with no GitHub, C6: its private key, sealed with a key made from BETTER_AUTH_SECRET, kept by the
+-- owner's own press and never read back; and "own tokens only", which keeps every write to a person's own GitHub token.
+create table if not exists "lines_app" ("id" text not null primary key, "sealed" text, "kept_at" timestamptz, "own_tokens_only" boolean default false not null);
 
 -- Drafts a member sent to the owner, each by who sent it and their own browser's key for it: a draft sent again takes its place.
 -- Never accepted here. The owner takes one as their own draft, and it goes.

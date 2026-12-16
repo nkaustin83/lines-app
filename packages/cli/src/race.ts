@@ -131,7 +131,7 @@ function exceptionsOf(set: Ruleset, files: Readonly<Record<string, string>>, id:
   const text = files[`rules/${id}/lines.json`];
   if (text === undefined) return {};
   const { lines, madeUp } = parseLines(JSON.parse(text));
-  return madeUp ? {} : Object.fromEntries(lines.flatMap((l) => (l.rule === id && l.exemptionSignedBy !== undefined && isOwner(l.exemptionSignedBy, set.owner) ? [[l.model, l.exemptionSignedBy]] : [])));
+  return madeUp ? {} : Object.fromEntries(lines.flatMap((l) => (l.rule === id && l.exemptionSignedBy !== undefined && isOwner(l.exemptionSignedBy, set.ownerSigners) ? [[l.model, l.exemptionSignedBy]] : [])));
 }
 
 const RACES = "cases/race";

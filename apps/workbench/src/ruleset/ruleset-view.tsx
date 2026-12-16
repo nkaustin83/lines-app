@@ -46,7 +46,7 @@ import {
   type View,
 } from "./ruleset.ts";
 
-export type Ruleset = { items: readonly RulesetItem[]; lists: Lists; problems: readonly { file: string; problem: string }[]; folder: Where | null };
+export type Ruleset = { items: readonly RulesetItem[]; lists: Lists; problems: readonly { file: string; problem: string }[]; folder: Where | null; /** The rules are being read again, as after a press. A check waits on this, never on a time. */ reading?: boolean | undefined };
 export type RulesetDoor = {
   /** The same one until something changes. */
   now(): Ruleset;
@@ -74,6 +74,8 @@ export type RulesetDoor = {
   race?: RaceDoor | undefined;
   /** For the owner on the web: People, opened from Rules, since the base has one Canvas place, door 18. How many wait for a yes. */
   people?: { waiting(): number; listen(heard: () => void): () => void; body: ReactNode } | undefined;
+  /** The signed-in person's own: who they are here, and GitHub linked or not. Nate's order of Dec 16, C5. */
+  account?: { body: ReactNode } | undefined;
   /** How Rules was left, so coming back finds it that way. */
   left: LeftAt;
   /** One line under the title, when what is shown is not all real. */
@@ -578,14 +580,14 @@ function Bar({ at, onPress }: { at: Where; onPress: () => void }) {
   );
 }
 
-/** People, in place of the list, with the way back to it. */
-function PeopleHere({ door, onBack }: { door: RulesetDoor; onBack: () => void }) {
+/** People, or Your account, in place of the list, with the way back to it. */
+function PanelHere({ body, onBack }: { body: ReactNode; onBack: () => void }) {
   return (
     <>
       <div className="flex flex-wrap gap-2">
         <Button onClick={onBack}>Back to Rules</Button>
       </div>
-      {door.people?.body}
+      {body}
     </>
   );
 }
@@ -595,7 +597,8 @@ const none = () => 0;
 function Rules({ door }: { door: RulesetDoor }) {
   const ruleset = useSyncExternalStore(door.listen, door.now);
   const waiting = useSyncExternalStore(door.people?.listen ?? noPeople, door.people?.waiting ?? none);
-  const [people, setPeople] = useState(false);
+  const [panel, setPanel] = useState<"people" | "account" | null>(null);
+  const press = (which: "people" | "account") => setPanel(panel === which ? null : which);
   const [writing, setWritingNow] = useState<string | null>(() => door.left.read().writing);
   const [said, setSaid] = useState<string | null>(null);
   const [root, setRoot] = useState<HTMLElement | null>(null);
@@ -610,19 +613,26 @@ function Rules({ door }: { door: RulesetDoor }) {
     setWriting(key ? door.edit(key) : door.start());
   };
   return (
-    <div ref={setRoot} data-ruleset="" className="[overflow-anchor:none] text-text">
+    <div ref={setRoot} data-ruleset="" data-reading={ruleset.reading ? "" : undefined} className="[overflow-anchor:none] text-text">
       {ruleset.folder?.bar ? <Bar at={ruleset.folder} onPress={() => void door.openFolder()} /> : null}
       <div className="mx-auto grid w-full max-w-[60rem] content-start gap-4 p-4">
-      {door.people && !item ? (
+      {(door.people || door.account) && !item ? (
         <div className="flex flex-wrap items-center justify-end gap-2">
-          <Button aria-pressed={people} onClick={() => setPeople(!people)}>
-            People
-            {waiting ? <Tag tone="caution" className="ml-2">{`${waiting} waiting`}</Tag> : null}
-          </Button>
+          {door.account ? (
+            <Button aria-pressed={panel === "account"} onClick={() => press("account")}>
+              Your account
+            </Button>
+          ) : null}
+          {door.people ? (
+            <Button aria-pressed={panel === "people"} onClick={() => press("people")}>
+              People
+              {waiting ? <Tag tone="caution" className="ml-2">{`${waiting} waiting`}</Tag> : null}
+            </Button>
+          ) : null}
         </div>
       ) : null}
-      {people && !item ? (
-        <PeopleHere door={door} onBack={() => setPeople(false)} />
+      {panel && !item ? (
+        <PanelHere body={panel === "people" ? door.people?.body : door.account?.body} onBack={() => setPanel(null)} />
       ) : item ? (
         <Write
           key={item.key}

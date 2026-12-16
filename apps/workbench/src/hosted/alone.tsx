@@ -2,11 +2,13 @@
 // "Sign-in page: B. Refused page: B." And his words: "I also noticed we don't have a create account portal or method - that
 // needs to exist."
 import { Button, Tag } from "@wxbase/ui";
-import { type ReactNode, StrictMode, useState } from "react";
+import { type FormEvent, type ReactNode, StrictMode, useId, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import { inLook } from "../mount.tsx";
 import { MARK } from "../page.ts";
+import type { CodeDoor } from "./code-door.ts";
+import type { Ways } from "./hosted-place.ts";
 
 // Nate's mark, drawn in the ink of the words under it.
 const MARK_STYLE = { maskImage: `url(${JSON.stringify(MARK)})`, maskSize: "100% 100%", width: 40, height: 40 };
@@ -23,23 +25,133 @@ function Alone({ title, children }: { title: string; children: ReactNode }) {
 const Words = ({ children }: { children: ReactNode }) => <p className="m-0 max-w-[46ch] text-text-2">{children}</p>;
 const Buttons = ({ children }: { children: ReactNode }) => <div className="mt-4 flex flex-wrap justify-center gap-2">{children}</div>;
 
-/** Signing in. With no sign-in here, why, and a way back. */
-export function SignIn({ setUp, go }: { setUp: boolean; go: { in: () => void; create: () => void; home: () => void } }) {
+const FIELD = "w-full rounded-sm border border-border-2 bg-bg px-2 py-1.5 text-sm text-text";
+
+/** The email box: an address, a code sent to it, and the code given back. With create, a name too. Nate's order of Dec 16, C9. */
+function ByCode({ codes, create, done }: { codes: CodeDoor; create: boolean; done: (to: string) => void }) {
+  const id = useId();
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [code, setCode] = useState("");
+  const [at, setAt] = useState<"address" | "code">("address");
+  const [busy, setBusy] = useState(false);
+  const [why, setWhy] = useState<string | null>(null);
+  const send = async (e?: FormEvent) => {
+    e?.preventDefault();
+    setBusy(true);
+    setWhy(null);
+    const got = await codes.send(email, create);
+    setBusy(false);
+    if (!got.ok) return setWhy(got.why);
+    setCode("");
+    setAt("code");
+  };
+  const enter = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setWhy(null);
+    const got = await codes.enter(email, code, create ? name : undefined);
+    setBusy(false);
+    if (got.ok) return done(got.to);
+    setWhy(got.why);
+    if (got.spent) setCode("");
+  };
   return (
-    <Alone title="Sign in to Lines">
-      <Words>{setUp ? "Sign in, or create an account to ask to join." : "Sign-in is not set up here yet. This Lines' owner sets it up."}</Words>
-      <Buttons>
-        {setUp ? (
-          <>
-            <Button tone="primary" onClick={go.in}>
-              Sign in with GitHub
+    <div data-by-code={at} className="mt-2 grid w-full max-w-[22rem] gap-2 text-left">
+      {at === "address" ? (
+        <form className="grid gap-2" onSubmit={send}>
+          {create ? (
+            <label className="grid gap-1 text-sm text-text-2" htmlFor={`${id}-name`}>
+              Your name
+              <input id={`${id}-name`} className={FIELD} value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" maxLength={80} required />
+            </label>
+          ) : null}
+          <label className="grid gap-1 text-sm text-text-2" htmlFor={`${id}-email`}>
+            Email
+            <input id={`${id}-email`} className={FIELD} type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" inputMode="email" maxLength={254} required />
+          </label>
+          <Button type="submit" disabled={busy || !email.trim() || (create && !name.trim())}>
+            {busy ? "Sending..." : "Email me a code"}
+          </Button>
+        </form>
+      ) : (
+        <form className="grid gap-2" onSubmit={enter}>
+          <p className="m-0 text-sm text-text-2">
+            A code is on its way to <Tag>{email.trim()}</Tag> It works for 5 minutes.
+          </p>
+          <label className="grid gap-1 text-sm text-text-2" htmlFor={`${id}-code`}>
+            The code
+            <input id={`${id}-code`} className={`${FIELD} font-mono tracking-[0.3em]`} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} autoComplete="one-time-code" inputMode="numeric" pattern="\d{6}" required />
+          </label>
+          <Button type="submit" tone="primary" disabled={busy || code.length !== 6}>
+            {busy ? "Checking..." : create ? "Create my account" : "Sign in"}
+          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={busy} onClick={() => void send()}>
+              Send a new code
             </Button>
-            <Button onClick={go.create}>Create an account</Button>
-          </>
-        ) : (
+            <Button disabled={busy} onClick={() => (setAt("address"), setWhy(null))}>
+              Use another address
+            </Button>
+          </div>
+        </form>
+      )}
+      {why ? (
+        <p role="alert" data-why="" className="m-0 text-sm text-text">
+          {why}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+type SignInGo = { in: () => void; google: () => void; create: () => void; createGoogle: () => void; home: () => void; done: (to: string) => void };
+
+/**
+ * Signing in, or Create an account: one button for each way that is on here, and the email box when a code may be sent. With no
+ * sign-in here, why, and a way back. Nate's order of Dec 16, C9; ways A and who A, planning's leans.
+ */
+export function SignIn({ setUp, ways, codes, creating = false, go }: { setUp: boolean; ways: Ways; codes?: CodeDoor | undefined; creating?: boolean; go: SignInGo }) {
+  const [create, setCreate] = useState(creating);
+  const email = ways.email && codes;
+  // With GitHub alone, Create an account goes straight there, as it did before.
+  const onlyGitHub = ways.github && !ways.google && !email;
+  if (!setUp)
+    return (
+      <Alone title="Sign in to Lines">
+        <Words>Sign-in is not set up here yet. This Lines&apos; owner sets it up.</Words>
+        <Buttons>
           <Button onClick={go.home}>Back to Lines</Button>
-        )}
+        </Buttons>
+      </Alone>
+    );
+  return (
+    <Alone title={create ? "Create an account" : "Sign in to Lines"}>
+      <Words>{create ? "Make an account to ask to join. This Lines' owner says yes or no before you are let in." : "Sign in, or create an account to ask to join."}</Words>
+      <Buttons>
+        {ways.github ? (
+          <Button tone="primary" onClick={create ? go.create : go.in}>
+            {create ? "Create with GitHub" : "Sign in with GitHub"}
+          </Button>
+        ) : null}
+        {ways.google ? (
+          <Button tone={ways.github ? "plain" : "primary"} onClick={create ? go.createGoogle : go.google}>
+            {create ? "Create with Google" : "Sign in with Google"}
+          </Button>
+        ) : null}
+        {!create && onlyGitHub ? <Button onClick={go.create}>Create an account</Button> : null}
       </Buttons>
+      {email ? (
+        <>
+          {ways.github || ways.google ? <p className="m-0 mt-3 text-sm text-text-2">or with a code by email</p> : null}
+          <ByCode key={create ? "create" : "in"} codes={codes} create={create} done={go.done} />
+        </>
+      ) : null}
+      {onlyGitHub ? null : (
+        <Buttons>
+          <Button onClick={() => setCreate(!create)}>{create ? "I have an account: sign in" : "Create an account"}</Button>
+        </Buttons>
+      )}
     </Alone>
   );
 }
@@ -48,7 +160,7 @@ export function SignIn({ setUp, go }: { setUp: boolean; go: { in: () => void; cr
 export function TurnedAway({ cameAs, go }: { cameAs: string | null; go: { create: () => void; another: () => void; home: () => void } }) {
   return (
     <Alone title="Ask the owner">
-      <Words>You have no account here yet. Create one with GitHub, and this Lines' owner says yes or no.</Words>
+      <Words>You have no account here yet. Create one, and this Lines&apos; owner says yes or no.</Words>
       {cameAs ? (
         <p className="m-0 mt-2 flex flex-wrap items-center justify-center gap-2 text-sm text-text-2">
           You came from GitHub as <Tag>{cameAs}</Tag>
@@ -58,7 +170,7 @@ export function TurnedAway({ cameAs, go }: { cameAs: string | null; go: { create
         <Button tone="primary" onClick={go.create}>
           Create an account
         </Button>
-        <Button onClick={go.another}>Try another account</Button>
+        {cameAs ? <Button onClick={go.another}>Try another account</Button> : null}
         <Button onClick={go.home}>Back to Lines</Button>
       </Buttons>
     </Alone>
