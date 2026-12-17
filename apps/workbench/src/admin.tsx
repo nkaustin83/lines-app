@@ -13,6 +13,8 @@ import { codeDoor } from "./hosted/code-door.ts";
 import { CHAT_UNREAD, chatThink, shownInPane } from "./hosted/chat.ts";
 import { AT, hostedPlace, inbox, outbox, whoIsIn } from "./hosted/hosted-place.ts";
 import { peopleDoor, waitingIn } from "./hosted/people-door.ts";
+import { shellReader } from "./hosted/shell-now.ts";
+import { feedOf, glanceOf, needViews } from "./seam/needs.ts";
 import { PeopleList } from "./hosted/people.tsx";
 import { mountWorkbench, seamOver } from "./mount.tsx";
 import { owner } from "./page.ts";
@@ -62,7 +64,9 @@ if (!handle || !role) {
     void people.refresh();
     addEventListener("focus", () => void people.refresh());
   }
-  const seam = seamOver(door, owner, role === "member" ? "as the page was built" : "on GitHub");
+  // Needs you and At a glance, by Nate's shell order, Dec 16: what waits on the owner, and figures read from what Lines keeps.
+  const shell = shellReader({ owner: role === "owner", ownerId: me.id, people, inbox: "inbox" in sent ? sent.inbox : null, race: host.race, rules: () => door.now().items, get });
+  const seam = seamOver(door, owner, role === "member" ? "as the page was built" : "on GitHub", { read: shell, feed: feedOf, glance: glanceOf, views: needViews });
   // eve is a generative model, so anything it would do waits for a yes. It drafts, and answers in words.
   const plug = thinkingPort(seam, chatThink({ fetch: get, door, mine: role === "owner", shown: shownInPane(document) }), { plug: "eve", generated: true, unread: CHAT_UNREAD });
   mountWorkbench({ door, seam, plug, me, chat: CHAT_WORDS });

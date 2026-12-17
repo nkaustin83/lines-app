@@ -14,6 +14,7 @@ import { type Admin, type Auth, member, signInOptions } from "../../../../apps/w
 import { askTheAgent, chatRoutes } from "../lib/chat";
 import { CHAT_INSTRUCTIONS } from "../lib/chat-instructions.generated.ts";
 import { linesState, rulesAsBuilt, rulesNow } from "../lib/chat-state";
+import { briefToday } from "../lib/brief-today";
 import { briefLines, briefRuleFiles, rulesOwner } from "../lib/brief-rules.generated.ts";
 import { noSuchRoute } from "../lib/gone";
 import { rulesFetch } from "../lib/outside";
@@ -57,7 +58,7 @@ const kit = {
 // `send` is the door for the App's calls, C6, and the setup page's, Phase D. `slackLink` is the Slack app's link, for the
 // setup page.
 const outside = { env, auth, send: door };
-const hosted = () => hostedRoutes(rules as unknown as Rules, { ...outside, race: kit as unknown as RaceKit, base, slackLink: createLink });
+const hosted = () => hostedRoutes(rules as unknown as Rules, { ...outside, race: kit as unknown as RaceKit, base, slackLink: createLink, briefToday });
 
 // The chat. It is made with the workbench's one guard too, and asks a model in production alone. It reads the rules from
 // GitHub, as the person themselves, or as they were deployed for one GitHub does not let read them, and the rest from the

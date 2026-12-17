@@ -24,7 +24,7 @@ type Call = { operation: string; body: any };
 let calls: Call[] = [];
 let refuseBlocks = false;
 const slack = {
-  channelId: "C0BRIEF",
+  channelId: "C0BRIEFLINES",
   async request(operation: string, body: any) {
     calls.push({ operation, body });
     if (refuseBlocks && JSON.stringify(body.blocks ?? "").includes('"container"')) return { ok: false, error: "invalid_blocks" };

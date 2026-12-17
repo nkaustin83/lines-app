@@ -20,8 +20,12 @@ test("a SKILL.md says the package is on npm, and the repo's copy stays private, 
   const pack = JSON.parse(readFileSync(at("mount/package.json"), "utf8"));
   assert.equal(pack.private, true, "publishing is Nate's word alone");
   assert.equal(pack.name, "@eve-lines/eve");
-  // Nate published 0.1.0 from the --to-publish copy, Dec 12: a scoped package npm publishes for anyone.
-  assert.deepEqual([pack.version, pack.publishConfig], ["0.1.0", { access: "public" }]);
+  // Nate published 0.1.0 from the --to-publish copy, Dec 12: a scoped package npm publishes for anyone. 0.1.1 adds the links
+  // back to the public copy, by his order of Dec 16, A5; he publishes it.
+  assert.deepEqual([pack.version, pack.publishConfig], ["0.1.1", { access: "public" }]);
+  assert.equal(pack.homepage, "https://www.p-lines.co");
+  assert.deepEqual(pack.repository, { type: "git", url: "git+https://github.com/nkaustin83/lines-app.git", directory: "agents/brief/mount" });
+  assert.deepEqual(pack.bugs, { url: "https://github.com/nkaustin83/lines-app/issues" });
   for (const id of exported) assert.match(skill(id), /`@eve-lines\/eve` is on npm, 0\.1\.0 or later\./);
 });
 

@@ -16,7 +16,7 @@ import { emailOTP } from "better-auth/plugins";
 import { build } from "./build.ts";
 import { hostedRoutes, type Rules } from "../server/hosted.ts";
 import { madeUpAuth } from "../server/made-up-auth.mjs";
-import { forgetSettings, settingsEnv, settingsVersion } from "../server/settings.ts";
+import { forgetSettings, saveSetting, settingsEnv, settingsVersion } from "../server/settings.ts";
 import { type Auth, type Env, signInOptions } from "../server/sign-in.ts";
 
 test.describe.configure({ mode: "serial" });
@@ -37,6 +37,14 @@ let auth: Auth | null = null;
 let builtAt = -1;
 let mail: { to: string[]; text: string }[] = [];
 const realFetch = globalThis.fetch;
+/**
+ * C12, break 4: on the one-button path the rules repo is the copy's own, so what the repo step writes there is deployed with it.
+ * `wrote` is config/owner.json as the repo step wrote it; redeploy() makes every route again with it, as Vercel's next build would.
+ */
+let wrote: { github?: string | null; lines?: string } = {};
+let deployed: { github?: string | null; lines?: string } = {};
+let routes: ReturnType<typeof hostedRoutes> = [];
+let redeploy = () => {};
 
 /** GitHub's and Slack's APIs, made up, by the one `send`. */
 const send = (async (input: string | URL | Request) => {
@@ -47,7 +55,8 @@ const send = (async (input: string | URL | Request) => {
   if (url === "https://api.github.com/repos/dana/rules/installation") return Response.json({ id: 11 });
   if (url.startsWith("https://api.github.com/installation/repositories")) return Response.json({ repositories: [{ full_name: "dana/rules", default_branch: "main" }, { full_name: "dana/issues", default_branch: "main" }] });
   if (url === "https://slack.com/api/auth.test") return Response.json({ ok: true });
-  if (url.startsWith("https://slack.com/api/conversations.list")) return Response.json({ ok: true, channels: [{ id: "C0BRIEF", name: "brief" }] });
+  // C12, breaks 1 and 2: the app asks for no scope to list channels, so nothing here may ask.
+  if (url.startsWith("https://slack.com/api/conversations.")) throw new Error(`the setup page called ${url}`);
   return Response.json({ message: "Not Found" }, { status: 404 });
 }) as typeof fetch;
 
@@ -73,9 +82,12 @@ test.beforeAll(async () => {
   // The rules repo, made up, and lines init's change in packages/rules' contract: hosted-setup.test.ts holds that change in full.
   const rules = {
     githubRepo: () => ({ read: async () => ({ files: {}, at: "a1" }), write: async () => ({ at: "a2" }) }),
-    ownerChange: async (_f: unknown, owner: { github: string | null; lines?: string }) => ({ ok: true, files: { "config/owner.json": JSON.stringify(owner) }, message: "owns this copy" }),
+    ownerChange: async (_f: unknown, owner: { github: string | null; lines?: string }) => ((wrote = owner), { ok: true, files: { "config/owner.json": JSON.stringify(owner) }, message: "owns this copy" }),
   };
-  const routes = hostedRoutes(rules as unknown as Rules, { owner: null, ownerLines: null, env, auth: authNow, pool: () => made.pool as never, send, base: base as Env, slackLink: (a: string) => `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify({ url: a }))}` });
+  // What the copy was deployed with: config/owner.json as the rules repo last held it, read again only by redeploy().
+  const make = () => hostedRoutes(rules as unknown as Rules, { owner: deployed.github ?? null, ownerLines: deployed.lines ?? null, env, auth: authNow, pool: () => made.pool as never, send, base: base as Env, slackLink: (a: string) => `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify({ url: a }))}` });
+  routes = make();
+  redeploy = () => void ((deployed = { ...wrote }), (routes = make()));
   const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".ico": "image/x-icon" };
   server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", address);
@@ -110,6 +122,8 @@ test.beforeEach(async () => {
   forgetSettings();
   builtAt = -1;
   mail = [];
+  wrote = {};
+  redeploy();
 });
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
@@ -169,6 +183,8 @@ test("an email-only owner sets up the whole Lines from the page: the App, the re
       for (const t of ["lines_session", "lines_account", "lines_user", "lines_verification", "lines_rate_limit", "lines_codes", "lines_settings", "lines_app"]) await made.db.query(`delete from "${t}"`);
       forgetSettings();
       builtAt = -1;
+      wrote = {};
+      redeploy();
     }
     const page = await fresh(browser, scheme);
     await page.goto(`${address}/setup.html`);
@@ -187,19 +203,42 @@ test("an email-only owner sets up the whole Lines from the page: the App, the re
     await page.getByLabel("Whose issues the Brief reads").selectOption("dana/issues");
     await page.locator('[data-step="4"]').getByRole("button", { name: "Keep these" }).click();
     await expect(page.locator('[data-step="4"]')).toHaveAttribute("data-done", "");
+    // C12, break 4: the rules repo is this copy's own, so the owner.json just written is deployed with it. Its owner still goes on.
+    expect(wrote).toEqual({ github: null, lines: expect.stringMatching(/^lines:\w+ Dana$/) });
+    redeploy();
+    await page.reload();
+    await expect(page.locator('[data-step="5"]')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("This Lines already has its owner.")).toHaveCount(0);
+    await expect(page.getByLabel("Bot token, from OAuth & Permissions")).toBeVisible();
+    await shot(page, `setup-2-redeployed-${scheme}`);
     // Slack: the link, the token and secret, the channel, and the claim.
     await expect(page.getByRole("link", { name: "Make the Slack app" })).toHaveAttribute("href", /manifest_json=.*localhost/);
     await page.getByLabel("Bot token, from OAuth & Permissions").fill(BOT);
     await page.getByLabel("Signing secret, from Basic Information").fill("a".repeat(32));
+    // Slack refuses its address until these are kept, and says so; the page says it is expected, then asks for Retry.
+    await expect(page.locator('[data-step="5"]')).toContainText("For now Slack says “Your URL didn't respond.” That is expected until you keep these.");
     await page.locator('[data-step="5"]').getByRole("button", { name: "Keep these" }).click();
-    await button(page, "List the channels").click();
-    await page.locator('[data-step="5"]').getByRole("button", { name: "Keep this" }).click();
-    await expect(page.locator('[data-step="5"]')).toContainText("#brief");
+    // C12, breaks 1 to 3: no channel list. In order: Retry in Slack, /invite @Lines, then the claim, in the channel that becomes the Brief's.
+    const steps = page.locator("[data-slack-steps] li");
+    await expect(steps).toHaveText([
+      "One more press in Slack. On the app's page, open Event Subscriptions and press Retry beside the Request URL. Until then, Slack sends Lines nothing.",
+      "In the channel where the Brief should post, type /invite @Lines.",
+      "Press Tell the Brief it is you, and type @Lines and the 6 digits in that same channel. That channel becomes the Brief's.",
+    ]);
+    await expect(page.getByRole("button", { name: "List the channels" })).toHaveCount(0);
+    await shot(page, `setup-2-slack-steps-${scheme}`);
     await button(page, "Tell the Brief it is you").click();
     const claim = page.getByRole("status");
-    await expect(claim).toContainText("In your Brief's channel, type @Lines and then this code. It works for 30 minutes.");
+    await expect(claim).toContainText("In the channel where the Brief should post, type @Lines and then this code. It works for 30 minutes.");
     const code = (await claim.locator("[data-tag], span").last().textContent())?.match(/\d{6}/)?.[0] ?? "";
     expect(JSON.parse(env["LINES_OWNER_CLAIM"] ?? "{}").hash).toBe(createHash("sha256").update(code, "ascii").digest("base64url"));
+    // The Brief keeps the channel's id, then the owner, from the claim typed in Slack: the runs lane's half, stood in for here.
+    await saveSetting(made.pool as never, base as Env, "LINES_BRIEF_CHANNEL", "C0BRIEF123");
+    await saveSetting(made.pool as never, base as Env, "LINES_OWNER", "U0DANA123");
+    await page.reload();
+    await expect(page.locator('[data-step="5"]')).toHaveAttribute("data-done", "", { timeout: 15_000 });
+    await expect(page.locator('[data-step="5"]')).toContainText("The Brief posts in C0BRIEF123");
+    await expect(page.locator("[data-slack-steps]")).toHaveCount(0);
     await shot(page, `setup-3-done-${scheme}`);
     // Lines is open to its owner, in Rules.
     await button(page, "Open Lines").click();

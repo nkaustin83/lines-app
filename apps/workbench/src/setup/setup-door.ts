@@ -1,7 +1,6 @@
 // The setup page's presses, Phase D: each answers in the server's own words, which the page shows as they are.
 export const SETUP = "/eve/v1/lines/setup";
 export const SETUP_REPOS = `${SETUP}/repos`;
-export const SETUP_CHANNELS = `${SETUP}/channels`;
 
 export type Ways = { github: boolean; google: boolean; email: boolean };
 export type SetupState =
@@ -42,7 +41,6 @@ export function setupDoor(get: typeof fetch) {
     state: () => ask<SetupState>(SETUP),
     press: <T = Record<string, unknown>>(body: Record<string, unknown>) => ask<T>(SETUP, body),
     repos: () => ask<{ repos: { name: string; branch: string }[] }>(SETUP_REPOS),
-    channels: () => ask<{ channels: { id: string; name: string }[] }>(SETUP_CHANNELS),
   };
 }
 export type SetupDoor = ReturnType<typeof setupDoor>;

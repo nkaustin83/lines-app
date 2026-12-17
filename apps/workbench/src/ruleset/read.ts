@@ -11,6 +11,9 @@ import { FIRST_TYPES, type Labels, type Lists, noLabels, type RulesetItem } from
 
 /** Each file by its path from the repo's root, like rules/type/rule.json. */
 export type Files = Readonly<Record<string, string>>;
+/** A signed line, as Rules keeps it to compare. */
+export type SignedLine = { readonly model: string; readonly call: number; readonly file: number | null };
+
 export type Read = {
   rules: ReadRule[];
   labels: Readonly<Record<string, Labels>>;
@@ -20,6 +23,8 @@ export type Read = {
   signed: readonly string[];
   /** Of those, the rules whose line may file by itself. */
   fileLines: readonly string[];
+  /** Each signed rule's line: its model and both lines. Nate's shell order, Dec 16: a race's proposed lines are compared with it. */
+  lineOf?: Readonly<Record<string, SignedLine>>;
   /** Each rule with a folder, by Nate's presses, and each rule whose folder is gone. */
   rulings: Readonly<Record<string, Ruling>>;
   problems: { file: string; problem: string }[];
@@ -171,6 +176,7 @@ export async function readRuleset(files: Files, answers: Answers | null, owner: 
   const labels: Record<string, Labels> = {};
   const signed: string[] = [];
   const fileLines: string[] = [];
+  const lineOf: Record<string, SignedLine> = {};
   const rulings: Record<string, Ruling> = {};
   const kept = (parse("rules/yeses.json", parseYeses)?.yeses ?? []).filter((y) => sameHandle(y.by, owner));
   const presses = [...(answers?.answers ?? []).filter(isPress), ...kept.flatMap(hostedPress)];
@@ -186,6 +192,7 @@ export async function readRuleset(files: Files, answers: Answers | null, owner: 
     const own = byYeses.get(r.folder);
     const line = !answers ? (own?.line ? [own.line] : []) : lines && !lines.madeUp ? lines.lines.filter((x) => x.rule === r.folder && sameHandle(x.signedBy, owner)) : [];
     if (line.length) signed.push(r.folder);
+    if (line[0]) lineOf[r.folder] = { model: line[0].model, call: line[0].call, file: line[0].file };
     if (line.some((x) => x.file !== null)) fileLines.push(r.folder);
     if (answers) rulings[r.folder] = rulingOf(r.folder, { acceptedAt: sameHandle(r.rule.acceptedBy, owner) ? r.rule.acceptedAt : null, words: await wordsFingerprint(r.rule) }, presses, kept);
     else if (own) rulings[r.folder] = ownRuling(r.folder, own, kept);
@@ -197,7 +204,7 @@ export async function readRuleset(files: Files, answers: Answers | null, owner: 
   }
   const listsFile = parse("rules/lists.json", parseLists);
   const lists = listsFile ? { project: listsFile.projects, workflow: listsFile.workflows, type: listsFile.types } : { project: [], workflow: [], type: [...FIRST_TYPES] };
-  return { rules, labels, lists, listsFile, signed, fileLines, rulings, problems };
+  return { rules, labels, lists, listsFile, signed, fileLines, lineOf, rulings, problems };
 }
 
 /**
@@ -210,7 +217,7 @@ export function rulesOf(read: Read, owner: string): RulesetItem[] {
     if (!("rule" in r) || !ruling) return [];
     const rule = { ...r.rule, acceptedBy: ruling.accepted ? owner : null, acceptedAt: ruling.at };
     const state = !ruling.accepted ? "draft" : read.signed.includes(r.folder) && !ruling.uncommitted ? "signed" : "accepted";
-    return [{ key: `rule:${r.folder}`, rule, labels: read.labels[r.folder] ?? noLabels(), state, uncommitted: ruling.uncommitted, waiting: ruling.waiting || ruling.reopening, off: ruling.off && ruling.accepted, fileLine: state === "signed" && read.fileLines.includes(r.folder), converted: ruling.converted, noDelete: ruling.noDelete, madeUp: rule.madeUp === true, needs: null }];
+    return [{ key: `rule:${r.folder}`, rule, labels: read.labels[r.folder] ?? noLabels(), state, signedLine: state === "signed" ? (read.lineOf?.[r.folder] ?? undefined) : undefined, uncommitted: ruling.uncommitted, waiting: ruling.waiting || ruling.reopening, off: ruling.off && ruling.accepted, fileLine: state === "signed" && read.fileLines.includes(r.folder), converted: ruling.converted, noDelete: ruling.noDelete, madeUp: rule.madeUp === true, needs: null }];
   });
   const gone = Object.entries(read.rulings).flatMap(([id, ruling]): RulesetItem[] =>
     ruling.gone ? [{ key: `rule:${id}`, rule: { ...emptyRule(owner), id }, labels: noLabels(), state: "gone", uncommitted: false, waiting: false, off: false, converted: true, noDelete: ruling.noDelete, madeUp: false, needs: null }] : [],

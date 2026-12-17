@@ -51,7 +51,9 @@ test(".env.example names every variable the Brief reads, and holds no value", ()
     for (const [, name] of readFileSync(new URL(`../../../apps/workbench/server/${file}`, import.meta.url), "utf8").matchAll(/\benv(?:\(\))?\["([A-Z][A-Z_]+)"\]/g)) read.add(name!);
   }
   for (const name of read) if (name.startsWith("VERCEL_")) read.delete(name); // Vercel sets it.
-  assert.deepEqual([...example.matchAll(/^([A-Z_]+)=/gm)].map((m) => m[1]!).toSorted(), [...read, "SLACK_SIGNING_SECRET"].toSorted());
+  // eve reads the signing secret itself; a server file that reads it too is the same name, not a second one.
+  read.add("SLACK_SIGNING_SECRET");
+  assert.deepEqual([...example.matchAll(/^([A-Z_]+)=/gm)].map((m) => m[1]!).toSorted(), [...read].toSorted());
   for (const line of example.split("\n").filter(Boolean)) assert.match(line, /^(#.*|[A-Z_]+=)$/);
 });
 
@@ -79,7 +81,10 @@ test("after a deploy, every door is tried as a stranger's page would try it, and
   for (const part of ["link/github", "unlink/github"]) assert.deepEqual(door(`/eve/v1/lines/${part}`, "POST")?.refuses, [403], part);
   for (const method of ["GET", "POST"]) assert.ok(door("/eve/v1/lines/app-key", method), `the App's key, by ${method}`);
   // The setup page's routes, each refused from another site, and the code's press among them.
-  for (const part of ["setup", "setup/repos", "setup/channels"]) assert.deepEqual(door(`/eve/v1/lines/${part}`, "GET")?.refuses, [403, 404], part);
+  for (const part of ["setup", "setup/repos"]) assert.deepEqual(door(`/eve/v1/lines/${part}`, "GET")?.refuses, [403, 404], part);
+  // No list of Slack's channels, C12: the owner's claim picks the Brief's channel, so the page has no such route to try.
+  assert.equal(door("/eve/v1/lines/setup/channels", "GET"), undefined);
+  assert.ok(door("/eve/v1/lines/brief-today", "GET")?.refuses.includes(401), "the last Brief, refused with no sign-in");
   assert.ok((DOORS as (Door & { body?: { do?: string } })[]).some((d) => d.path === "/eve/v1/lines/setup" && d.body?.do === "code"), "the setup code");
   assert.deepEqual(door("/eve/v1/lines/setup/made", "GET")?.refuses, [401, 403, 404], "the App made by no one");
   // A visitor's /who says set up, no handle, and three yes-or-no ways, and nothing more.

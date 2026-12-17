@@ -14,7 +14,7 @@ export const watcher = `--import ${pathToFileURL(join(here, "watch-network.mjs")
 export const work = mkdtempSync(join(tmpdir(), "lines-proof-"));
 export const OUTSIDE = /(^|\.)(slack\.com|github\.com|githubusercontent\.com)$/;
 /** Made-up names, all of them: no proof names a real workspace, person, or repo. */
-export const BRIEF_CHANNEL = "C0MADEUP";
+export const BRIEF_CHANNEL = "C0MADEUP01";
 export const REPO = "made-up/sandbox";
 export const TEAM = "T0MADEUP";
 export const OWNER = "U0OWNER";

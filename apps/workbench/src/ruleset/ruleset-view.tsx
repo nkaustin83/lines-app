@@ -7,7 +7,7 @@
 // It knows nothing of where rules are kept. A door is given to it: the workbench's, rules-door.ts, or the lab's, which
 // pretends.
 import type { Rule } from "@eve-lines/shapes";
-import { Mention, type MountSurface } from "@wxbase/shell";
+import { Mention, type MountSurface, opensRef } from "@wxbase/shell";
 import { Button, cx, Notice, Tag } from "@wxbase/ui";
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 
@@ -197,8 +197,13 @@ function Row({ item, ruleset, door, under, onOpen, onSaid }: RowProps) {
   const draft = item.state === "draft";
   // What its section does not already say. Tags always show.
   const says = [!under.includes("workflow") && labels.workflow ? sectionWords("workflow", labels.workflow) : "", !under.includes("type") && labels.type ? sectionWords("type", labels.type) : "", ...labels.tags].filter(Boolean);
+  // Nate's shell order, Dec 16, Part 1: a rule in the repo is the record lines/rule/<folder>, the one Lines' seam resolves, so a right
+  // click anywhere on its row, its name and its panels too, offers Open, Pin, Add to the tray, and Add a note. A note's folded corner
+  // shows after its name, drawn by the base's own Mention.
+  // A draft only in this browser is no record yet, and is not marked.
+  const record = item.key.startsWith("rule:") && item.state !== "gone" ? { app: "lines", type: "rule", id: item.key.slice("rule:".length), label: rule.id || item.key.slice("rule:".length) } : null;
   return (
-    <li data-rule-row={rule.id || item.key} className="grid gap-1 border-b border-border px-4 py-3 last:border-b-0">
+    <li ref={record ? opensRef(record) : undefined} data-rule-row={rule.id || item.key} data-record={record ? record.id : undefined} data-record-label={record ? record.label : undefined} className="relative grid gap-1 border-b border-border px-4 py-3 last:border-b-0">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <span className="min-w-0 flex-1 font-label wrap-anywhere">
           {draft && !door.readOnly ? (
@@ -594,6 +599,38 @@ function PanelHere({ body, onBack }: { body: ReactNode; onBack: () => void }) {
 const noPeople = () => () => {};
 const none = () => 0;
 
+/**
+ * Door 21, docs/handoff/door-missing.md: Rules is a Canvas, a shadow root, so a right click in it reaches the base's menu as the
+ * Canvas's host, and the base's recordAt starts above every row. Until the base reads the event's path, as door 13 does for a field,
+ * Lines marks the host as it is clicked, from inside the root: the row's record under the pointer, or Rules itself elsewhere. And the
+ * menu's Open clicks what it found, the host, so a click on the host itself is passed to the row's name, the base's own Mention.
+ */
+const RULES_RECORD = { app: "lines", type: "rules", id: "all", label: "Rules" };
+function useRecordsThroughCanvas(root: HTMLElement | null) {
+  useEffect(() => {
+    const shadow = root?.getRootNode();
+    if (!(shadow instanceof ShadowRoot)) return;
+    let opens: HTMLElement | null = null;
+    const mark = (e: Event) => {
+      const at = e.target instanceof Element ? e.target.closest<HTMLElement>("[data-record]") : null;
+      opens = at?.querySelector<HTMLElement>("[data-mention]") ?? null;
+      opensRef(at?.dataset["record"] ? { app: "lines", type: "rule", id: at.dataset["record"], label: at.dataset["recordLabel"] ?? at.dataset["record"] } : RULES_RECORD)(shadow.host);
+    };
+    // The menu's Open: a click on the host itself, not one that came up from inside it.
+    const open = (e: Event) => {
+      if (e.composedPath()[0] === shadow.host && opens?.isConnected) opens.click();
+    };
+    shadow.addEventListener("contextmenu", mark, true);
+    shadow.addEventListener("pointerdown", mark, true);
+    shadow.host.addEventListener("click", open);
+    return () => {
+      shadow.removeEventListener("contextmenu", mark, true);
+      shadow.removeEventListener("pointerdown", mark, true);
+      shadow.host.removeEventListener("click", open);
+    };
+  }, [root]);
+}
+
 function Rules({ door }: { door: RulesetDoor }) {
   const ruleset = useSyncExternalStore(door.listen, door.now);
   const waiting = useSyncExternalStore(door.people?.listen ?? noPeople, door.people?.waiting ?? none);
@@ -604,6 +641,7 @@ function Rules({ door }: { door: RulesetDoor }) {
   const [root, setRoot] = useState<HTMLElement | null>(null);
   const item = writing === null ? undefined : ruleset.items.find((i) => i.key === writing && i.state === "draft");
   useKeptScroll(root, door.left, item ? item.key : "list");
+  useRecordsThroughCanvas(root);
   const setWriting = (key: string | null) => {
     door.left.keep({ writing: key });
     setWritingNow(key);

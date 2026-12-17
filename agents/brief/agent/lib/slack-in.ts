@@ -59,21 +59,32 @@ function codeIn(text: string): string | null {
 export type ClaimAnswer =
   /** Not a claim: the mention goes on as any other. */
   | { readonly kind: "none" }
-  /** The code is right: this person owns the Brief now, and the claim ends. */
-  | { readonly kind: "owner"; readonly owner: string; readonly keep: ""; readonly say: string }
+  /**
+   * The code is right: this person owns the Brief now, and the claim ends. `channel` is the Brief's channel to keep, the one the
+   * claim came from, when none was kept; null when one was.
+   */
+  | { readonly kind: "owner"; readonly owner: string; readonly channel: string | null; readonly keep: ""; readonly say: string }
   /** A wrong code, or an ended claim: what to keep in its place, null to keep nothing new, and what to tell them alone. */
   | { readonly kind: "refused"; readonly keep: string | null; readonly say: string };
 
 export const SAY_OWNER = "You own this Brief now. Only you can apply its cards and talk to Lines.";
+export const SAY_OWNER_HERE = "You are this Lines' owner. The Brief posts in this channel. Only you can apply its cards and talk to Lines.";
 export const SAY_WRONG = "That is not the code. Nothing was done.";
 export const SAY_ENDED = "That code has ended. Make a new one on your setup page.";
 export const SAY_LAST = "That was the third wrong code, so the code has ended. Make a new one on your setup page.";
 export const SAY_NONE = "There is no code to claim this Brief. Make one on your setup page.";
 
+/** A Slack channel's id, public (C) or private (G): the only kind Lines posts in. Never a DM's (D) or a person's (U). */
+export const isChannelId = (id: string): boolean => /^[CG][A-Z0-9]{2,}$/.test(id);
+
 /**
- * A mention, read for the owner's claim. Only while the Brief has no owner, in its own channel, from a person, with the code
- * alone. A right code makes that person the owner, and the claim ends. A wrong one counts, and the third ends the claim. A
- * code after the claim has ended is told so. Nothing here starts a turn, and no model reads it.
+ * A mention, read for the owner's claim. Only while the Brief has no owner, from a person, with the code alone, and in the
+ * Brief's channel when one is kept. With none kept, in whatever channel the mention came from, since a mention comes only from
+ * a channel Lines is in: the claim keeps that channel as the Brief's, so the setup page needs no channel picker and Slack no
+ * channels:read. Orchestrator's order of Dec 16, C12. `mayPick` is false when LINES_BRIEF_CHANNEL is set on Vercel, which
+ * always wins over a kept one: then no channel is picked, as before. A right code makes that person the owner, and the claim
+ * ends. A wrong one counts, and the third ends the claim. A code after the claim has ended is told so. Nothing here starts a
+ * turn, and no model reads it.
  */
 export function answerClaim(m: {
   readonly text: string;
@@ -81,11 +92,14 @@ export function answerClaim(m: {
   readonly isBot: boolean;
   readonly channelId: string;
   readonly briefChannel: string | null;
+  readonly mayPick: boolean;
   readonly owner: string | undefined;
   readonly kept: string | undefined;
   readonly now: number;
 }): ClaimAnswer {
-  if (m.owner || m.isBot || m.principalId === null || m.briefChannel === null || m.channelId !== m.briefChannel) return { kind: "none" };
+  if (m.owner || m.isBot || m.principalId === null) return { kind: "none" };
+  const pick = m.briefChannel === null;
+  if (pick ? !m.mayPick || !isChannelId(m.channelId) : m.channelId !== m.briefChannel) return { kind: "none" };
   if (!/^slack:[A-Z0-9]+:[A-Z0-9]+$/.test(m.principalId)) return { kind: "none" };
   const code = codeIn(m.text);
   if (code === null) return { kind: "none" };
@@ -93,8 +107,24 @@ export function answerClaim(m: {
   if (claim === null) return { kind: "refused", keep: null, say: m.kept ? SAY_ENDED : SAY_NONE };
   if (Date.parse(claim.until) <= m.now || claim.tries >= CLAIM_TRIES) return { kind: "refused", keep: "", say: SAY_ENDED };
   const right = timingSafeEqual(Buffer.from(codeHash(code)), Buffer.from(claim.hash));
-  if (right) return { kind: "owner", owner: m.principalId, keep: "", say: SAY_OWNER };
+  if (right) return pick ? { kind: "owner", owner: m.principalId, channel: m.channelId, keep: "", say: SAY_OWNER_HERE } : { kind: "owner", owner: m.principalId, channel: null, keep: "", say: SAY_OWNER };
   const tries = claim.tries + 1;
   if (tries >= CLAIM_TRIES) return { kind: "refused", keep: "", say: SAY_LAST };
   return { kind: "refused", keep: JSON.stringify({ hash: claim.hash, until: claim.until, tries }), say: SAY_WRONG };
+}
+
+export type KeepName = "LINES_BRIEF_CHANNEL" | "LINES_OWNER" | "LINES_OWNER_CLAIM";
+
+/**
+ * Keeps what a claim settled, in this order: the Brief's channel, when the claim picked it, then the owner, then the claim's end
+ * or its count of wrong tries. If a save fails part way, no owner is kept without the claim's channel, and the claim stands to
+ * be tried again in that channel.
+ */
+export async function keepClaim(answer: ClaimAnswer, keep: (name: KeepName, value: string) => Promise<void>): Promise<void> {
+  if (answer.kind === "none") return;
+  if (answer.kind === "owner") {
+    if (answer.channel !== null) await keep("LINES_BRIEF_CHANNEL", answer.channel);
+    await keep("LINES_OWNER", answer.owner);
+  }
+  if (answer.keep !== null) await keep("LINES_OWNER_CLAIM", answer.keep);
 }

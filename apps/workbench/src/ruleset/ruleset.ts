@@ -42,6 +42,8 @@ export type RulesetItem = {
   sentAt?: string | undefined;
   /** What a draft still lacks, in plain words, or null. */
   needs: string | null;
+  /** Its signed line, when it is signed: its model and both lines. */
+  signedLine?: { readonly model: string; readonly call: number; readonly file: number | null } | undefined;
 };
 
 /** What can be done to a rule in the ruleset. */

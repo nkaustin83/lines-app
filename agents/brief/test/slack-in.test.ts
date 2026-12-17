@@ -5,7 +5,7 @@ import { createHmac } from "node:crypto";
 import { test } from "node:test";
 
 import "./agent-imports.ts";
-const { answerClaim, claimOf, codeHash, SAY_ENDED, SAY_LAST, SAY_NONE, SAY_OWNER, SAY_WRONG, SKEW_SECONDS, verifySlack } = await import("../agent/lib/slack-in.ts");
+const { answerClaim, claimOf, codeHash, keepClaim, SAY_ENDED, SAY_LAST, SAY_NONE, SAY_OWNER, SAY_OWNER_HERE, SAY_WRONG, SKEW_SECONDS, verifySlack } = await import("../agent/lib/slack-in.ts");
 
 const SECRET = ["made", "up", "signing", "secret"].join("-");
 const NOW = Date.parse("2026-12-16T22:00:00.000Z");
@@ -40,12 +40,12 @@ test("anything else is refused: a wrong secret, a changed body, an old or future
 const CODE = "042917";
 const kept = (over: Record<string, unknown> = {}) => JSON.stringify({ hash: codeHash(CODE), until: new Date(NOW + 30 * 60_000).toISOString(), ...over });
 const mention = (over: Partial<Parameters<typeof answerClaim>[0]> = {}) =>
-  answerClaim({ text: `<@U0LINES> ${CODE}`, principalId: "slack:T0MADE:U0FIRST", isBot: false, channelId: "C0BRIEF", briefChannel: "C0BRIEF", owner: undefined, kept: kept(), now: NOW, ...over });
+  answerClaim({ text: `<@U0LINES> ${CODE}`, principalId: "slack:T0MADE:U0FIRST", isBot: false, channelId: "C0BRIEFLINES", briefChannel: "C0BRIEFLINES", mayPick: false, owner: undefined, kept: kept(), now: NOW, ...over });
 
 test("the code the setup page kept makes the person who types it the owner, and ends the claim", () => {
   // The hash as the page writes it: SHA-256 over the 6 digits, base64url, no padding.
   assert.match(codeHash(CODE), /^[A-Za-z0-9_-]{43}$/);
-  assert.deepEqual(mention(), { kind: "owner", owner: "slack:T0MADE:U0FIRST", keep: "", say: SAY_OWNER });
+  assert.deepEqual(mention(), { kind: "owner", owner: "slack:T0MADE:U0FIRST", channel: null, keep: "", say: SAY_OWNER });
   assert.deepEqual(mention({ text: `<@U0LINES|lines>   ${CODE} ` }).kind, "owner");
 });
 
@@ -75,11 +75,58 @@ test("only a person's code alone, in the Brief's channel, while it has no owner,
     { owner: "slack:T0MADE:U0OWNER" },
     { isBot: true },
     { principalId: null },
-    { channelId: "C0OTHER" },
+    { channelId: "C0OTHERPLACE" },
     { briefChannel: null },
+    { briefChannel: null, mayPick: true, channelId: "D0DIRECT" },
+    { briefChannel: null, mayPick: true, isBot: true },
     { principalId: "github:someone" },
     { text: `<@U0LINES> my code is ${CODE}` },
     { text: `<@U0LINES> ${CODE}7` },
     { text: "<@U0LINES> brief" },
   ]) assert.deepEqual(mention(over), { kind: "none" }, JSON.stringify(over));
+});
+
+// C12, the orchestrator's order of Dec 16: with no channel kept, the owner's claim picks the Brief's channel, the one it came
+// from, so the setup page needs no channel picker.
+test("with no channel kept, the claim is taken where it was typed, and keeps that channel and the owner", async () => {
+  const here = mention({ briefChannel: null, mayPick: true, channelId: "C0ANYWHERE" });
+  assert.deepEqual(here, { kind: "owner", owner: "slack:T0MADE:U0FIRST", channel: "C0ANYWHERE", keep: "", say: SAY_OWNER_HERE });
+  assert.match(SAY_OWNER_HERE, /owner\. The Brief posts in this channel\./);
+  assert.equal(mention({ briefChannel: null, mayPick: true, channelId: "G0PRIVATE" }).kind, "owner", "a private channel");
+  const saved: [string, string][] = [];
+  await keepClaim(here, async (name, value) => void saved.push([name, value]));
+  assert.deepEqual(saved, [["LINES_BRIEF_CHANNEL", "C0ANYWHERE"], ["LINES_OWNER", "slack:T0MADE:U0FIRST"], ["LINES_OWNER_CLAIM", ""]]);
+});
+
+test("with a channel kept, as Nate's copy keeps it on Vercel, the claim is taken there alone, and no channel is kept", async () => {
+  for (const mayPick of [true, false]) {
+    assert.deepEqual(mention({ mayPick, channelId: "C0OTHERPLACE" }), { kind: "none" }, "another channel");
+    const there = mention({ mayPick });
+    assert.deepEqual(there, { kind: "owner", owner: "slack:T0MADE:U0FIRST", channel: null, keep: "", say: SAY_OWNER });
+    const saved: string[] = [];
+    await keepClaim(there, async (name) => void saved.push(name));
+    assert.deepEqual(saved, ["LINES_OWNER", "LINES_OWNER_CLAIM"]);
+  }
+  // One set on Vercel that is not an id: no channel, and none picked over it, since Vercel's would still win.
+  assert.deepEqual(mention({ briefChannel: null, mayPick: false, channelId: "C0ANYWHERE" }), { kind: "none" });
+});
+
+test("a wrong code with no channel kept counts, keeps no channel, and the third ends it, as anywhere", async () => {
+  const wrong = mention({ briefChannel: null, mayPick: true, channelId: "C0ANYWHERE", text: "<@U0LINES> 111111" });
+  assert.equal(wrong.kind === "refused" && wrong.say, SAY_WRONG);
+  const saved: string[] = [];
+  await keepClaim(wrong, async (name) => void saved.push(name));
+  assert.deepEqual(saved, ["LINES_OWNER_CLAIM"]);
+  assert.deepEqual(mention({ briefChannel: null, mayPick: true, channelId: "C0ANYWHERE", text: "<@U0LINES> 333333", kept: kept({ tries: 2 }) }), { kind: "refused", keep: "", say: SAY_LAST });
+  assert.deepEqual(mention({ briefChannel: null, mayPick: true, channelId: "C0ANYWHERE", kept: kept({ until: new Date(NOW).toISOString() }) }), { kind: "refused", keep: "", say: SAY_ENDED });
+});
+
+test("a save that fails part way keeps no owner without the claim's channel, and the claim stands", async () => {
+  const here = mention({ briefChannel: null, mayPick: true, channelId: "C0ANYWHERE" });
+  const saved: string[] = [];
+  await assert.rejects(keepClaim(here, async (name) => {
+    if (name === "LINES_BRIEF_CHANNEL") throw new Error("no database");
+    saved.push(name);
+  }));
+  assert.deepEqual(saved, []);
 });

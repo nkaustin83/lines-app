@@ -2,7 +2,7 @@ import { defaultSlackAuth, slackChannel } from "eve/channels/slack";
 
 import { briefChannel, keepSetting, linesEnv, linesEnvFresh, slackFetch } from "../lib/outside";
 import { answerMention, mayApply, ONLY_OWNER_TALKS } from "../lib/owner";
-import { answerClaim, verifySlack } from "../lib/slack-in";
+import { answerClaim, keepClaim, verifySlack } from "../lib/slack-in";
 import { asksForBrief, briefOnAsk } from "../lib/post";
 import { answerTap } from "../lib/tap";
 
@@ -22,10 +22,11 @@ export default slackChannel({
   },
 
   // Only the owner talks to Lines, by a mention in the Brief's channel. Anyone else there gets a short no, shown to
-  // them alone. A mention anywhere else is dropped with no word, since Lines posts in no other channel. No DMs.
+  // them alone. A mention anywhere else is dropped with no word, since Lines posts in no other channel. No DMs. Before a
+  // channel is kept, the owner's claim alone is read, wherever it comes from, and keeps that channel as the Brief's.
   async onAppMention(ctx, message) {
     const channel = briefChannel();
-    if (channel === null) console.error("LINES_BRIEF_CHANNEL is not set to a channel's id, so Lines answers no one.");
+    if (channel === null) console.error("LINES_BRIEF_CHANNEL is not set to a channel's id, so Lines answers no one but the owner's claim.");
     const auth = defaultSlackAuth(message, ctx);
     const env = linesEnv();
     const tell = async (text: string) => {
@@ -40,14 +41,15 @@ export default slackChannel({
       isBot: message.author?.isBot !== false,
       channelId: message.channelId,
       briefChannel: channel,
+      // A channel set on Vercel always wins over a kept one, so with one set there, even one that is not an id, none is picked.
+      mayPick: !process.env.LINES_BRIEF_CHANNEL,
       owner: env.LINES_OWNER,
       kept: env.LINES_OWNER_CLAIM,
       now: Date.now(),
     });
     if (claim.kind !== "none") {
       if (ctx.edit !== undefined) return null;
-      if (claim.kind === "owner") await keepSetting("LINES_OWNER", claim.owner);
-      if (claim.keep !== null) await keepSetting("LINES_OWNER_CLAIM", claim.keep);
+      await keepClaim(claim, keepSetting);
       await tell(claim.say);
       return null;
     }

@@ -45,6 +45,8 @@ let gitHub: StandIn;
 let chats: { turns: { by: string; text: string }[]; draft: { id: string } | null }[] = [];
 let says: { status?: number; body: unknown } = { body: {} };
 let made: Awaited<ReturnType<typeof madeUpAuth>>;
+/** The first made-up closed issue, when a check needs one of its own. */
+let firstIssue: { title: string; body: string } | null = null;
 const file = (path: string) => gitHub.files()[path] ?? "null";
 const env: Record<string, string> = {};
 
@@ -65,12 +67,14 @@ test.beforeAll(async () => {
   // A race kit with made-up closed issues and no model, for labeling, wb-14. A race itself is walk.spec.ts's.
   const race = {
     listModels: async () => [],
-    closedIssues: async (repo: string) => ({ kind: "lines-cases", from: "public", about: "", cases: [1, 2, 3].map((n) => ({ id: `${repo}#${n}`, title: `Issue ${n}`, body: `Steps for issue ${n}.`, labels: [] })) }),
+    closedIssues: async (repo: string) => ({ kind: "lines-cases", from: "public", about: "", cases: [1, 2, 3].map((n) => ({ id: `${repo}#${n}`, title: n === 1 && firstIssue ? firstIssue.title : `Issue ${n}`, body: n === 1 && firstIssue ? firstIssue.body : `Steps for issue ${n}.`, labels: [] })) }),
     readRuleset,
     ask: null,
     pool: () => made.pool,
   } as unknown as RaceKit;
-  const routes = hostedRoutes(rules, { env, auth: () => auth, pool: () => made.pool as PeoplePool, race });
+  // The last Brief, made up, as the runs lane's reader gives it: Nate's shell order, Part 2.
+  const briefToday = async () => ({ at: "2026-12-16T14:02:00.000Z", filed: 3, asked: 2, items: [{ subject: "public-org/history#12", rule: "type", pick: "bug", filed: true }] });
+  const routes = hostedRoutes(rules, { env, auth: () => auth, pool: () => made.pool as PeoplePool, race, briefToday });
   routes.push({
     method: "POST",
     path: "/eve/v1/lines/chat",
@@ -116,6 +120,7 @@ test.afterAll(() => {
   if (dir) rmSync(dir, { recursive: true, force: true });
 });
 test.beforeEach(async () => {
+  firstIssue = null;
   signsInAs(owner, 7);
   via = "commit";
   deployed = "old";
@@ -468,4 +473,122 @@ test("the owner labels a rule's cases one issue at a time, and the labels are Li
   await expect(panel.locator("[data-label-count]")).toContainText("1 labeled");
   expect((await made.db.query(`select "subject", "label" from "lines_labels"`)).rows).toEqual([{ subject: "public-org/history#1", label: options[0] }]);
   expect(gitHub.messages()).toHaveLength(writes);
+});
+
+// Nate's look, Dec 16: "When i hit label cases, the bug was the output." An issue that is itself a bug report, with an error and a
+// stack, read as Lines' own error. Each issue is now framed as the issue to label, its markdown read, apart from the question.
+const STACK = Array.from({ length: 20 }, (_, i) => `    at frame${i} (file:///var/task/_libs/eve${i}.mjs:${i + 1}:13)`).join("\n");
+test("an issue that is itself a bug report, with an error and a stack, reads as the issue to label, light and dark", async ({ page }) => {
+  firstIssue = { title: "JustBashSandbox.environment() fails on Vercel since 1.12.0", body: `## Summary\n\nA Next.js app using \`withEve\` works on eve 1.11.0.\n\n## Error\n\n\`\`\`\nError: Cannot find module 'eve'\nRequire stack:\n${STACK}\n\`\`\`\n\n## By version\n\n- 1.11.0: works.\n- 1.12.0: every request fails.` };
+  await signIn(page);
+  await inRules(page);
+  await row(page, "has-proof").getByRole("button", { name: "Label cases" }).click();
+  const panel = row(page, "has-proof").locator("[data-label-panel]");
+  const issue = panel.locator("[data-label-issue]");
+  await expect(issue.locator("[data-issue-from]")).toHaveText("Closed issue #1 of public-org/history, as its author wrote it");
+  await expect(issue.getByRole("link", { name: firstIssue.title })).toHaveAttribute("href", "https://github.com/public-org/history/issues/1");
+  // Its markdown, read: headings as headings, the error and its stack as code, and the stack folded.
+  const body = issue.locator("[data-issue-body]");
+  await expect(body).toContainText("Summary");
+  await expect(body).not.toContainText("## Summary");
+  await expect(body.locator("[data-issue-code]")).toContainText("Error: Cannot find module 'eve'");
+  await expect(body.locator("[data-issue-code]")).not.toContainText("frame19");
+  await expect(body.locator("li")).toHaveCount(2);
+  // The question and the answers are the panel's, never inside the issue.
+  await expect(issue.locator("[data-label-question], [data-label-answers]")).toHaveCount(0);
+  await expect(panel.locator("[data-label-question]")).toBeVisible();
+  // A window tall enough to hold the panel whole, for the pictures.
+  await page.setViewportSize({ width: 1280, height: 2000 });
+  await panel.scrollIntoViewIfNeeded();
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    // The panel itself, whole, for Nate's next look.
+    if (SHOTS) await panel.screenshot({ path: join(SHOTS, `label-issue-${scheme}.png`) });
+  }
+  await body.getByRole("button", { name: "Show all 22 lines" }).click();
+  await expect(body.locator("[data-issue-code]")).toContainText("frame19");
+});
+
+// Nate's shell order, Dec 16. Part 1: every rule in the repo is a record, so right click offers Pin and Add a note; a pin shows in
+// the rail and survives a reload; a rule opened three times shows in Suggested; a note shows on its row and under Kept.
+test("a rule's row is its record: Pin to the rail, Suggested, and a note on its row and under Kept", async ({ page }) => {
+  await signIn(page);
+  await inRules(page);
+  const typeRow = row(page, "type");
+  await typeRow.click({ button: "right" });
+  const menu = page.getByRole("menu");
+  for (const name of ["Open", "Pin to the rail", "Add to the tray", "Add a note"]) await expect(menu.getByRole("menuitem", { name, exact: true })).toBeVisible();
+  await menu.getByRole("menuitem", { name: "Pin to the rail", exact: true }).click();
+  const pinned = page.getByRole("region", { name: "Pinned" });
+  await expect(pinned).toContainText("type");
+  await page.reload();
+  await expect(page.getByRole("region", { name: "Pinned" })).toContainText("type");
+  // Opened three times: Suggested names it.
+  for (let i = 0; i < 3; i++) {
+    await row(page, "area").click({ button: "right" });
+    await page.getByRole("menu").getByRole("menuitem", { name: "Open", exact: true }).click();
+    await page.keyboard.press("Escape");
+  }
+  // What is open now is in reach, so the base leaves it out of Suggested. A float closes when another opens: open type.
+  await row(page, "type").click({ button: "right" });
+  await page.getByRole("menu").getByRole("menuitem", { name: "Open", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Suggested" })).toContainText("area");
+  // A note, on its row and under Kept.
+  await row(page, "priority").click({ button: "right" });
+  await page.getByRole("menu").getByRole("menuitem", { name: "Add a note", exact: true }).click();
+  await page.getByLabel("The note").fill("Ask Dana about urgent.");
+  await page.keyboard.press("Escape");
+  await expect(row(page, "priority").getByRole("button", { name: "Has a note: Ask Dana about urgent." })).toBeVisible();
+  // Kept, in the side pane: open it, then its Kept tab.
+  await page.getByRole("button", { name: /^Open the pane\./ }).click();
+  await page.getByRole("tab", { name: "Kept" }).click();
+  await expect(page.locator("[data-kept]")).toContainText("Ask Dana about urgent.");
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await shot(page, `shell-1-marked-${scheme}`);
+  }
+});
+
+// Part 0: Needs you tells the truth. A person waiting, and a draft sent to the owner, each wait on the owner as a card, each opening
+// a float that says where to act. With nothing waiting, the words stay as they were: needs-you.spec.ts.
+test("Needs you shows what waits on the owner: a person waiting and a draft sent, each opening where to act", async ({ browser }) => {
+  const theirs = await (await browser.newContext()).newPage();
+  signsInAs("mallory", 9);
+  await theirs.goto(`${address}/admin.html`);
+  await button(theirs, "Create an account").click();
+  await expect(theirs.getByRole("heading", { name: "Your account is made" })).toBeVisible();
+  await made.db.query(`insert into "lines_drafts" ("id", "by", "key", "rule", "labels") values ('d1', 'bo', 'k1', $1, '{}')`, [JSON.stringify({ id: "stale", question: "Is it stale?" })]);
+  for (const [scheme, width] of [["light", 1280], ["dark", 1280], ["light", 390]] as const) {
+    const page = await (await browser.newContext({ colorScheme: scheme, viewport: { width, height: 844 } })).newPage();
+    signsInAs(owner, 7);
+    await signIn(page);
+    await page.goto(`${address}/admin.html`);
+    await expect(page.getByText("mallory asks to join this Lines, and waits for your yes").first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("bo sent you a draft, stale, to change or convert").first()).toBeVisible();
+    await expect(page.getByText("Nothing needs you right now.")).toHaveCount(0);
+    await shot(page, `shell-0-needs-${scheme}-${width}`);
+    if (width === 1280 && scheme === "light") {
+      await page.getByRole("button", { name: "Open it" }).first().click();
+      await expect(page.getByRole("dialog").first()).toContainText("Rules, then People at its top");
+    }
+    await page.context().close();
+  }
+});
+
+// Part 2: At a glance. Each figure is read from what Lines keeps and opens what it counts; one with nothing says so in words.
+test("At a glance: waiting, rules signed, the last race, and the last Brief, each opening what it counts", async ({ page }) => {
+  await signIn(page);
+  await page.goto(`${address}/admin.html`);
+  await page.getByRole("button", { name: "Open the glance" }).click();
+  const figures = page.locator("[data-figure]");
+  await expect(figures).toHaveCount(4, { timeout: 15_000 });
+  await expect(figures.nth(0)).toHaveAccessibleName(/Waiting for your yes/);
+  await expect(figures.nth(2)).toHaveAccessibleName(/The last race.*None yet/);
+  await expect(figures.nth(3)).toHaveAccessibleName(/The last Brief.*3 filed, 2 asked/);
+  await figures.nth(3).click();
+  await expect(page.getByRole("dialog").first()).toContainText("public-org/history#12");
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await shot(page, `shell-2-glance-${scheme}`);
+  }
 });

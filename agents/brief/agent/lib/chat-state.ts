@@ -49,7 +49,7 @@ function raceOf({ rule, started_at, ended_at, why, run }: Record<string, unknown
 }
 
 /** Each decision's tickets, its top pick first. */
-function byDecision(tickets: readonly Ticket[]): ReadonlyMap<string, readonly Ticket[]> {
+export function byDecision(tickets: readonly Ticket[]): ReadonlyMap<string, readonly Ticket[]> {
   const all = new Map<string, Ticket[]>();
   for (const t of tickets) all.set(t.decisionId, [...(all.get(t.decisionId) ?? []), t]);
   for (const of of all.values()) of.sort((a, b) => a.rank - b.rank);

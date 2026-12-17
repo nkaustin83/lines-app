@@ -15,7 +15,7 @@ import { ownerChange } from "@eve-lines/rules";
 import { forgetAppTokens, unseal } from "../app-token.ts";
 import { hostedRoutes } from "../hosted.ts";
 import { madeUpAuth } from "../made-up-auth.mjs";
-import { forgetSettings, loadSettings, settingsEnv, settingsVersion } from "../settings.ts";
+import { forgetSettings, loadSettings, saveSetting, settingsEnv, settingsVersion } from "../settings.ts";
 import { type Auth, type Env, enterCode, ROUTES, sendCode, signInOptions } from "../sign-in.ts";
 import { SETUP, SETUP_ROUTES } from "./hosted-setup.ts";
 
@@ -55,7 +55,6 @@ const send = (async (input: string | URL | Request, init: RequestInit = {}) => {
   if (url === "https://api.github.com/repos/dana/rules/installation") return Response.json({ id: 11 });
   if (url.startsWith("https://api.github.com/installation/repositories")) return Response.json({ repositories: [{ full_name: "dana/rules", default_branch: "trunk" }, { full_name: "dana/issues", default_branch: "main" }] });
   if (url === "https://slack.com/api/auth.test") return Response.json({ ok: slackOk });
-  if (url.startsWith("https://slack.com/api/conversations.list")) return Response.json({ ok: true, channels: [{ id: "C0BRIEF", name: "brief" }, { id: "C0OTHER", name: "random" }] });
   throw new Error(`nothing here calls ${url}`);
 }) as typeof fetch;
 const realFetch = globalThis.fetch;
@@ -158,7 +157,7 @@ test("a visitor is asked for the code, and nothing else opens without it", async
   const v = browser();
   assert.deepEqual((await v.state()).json, { locked: false, needsCode: true });
   for (const what of ["manifest", "claim", "resend"]) assert.equal((await v.press({ do: what })).status, 401, what);
-  for (const what of ["repo", "slack", "channel", "slack-owner"]) assert.equal((await v.press({ do: what })).status, 401, what);
+  for (const what of ["repo", "slack", "slack-owner"]) assert.equal((await v.press({ do: what })).status, 401, what);
   assert.equal((await v.call("GET", SETUP_ROUTES.repos)).status, 401);
   assert.equal((await v.call("GET", SETUP_ROUTES.made)).status, 401);
   assert.deepEqual(sent, []);
@@ -271,7 +270,7 @@ test("the owner picks the rules repo and the Brief's from the App's own list, an
   assert.ok(sent.some((s) => s.url === "https://api.github.com/app/installations"));
 });
 
-test("Slack: the prefilled link, the bot token checked and both sealed, the channel from a list, and the owner's claim", async () => {
+test("Slack: the prefilled link, the bot token checked and both sealed, no channel list, and the owner's claim, whose channel the Brief keeps", async () => {
   const b = await anOwner();
   assert.match(String(((await b.state()).json["slack"] as { link: string }).link), /^https:\/\/api\.slack\.com\/apps\?new_app=1&manifest_json=.*lines\.example/);
   assert.equal((await b.press({ do: "slack-owner" })).status, 409);
@@ -283,16 +282,26 @@ test("Slack: the prefilled link, the bot token checked and both sealed, the chan
   assert.equal((await b.press({ do: "slack", token: BOT, secret: "a".repeat(32) })).status, 200);
   assert.deepEqual([env["SLACK_BOT_TOKEN"], env["SLACK_SIGNING_SECRET"]], [BOT, "a".repeat(32)]);
   assert.doesNotMatch(JSON.stringify((await made.db.query(`select * from "lines_settings"`)).rows), /xoxb|aaaaaaaa/);
-  assert.deepEqual((await b.call("GET", SETUP_ROUTES.channels)).json["channels"], [{ id: "C0BRIEF", name: "brief" }, { id: "C0OTHER", name: "random" }]);
-  assert.equal((await b.press({ do: "channel", id: "C0NOTONE" })).status, 400);
-  assert.equal((await b.press({ do: "channel", id: "C0BRIEF" })).status, 200);
-  assert.equal(env["LINES_BRIEF_CHANNEL"], "brief");
-  // The owner's Slack identity, by the claim the Brief reads.
+  // C12, breaks 1 and 2: no channel is picked here, and nothing asks Slack for a list the app has no scope to read.
+  assert.equal((await b.press({ do: "channel", id: "C0BRIEF" })).status, 400);
+  assert.equal(route("GET", `${SETUP}/channels`), undefined);
+  // The owner's Slack identity, by the claim the Brief reads, with no channel kept: the channel it is typed in becomes the Brief's.
+  assert.equal(env["LINES_BRIEF_CHANNEL"], undefined);
   const claim = await b.press({ do: "slack-owner" });
+  assert.equal(claim.status, 200);
   assert.match(String(claim.json["code"]), /^\d{6}$/);
-  assert.equal(claim.json["say"], "In your Brief's channel, type @Lines and then this code. It works for 30 minutes.");
+  assert.equal(claim.json["say"], "In the channel where the Brief should post, type @Lines and then this code. It works for 30 minutes.");
+  assert.ok(!sent.some((s) => s.url.includes("conversations.")), "nothing calls Slack's conversations");
+  // A name the old picker kept reads as no channel, and the claim is asked for again; the id the Brief keeps from the claim is the channel.
+  await saveSetting(made.pool as never, BASE, "LINES_BRIEF_CHANNEL", "brief");
+  assert.equal(((await b.state()).json["slack"] as { channel: unknown }).channel, null);
+  assert.match(String((await b.press({ do: "slack-owner" })).json["say"]), /^In the channel where the Brief should post,/);
+  await saveSetting(made.pool as never, BASE, "LINES_BRIEF_CHANNEL", "C0BRIEF123");
+  assert.equal(((await b.state()).json["slack"] as { channel: unknown }).channel, "C0BRIEF123");
+  const again = await b.press({ do: "slack-owner" });
+  assert.match(String(again.json["say"]), /^In your Brief's channel,/);
   const kept = JSON.parse(env["LINES_OWNER_CLAIM"] ?? "{}") as { hash: string; until: string };
-  assert.equal(kept.hash, createHash("sha256").update(String(claim.json["code"]), "ascii").digest("base64url"));
+  assert.equal(kept.hash, createHash("sha256").update(String(again.json["code"]), "ascii").digest("base64url"));
   assert.ok(Date.parse(kept.until) > Date.now() + 29 * 60_000);
   // The morning Brief, on and off, from the page.
   assert.deepEqual((await b.state()).json["morning"], { on: false, zone: "UTC" });
@@ -307,7 +316,7 @@ test("only the owner goes on: one who signed in and is not the owner is refused 
   await anOwner();
   const eve = browser();
   await eve.signUp("eve@example.com", "Eve");
-  for (const what of ["repo", "slack", "channel", "slack-owner", "manifest", "resend"]) assert.equal((await eve.press({ do: what })).status, 403, what);
+  for (const what of ["repo", "slack", "slack-owner", "manifest", "resend"]) assert.equal((await eve.press({ do: what })).status, 403, what);
   assert.equal((await eve.call("GET", SETUP_ROUTES.repos)).status, 403);
 });
 
@@ -334,14 +343,13 @@ test("Resend's key, pasted with the code, turns the email way on with no redeplo
 test("before there is an owner, the code alone picks no repo, keeps no Slack, and makes no claim", async () => {
   const b = browser();
   await b.open();
-  for (const what of ["repo", "slack", "channel", "slack-owner", "morning"]) assert.equal((await b.press({ do: what })).status, 401, what);
+  for (const what of ["repo", "slack", "slack-owner", "morning"]) assert.equal((await b.press({ do: what })).status, 401, what);
   assert.equal((await b.call("GET", SETUP_ROUTES.repos)).status, 401);
-  assert.equal((await b.call("GET", SETUP_ROUTES.channels)).status, 401);
 });
 
 test("the owner's lists are not read from another site's page", async () => {
   const b = await anOwner();
-  for (const path of [SETUP_ROUTES.repos, SETUP_ROUTES.channels, SETUP]) {
+  for (const path of [SETUP_ROUTES.repos, SETUP]) {
     const r = await route("GET", path).handler(b.ask(path, { headers: { "sec-fetch-site": "cross-site" } }));
     assert.equal(r.status, 403, path);
   }
@@ -356,7 +364,7 @@ const everyRoute = async (o: typeof outside) => {
   const at = (m: string, p: string) => rs.find((r) => r.method === m && r.path === p)!;
   const b = browser();
   const said: { what: string; status: number; body: unknown }[] = [];
-  for (const [m, p, body] of [["GET", SETUP], ["POST", SETUP, { do: "code", code: "made-up setup code" }], ["POST", SETUP, { do: "manifest" }], ["POST", SETUP, { do: "claim" }], ["POST", SETUP, { do: "repo" }], ["POST", SETUP, { do: "slack" }], ["GET", SETUP_ROUTES.made], ["GET", SETUP_ROUTES.repos], ["GET", SETUP_ROUTES.channels]] as [string, string, unknown?][]) {
+  for (const [m, p, body] of [["GET", SETUP], ["POST", SETUP, { do: "code", code: "made-up setup code" }], ["POST", SETUP, { do: "manifest" }], ["POST", SETUP, { do: "claim" }], ["POST", SETUP, { do: "repo" }], ["POST", SETUP, { do: "slack" }], ["GET", SETUP_ROUTES.made], ["GET", SETUP_ROUTES.repos]] as [string, string, unknown?][]) {
     const r = await at(m, p).handler(b.ask(p, m === "POST" ? { method: m, body: JSON.stringify(body), headers: { "content-type": "application/json" } } : {}));
     said.push({ what: `${m} ${p} ${JSON.stringify(body ?? "")}`, status: r.status, body: await r.json().catch(() => null) });
   }
@@ -406,6 +414,51 @@ test("an owner kept as LINES_OWNER_ACCOUNT on Vercel locks it as one kept by the
   const said = await everyRoute({ ...outside, env: settingsEnv({ ...BASE, LINES_OWNER_ACCOUNT: "lines:Xk3v9QmT2pLr8sWb1nYc4dHf6gJa0eZu Nate" }) });
   assert.deepEqual(said[0]!.body, { locked: true, needsCode: false });
   assert.equal(said[1]!.status, 410);
+});
+
+// C12, break 4: on the one-button path the rules repo is the copy's own, so the redeploy bundles the owner.json the repo step wrote.
+
+/** Every route, read again as a redeploy would make them, with config/owner.json naming `named`, from browser `b`. */
+const redeployed = (named: { github?: string | null; lines?: string | null }, b: ReturnType<typeof browser>) => {
+  const rs = hostedRoutes(rules as never, { ...outside, owner: named.github ?? null, ownerLines: named.lines ?? null });
+  return async (method: "GET" | "POST", path: string, body?: unknown) => {
+    const r = await rs.find((x) => x.method === method && x.path === path)!.handler(b.ask(path, method === "POST" ? { method, body: JSON.stringify(body ?? {}), headers: { "content-type": "application/json" } } : {}));
+    return { status: r.status, json: (await r.json().catch(() => null)) as Record<string, unknown> | null };
+  };
+};
+
+test("the owner.json the repo step wrote, redeployed with the copy, leaves the page open to its owner alone; one naming anyone else closes it", async () => {
+  const b = await anOwner();
+  assert.equal((await b.press({ do: "repo", rules: "dana/rules", brief: "dana/issues" })).status, 200);
+  const written = JSON.parse(String(writes[0]!.files["config/owner.json"])) as { github: string | null; lines?: string };
+  // The owner goes on to Slack, with the steps.
+  const asOwner = redeployed(written, b);
+  const state = await asOwner("GET", SETUP);
+  assert.equal(state.status, 200);
+  assert.equal(state.json?.["owner"], true);
+  assert.deepEqual(state.json?.["repos"], { rules: "dana/rules", brief: "dana/issues" });
+  assert.notEqual((await asOwner("POST", SETUP, { do: "slack", token: "", secret: "" })).status, 403);
+  // A visitor learns only that it has its owner, and the code opens nothing.
+  const visitor = browser();
+  const asVisitor = redeployed(written, visitor);
+  assert.deepEqual((await asVisitor("GET", SETUP)).json, { locked: true, needsCode: false });
+  assert.equal((await asVisitor("POST", SETUP, { do: "code", code: "made-up setup code" })).status, 410);
+  assert.equal((await asVisitor("POST", SETUP, { do: "slack", token: "x", secret: "y" })).status, 403);
+  // owner.json naming someone else, by login or by account, or the owner and someone else: closed for good, the owner too.
+  for (const other of [{ github: "nkaustin83" }, { lines: "lines:Xk3v9QmT2pLr8sWb1nYc4dHf6gJa0eZu Nate" }, { github: "nkaustin83", lines: written.lines ?? null }]) {
+    const closed = redeployed(other, b);
+    assert.deepEqual((await closed("GET", SETUP)).json, { locked: true, needsCode: false }, JSON.stringify(other));
+    assert.deepEqual(await closed("POST", SETUP, { do: "slack", token: "x", secret: "y" }), { status: 403, json: { why: "This Lines already has its owner." } }, JSON.stringify(other));
+  }
+});
+
+test("a GitHub-login owner the page kept, named in owner.json in any case, leaves it open as a Lines account does; another login closes it", async () => {
+  const kept = { ...outside, env: settingsEnv({ ...BASE, LINES_OWNER_ACCOUNT: "Dana-GH" }) };
+  // Locked, not closed: the code is gone (410), as for an owner kept with no owner.json at all.
+  const said = await everyRoute({ ...kept, owner: "dana-gh" });
+  assert.deepEqual(said[0]!.body, { locked: true, needsCode: false });
+  assert.equal(said[1]!.status, 410);
+  LOCKED(await everyRoute({ ...kept, owner: "someone-else" }));
 });
 
 // D4: the page does to the rules repo what lines init does, by packages/rules' own ownerChange, in one commit by Lines' App.

@@ -90,7 +90,7 @@ try {
     await sendMention(base, "brief", "U0OTHER");
     await wait(3000);
     check("Someone else asks for one: a short no, and no Brief", posts().length === 0 && slack.calls.some((c) => c.method === "chat.postEphemeral" && c.body.text.startsWith("Only the owner can talk")));
-    await sendMention(base, "brief", OWNER, "C0OTHER");
+    await sendMention(base, "brief", OWNER, "C0OTHERPLACE");
     await wait(3000);
     check("The owner asks in another channel: no Brief", posts().length === 0);
 

@@ -12,6 +12,7 @@ import { inFloat } from "./ruleset/in-float.ts";
 import type { RulesDoor } from "./ruleset/rules-door.ts";
 import { rulesetSurface } from "./ruleset/ruleset-view.tsx";
 import { linesSeam } from "./seam/lines-seam.ts";
+import type { Shell } from "./seam/lines-seam.ts";
 import type { Looking } from "./who.ts";
 
 /** Lines' look, in the system's light or dark, on a page with no workbench to pick it. */
@@ -21,9 +22,10 @@ export function inLook(): void {
 }
 
 /** The seam over Rules. `where` is what a float says of a rule read live. */
-export const seamOver = (door: RulesDoor, owner: string, where: string) =>
+export const seamOver = (door: RulesDoor, owner: string, where: string, shell?: Shell) =>
   linesSeam({
     owner,
+    ...(shell ? { shell } : {}),
     rules() {
       const { rules, items, live } = door.rulesNow();
       return { rules, readAt: live ? new Date().toISOString() : builtAt, how: live ? where : "as the page was built", more: inFloat(items) };

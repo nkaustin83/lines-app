@@ -1,0 +1,90 @@
+// Needs you and At a glance, by Nate's shell order, Dec 16, Parts 0 and 2: what waits on the owner, and figures read from what Lines
+// keeps. Every card, figure, and float is held to the base's own contract.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { register } from "node:module";
+
+/**
+ * The base's own contracts, as written: its source imports without extensions, which node's own resolver does not take, so a
+ * resolve hook in this test alone tries ".ts". Every card, figure, and float here is parsed by the real schemas.
+ */
+register("data:text/javascript,export async function resolve(s,c,n){try{return await n(s,c)}catch(e){if(s.startsWith('.')&&!/\\.[a-z]+$/.test(s))return n(s+'.ts',c);throw e}}", import.meta.url);
+const { Card, EntityView, Feed, Glance } = (await import(new URL("../../wxbase/packages/contracts/src/index.ts", import.meta.url).href)) as typeof import("@wxbase/contracts");
+
+import { feedOf, glanceOf, needViews, proposedOf, REFS, type ShellNow } from "./needs.ts";
+
+const AT = "2026-12-16T20:00:00.000Z";
+const RACE = { id: "r1", rule: "type", endedAt: "2026-12-12T18:10:47.000Z", run: { spentUsd: 0.0094, models: [{ id: "typesafe-ai/jev-1.14.0", asked: 150, right: 140, rightRate: 0.93, line: { call: 0.62, file: 0.92 } }] } };
+const NOW: ShellNow = {
+  owner: true,
+  ownerId: "nkaustin83",
+  readAt: AT,
+  waiting: [{ id: "u1", name: "Dana", since: "2026-12-16T19:00:00.000Z" }],
+  sent: [{ key: "d1", rule: "stale", by: "builtbyape", at: "2026-12-16T19:30:00.000Z" }],
+  rules: [
+    { id: "type", state: "signed", signedLine: { model: "typesafe-ai/jev-1.14.0", call: 0.5, file: 0.91 } },
+    { id: "area", state: "accepted" },
+    { id: "draft-one", state: "draft" },
+  ],
+  races: [RACE],
+  brief: { at: "2026-12-16T14:02:00.000Z", filed: 3, asked: 2, items: [{ subject: "vercel/eve#12", rule: "type", pick: "bug", filed: true }] },
+};
+
+test("each thing that waits on the owner is a card that waits on them: a person, a sent draft, and a race's lines not signed", () => {
+  const feed = Feed.parse(feedOf(NOW));
+  assert.deepEqual(feed.cards.map((c) => c.kind), ["person", "draft", "lines"]);
+  for (const c of feed.cards) {
+    Card.parse(c);
+    assert.equal(c.section, "decide");
+    // The Brief ends a title with its own period, so a card's never does.
+    assert.doesNotMatch(String(c.title), /\.$/);
+    assert.deepEqual(c.section === "decide" && c.waitsOn, { who: "nkaustin83" });
+  }
+  assert.deepEqual(feed.cards.map((c) => c.about[0]), [REFS.people, REFS.sent("d1", "stale"), REFS.race("type")]);
+  assert.match(String(feed.cards[2]!.title), /^type's race proposes lines for typesafe-ai\/jev-1\.14\.0, suggest at 0\.62, file at 0\.92, not yet signed$/);
+});
+
+test("with nothing waiting, no card at all, so the Brief keeps its own words; and nothing waits on one who is not the owner", () => {
+  const quiet: ShellNow = { ...NOW, waiting: [], sent: [], races: [] };
+  assert.deepEqual(feedOf(quiet).cards, []);
+  assert.deepEqual(feedOf({ ...NOW, owner: false }).cards, []);
+});
+
+test("a race's lines wait only when they differ from the rule's signed ones, and never for a draft", () => {
+  assert.equal(proposedOf(NOW).length, 1);
+  const same: ShellNow = { ...NOW, rules: [{ id: "type", state: "signed", signedLine: { model: "typesafe-ai/jev-1.14.0", call: 0.62, file: 0.92 } }] };
+  assert.equal(proposedOf(same).length, 0);
+  assert.equal(proposedOf({ ...NOW, rules: [{ id: "type", state: "draft" }] }).length, 0);
+  // Only a rule's newest race counts: an older one proposing other lines waits on nothing.
+  const older = { ...RACE, id: "r0", run: { ...RACE.run, models: [{ ...RACE.run.models[0]!, line: { call: 0.4, file: null } }] } };
+  assert.equal(proposedOf({ ...NOW, races: [RACE, older] }).length, 1);
+});
+
+test("each figure is read from what Lines keeps, opens what it counts, and says so in words when there is nothing", () => {
+  const figures = glanceOf(NOW);
+  for (const f of figures) Glance.parse(f);
+  assert.deepEqual(figures.map((f) => [f.label, f.value]), [["Waiting for your yes", 3], ["Rules signed", 1], ["The last race", "93%"], ["The last Brief", "3 filed, 2 asked"]]);
+  assert.match(figures[2]!.reading, /right, type, typesafe-ai\/jev-1\.14\.0; it cost 0\.94 cents/);
+  const none = glanceOf({ ...NOW, waiting: [], sent: [], races: [], rules: [], brief: { at: null, filed: 0, asked: 0, items: [] } });
+  assert.deepEqual(none.map((f) => [f.label, f.value]), [["Waiting for your yes", 0], ["Rules signed", "None yet"], ["The last race", "None yet"], ["The last Brief", "None yet"]]);
+  // What could not be read says so: never a 0 made up.
+  const unread = glanceOf({ ...NOW, waiting: null, sent: null, races: null, brief: null });
+  assert.deepEqual(unread.map((f) => f.value), ["Not read", 1, "Not read", "Not read"]);
+  // One who is not the owner has no waiting figure: nothing waits on them.
+  assert.equal(glanceOf({ ...NOW, owner: false })[0]!.label, "Rules signed");
+});
+
+test("every float a card or a figure opens resolves, fits the base's contract, and says where to act", () => {
+  const views = needViews(NOW);
+  for (const r of [REFS.people, REFS.sent("d1", "stale"), REFS.race("type"), REFS.waitingAll, REFS.rules, REFS.brief]) {
+    const v = views(r);
+    assert.ok(v, `${r.type}/${r.id}`);
+    EntityView.parse(v);
+    assert.ok(v!.sections.some((s) => s.label === "Where to act"));
+  }
+  assert.match(JSON.stringify(views(REFS.race("type"))), /Signed now.*suggest at 0\.5, file at 0\.91/);
+  assert.match(JSON.stringify(views(REFS.brief)), /vercel\/eve#12/);
+  assert.equal(views({ app: "lines", type: "sent", id: "gone" }), null);
+  assert.equal(views({ app: "other", type: "people", id: "waiting" }), null);
+});

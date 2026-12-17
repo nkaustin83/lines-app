@@ -235,10 +235,8 @@ function ReposStep({ s, door, again }: { s: Full; door: SetupDoor; again: () => 
 function SlackStep({ s, door, again }: { s: Full; door: SetupDoor; again: () => void }) {
   const [token, setToken] = useState("");
   const [secret, setSecret] = useState("");
-  const [channels, setChannels] = useState<{ id: string; name: string }[] | null>(null);
-  const [channel, setChannel] = useState("");
   const [claim, setClaim] = useState<{ code: string; say: string } | null>(null);
-  const { busy, why, run, setWhy } = usePress(door, again);
+  const { busy, why, run } = usePress(door, again);
   const connected = s.slack.token && s.slack.secret;
   return (
     <Step n={5} title="Slack, and the Brief's channel" done={connected && Boolean(s.slack.channel) && s.slackOwner}>
@@ -254,6 +252,7 @@ function SlackStep({ s, door, again }: { s: Full; door: SetupDoor; again: () => 
           ) : null}
           <Field label="Bot token, from OAuth & Permissions">{(id) => <input id={id} className={FIELD} type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" placeholder="xoxb-" />}</Field>
           <Field label="Signing secret, from Basic Information">{(id) => <input id={id} className={FIELD} type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="off" />}</Field>
+          <Words>For now Slack says &ldquo;Your URL didn&apos;t respond.&rdquo; That is expected until you keep these.</Words>
           <div>
             <Button type="submit" tone="primary" disabled={busy || !token || !secret}>
               Keep these
@@ -264,28 +263,16 @@ function SlackStep({ s, door, again }: { s: Full; door: SetupDoor; again: () => 
         <>
           {s.slack.channel ? (
             <Line>
-              The Brief posts in <Tag>{`#${s.slack.channel}`}</Tag>
+              The Brief posts in <Tag>{s.slack.channel}</Tag>
             </Line>
-          ) : channels ? (
-            <form className="grid gap-2" onSubmit={(e) => (e.preventDefault(), void run({ do: "channel", id: channel }))}>
-              <Field label="The Brief's channel">{(id) => <select id={id} className={FIELD} value={channel} onChange={(e) => setChannel(e.target.value)}>{channels.map((c) => <option key={c.id} value={c.id}>{`#${c.name}`}</option>)}</select>}</Field>
-              <div>
-                <Button type="submit" tone="primary" disabled={busy || !channel}>
-                  Keep this
-                </Button>
-              </div>
-            </form>
           ) : (
-            <div>
-              <Button onClick={async () => {
-                const got = await door.channels();
-                if (!got.ok) return setWhy(got.why);
-                setChannels(got.body.channels);
-                setChannel(got.body.channels[0]?.id ?? "");
-              }}>
-                List the channels
-              </Button>
-            </div>
+            // C12, breaks 1 to 3, planning's call: no channel list, since the app asks for no scope to read one. The channel where the
+            // owner types the claim's code becomes the Brief's, and the Brief keeps its id. First, the press Slack waits for.
+            <ol className="m-0 grid max-w-[46ch] list-decimal gap-1 pl-5 text-text-2" data-slack-steps>
+              <li>One more press in Slack. On the app&apos;s page, open Event Subscriptions and press Retry beside the Request URL. Until then, Slack sends Lines nothing.</li>
+              <li>In the channel where the Brief should post, type /invite @Lines.</li>
+              <li>Press Tell the Brief it is you, and type @Lines and the 6 digits in that same channel. That channel becomes the Brief&apos;s.</li>
+            </ol>
           )}
           {s.slack.channel ? (
             <label className="flex items-center gap-2 text-sm text-text-2">
@@ -293,7 +280,7 @@ function SlackStep({ s, door, again }: { s: Full; door: SetupDoor; again: () => 
               Post the Brief at 8 each weekday, {s.morning.zone === "UTC" ? "UTC. For your own zone, set LINES_ZONE on Vercel, and redeploy" : s.morning.zone}
             </label>
           ) : null}
-          {s.slack.channel && !s.slackOwner ? (
+          {!s.slackOwner ? (
             claim ? (
               <p role="status" className="m-0 flex flex-wrap items-center gap-2 text-sm text-text">
                 {claim.say} <Tag>{claim.code}</Tag>

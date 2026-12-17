@@ -38,7 +38,7 @@ async function asProduction(name, extra, run, start = [join(built, "server", "in
   const port = await freePort();
   const watch = join(work, `${name}.txt`);
   const base = `http://127.0.0.1:${port}`;
-  const env = { ...plain, NODE_ENV: "production", VERCEL_ENV: "production", PORT: String(port), HOST: "127.0.0.1", NODE_OPTIONS: watcher, WATCH_FILE: watch, SLACK_BOT_TOKEN: "made-up-bot-token", SLACK_SIGNING_SECRET: "made-up-signing-secret", GITHUB_SANDBOX_TOKEN: "made-up-github-token", LINES_BRIEF_CHANNEL: "C0MADEUP", LINES_REPO: "made-up/sandbox", LINES_OWNER: "slack:T0MADEUP:U0OWNER", ...extra, ...(extra.BETTER_AUTH_SECRET ? { BETTER_AUTH_URL: base } : {}) };
+  const env = { ...plain, NODE_ENV: "production", VERCEL_ENV: "production", PORT: String(port), HOST: "127.0.0.1", NODE_OPTIONS: watcher, WATCH_FILE: watch, SLACK_BOT_TOKEN: "made-up-bot-token", SLACK_SIGNING_SECRET: "made-up-signing-secret", GITHUB_SANDBOX_TOKEN: "made-up-github-token", LINES_BRIEF_CHANNEL: "C0MADEUP01", LINES_REPO: "made-up/sandbox", LINES_OWNER: "slack:T0MADEUP:U0OWNER", ...extra, ...(extra.BETTER_AUTH_SECRET ? { BETTER_AUTH_URL: base } : {}) };
   const app = spawn(process.execPath, start, { cwd: built, env, stdio: "ignore" });
   try {
     for (const end = Date.now() + 60_000; ; await wait(250)) {
@@ -63,7 +63,7 @@ await asProduction("as-it-ships", { LINES_TRY_KEY: "made-up", LINES_TRY_SALT: "m
   for (const origin of [base, STRANGER, null]) tries.push((await fetch(`${base}/eve/v1/try`, { method: "POST", headers: { "content-type": "application/json", ...(origin ? { origin } : {}) }, body: JSON.stringify({ title: "Made up", body: "" }) })).status);
   check("With LINES_TRY unset, no visitor can start a try", tries.join() === "404,404,404", tries.join(" "));
   const page = await (await fetch(base)).text();
-  check("The page anyone may read holds no value of the app's own", !/made-up|C0MADEUP|U0OWNER/.test(page));
+  check("The page anyone may read holds no value of the app's own", !/made-up|C0MADEUP01|U0OWNER/.test(page));
   check("and nothing left this machine", out().length === 0, out().join(", "));
 });
 

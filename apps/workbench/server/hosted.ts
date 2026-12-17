@@ -10,7 +10,7 @@ import { type AppPool, appKeyRoutes, appToken } from "./app-token.ts";
 import { type RaceKit, raceRoutes } from "./race.ts";
 import { setupRoutes } from "./setup/hosted-setup.ts";
 import type { SettingsPool } from "./settings.ts";
-import { admin, AT, callback, enterCode, linkGitHub, refused, ROUTES, sendCode, signIn, signOut, unlinkGitHub, who } from "./sign-in.ts";
+import { admin, AT, callback, member, enterCode, linkGitHub, refused, ROUTES, sendCode, signIn, signOut, unlinkGitHub, who } from "./sign-in.ts";
 
 /** What packages/rules gives, as docs/lanes/engine.md says it. */
 export type Texts = Readonly<Record<string, string>>;
@@ -33,6 +33,9 @@ export type Rules = {
 export type Route = { readonly method: "GET" | "POST"; readonly path: string; readonly handler: (request: Request) => Promise<Response> };
 
 export const RULES = `${AT}/rules`;
+export const BRIEF_TODAY = `${AT}/brief-today`;
+/** The last Brief: when, how many it filed and asked, and each issue's name, never its words. */
+export type BriefToday = { at: string | null; filed: number; asked: number; items: readonly { subject: string; rule: string; pick: string | null; filed: boolean }[] };
 
 export const answer = (status: number, body: unknown): Response => Response.json(body, { status });
 export const no = (status: number, why: string, more: object = {}): Response => answer(status, { why, ...more });
@@ -111,8 +114,20 @@ export function repoDoor(rules: Rules, env: Env) {
   return { at, trouble };
 }
 
+/** The last Brief, as the runs lane's reader gives it: the issue's name only, never its words, and at most 30 items. */
+function briefRoute(read: () => Promise<BriefToday>, outside: Outside) {
+  return member(async () => {
+    try {
+      const b = await read();
+      return answer(200, { at: b.at, filed: b.filed, asked: b.asked, items: b.items.slice(0, 30).map((i) => ({ subject: i.subject, rule: i.rule, pick: i.pick, filed: i.filed })) });
+    } catch {
+      return no(503, "Lines could not read the last Brief.");
+    }
+  }, outside);
+}
+
 /** Everything the hosted workbench answers. The channel in agents/brief serves each as it is. `race` and `pool` are there where there is a database. */
-export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number; race?: RaceKit; pool?: () => PeoplePool; /** What carries every call to GitHub and Slack: outside.ts's door, in agents/brief. */ send?: typeof fetch; /** The runs lane's prefilled Slack app link, for the setup page. */ slackLink?: (address: string) => string; /** The Env as Vercel has it, under the saved settings, when `env` is settingsEnv's: what a setting is saved against. */ base?: Env }): Route[] {
+export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number; race?: RaceKit; pool?: () => PeoplePool; /** What carries every call to GitHub and Slack: outside.ts's door, in agents/brief. */ send?: typeof fetch; /** The runs lane's prefilled Slack app link, for the setup page. */ slackLink?: (address: string) => string; /** The last Brief, from the Brief's own store, by the runs lane's reader: Nate's shell order, Part 2. */ briefToday?: () => Promise<BriefToday>; /** The Env as Vercel has it, under the saved settings, when `env` is settingsEnv's: what a setting is saved against. */ base?: Env }): Route[] {
   const { env, now = () => Date.now() } = given;
   const base = given.pool ?? given.race?.pool;
   const rulesAt = repoOf(env);
@@ -169,6 +184,8 @@ export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number
     { method: "POST", path: RULES, handler: press },
     ...(pool ? peopleRoutes(pool, outside) : []),
     ...(pool ? draftRoutes(pool, outside) : []),
+    // The last Brief, for At a glance: read only, for anyone the owner said yes to.
+    ...(given.briefToday ? [{ method: "GET" as const, path: BRIEF_TODAY, handler: briefRoute(given.briefToday, outside) }] : []),
     ...(pool ? appKeyRoutes(pool as () => AppPool, outside) : []),
     // The setup page, Phase D: only where there is a database to keep what it sets.
     ...(pool ? setupRoutes(outside, { pool: pool as () => SettingsPool, base: given.base ?? env, send: given.send ?? fetch, slackLink: given.slackLink, rules }) : []),

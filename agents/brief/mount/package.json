@@ -1,12 +1,21 @@
 {
   "name": "@eve-lines/eve",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "publishConfig": {
     "access": "public"
   },
   "description": "Mount a Lines decision rule in an eve agent: a decision model suggests, a person says yes, and your own code acts.",
   "license": "MIT",
+  "homepage": "https://www.p-lines.co",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nkaustin83/lines-app.git",
+    "directory": "agents/brief/mount"
+  },
+  "bugs": {
+    "url": "https://github.com/nkaustin83/lines-app/issues"
+  },
   "type": "module",
   "eve": {
     "extension": {

@@ -1,6 +1,7 @@
 // Lines' seam: the engine the base's mount talks to, through the Seam door. It reads the rules Rules shows, for a rule's
-// float. It holds nothing else yet, and says so truthfully: no rule waits for Nate, there is nothing to find, and there is
-// no talk. No demo data, and nothing made up.
+// float. On the signed-in page it also tells what waits on the owner, and At a glance's figures, by Nate's shell order of Dec 16,
+// handed in as `shell`, from what Lines keeps. Otherwise it says so truthfully: there is nothing to find, and there is no talk. No
+// demo data, and nothing made up.
 //
 // It does nothing yet. A rule is accepted in Rules, by Nate's press of Convert: ruleset/convert.ts, by Nate's pick on planning's
 // card, Dec 9, "Yes, one press accepts it". Still, only Nate accepts: rule 11, so each act and decide asks mayAccept first.
@@ -9,13 +10,24 @@ import type { MountSeam } from "@wxbase/shell";
 
 import type { ReadRule } from "../rules/read-rules.ts";
 import { type More, ruleViews } from "../rules/rule-views.ts";
+import type { feedOf, glanceOf, needViews, ShellNow } from "./needs.ts";
 import { mayAccept } from "./only-owner.ts";
 
 /** The rules on the page, and how the floats read them. None: Rules is empty. */
 export type RulesRead = { rules: readonly ReadRule[]; readAt: string; more?: More; how?: string };
-type Options = { owner: string | undefined; rules?: () => RulesRead; now?: () => string };
+type Options = {
+  owner: string | undefined;
+  rules?: () => RulesRead;
+  now?: () => string;
+  /**
+   * What waits on the owner and what Lines keeps, read fresh when asked, and how each is shown: Nate's shell order, Dec 16, Parts 0
+   * and 2. Handed in by the signed-in page alone, so the page anyone may read holds none of it: scripts/check-hosted.mjs.
+   */
+  shell?: Shell;
+};
+export type Shell = { read: () => Promise<ShellNow>; feed: typeof feedOf; glance: typeof glanceOf; views: typeof needViews };
 
-export function linesSeam({ owner, rules, now = () => new Date().toISOString() }: Options): MountSeam {
+export function linesSeam({ owner, rules, now = () => new Date().toISOString(), shell }: Options): MountSeam {
   const none = (what: string) => Promise.reject(new Error(`Lines has no ${what} yet.`));
   const view = (p: Pointer) => {
     const read = rules?.() ?? { rules: [], readAt: now() };
@@ -24,9 +36,9 @@ export function linesSeam({ owner, rules, now = () => new Date().toISOString() }
 
   return {
     // Rules, read only: the list, each rule, and each option. Lines reads nothing else yet.
-    resolve: (ref: Pointer): Promise<EntityView> => {
-      const found = view(ref);
-      return found ? Promise.resolve(found) : none(`${ref.type} ${ref.id}`);
+    resolve: async (ref: Pointer): Promise<EntityView> => {
+      const found = view(ref) ?? (shell ? shell.views(await shell.read())(ref) : null);
+      return found ?? none(`${ref.type} ${ref.id}`);
     },
     actions: async () => [],
 
@@ -47,8 +59,9 @@ export function linesSeam({ owner, rules, now = () => new Date().toISOString() }
     run: async (id: string): Promise<Run> => none(`run ${id}`),
     runs: async (): Promise<Run[]> => [],
     outputs: async (): Promise<Output[]> => [],
-    feed: async (): Promise<Feed> => ({ app: "lines", asOf: now(), cards: [] }),
-    glance: async (): Promise<Glance[]> => [],
+    // Needs you tells the truth: what waits on the owner. With nothing, no card, and the Brief's own words stay.
+    feed: async (): Promise<Feed> => (shell ? shell.feed(await shell.read()) : { app: "lines", asOf: now(), cards: [] }),
+    glance: async (): Promise<Glance[]> => (shell ? shell.glance(await shell.read()) : []),
     history: async (): Promise<HistoryEntry[]> => [],
     resume: async (): Promise<Outcome> => ({ outcome: "refused", why: "Lines has no run to pick up. Nothing changed." }),
     undo: async (): Promise<Outcome> => ({ outcome: "refused", why: "Lines has nothing to take back yet. Nothing changed." }),

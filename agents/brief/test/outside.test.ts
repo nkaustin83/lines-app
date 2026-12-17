@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 import { briefChannel, briefRepo, callGitHub, gitHubIsOpen, issueAt, OutsideRefusedError, rulesFetch, slackFetch, whyNotReal, type Env } from "../agent/lib/outside.ts";
 
-const BRIEF_CHANNEL = "C0MADEUP";
+const BRIEF_CHANNEL = "C0MADEUP01";
 const BRIEF_REPO = "made-up/sandbox";
 
 const PRODUCTION: Env = { VERCEL_ENV: "production", SLACK_BOT_TOKEN: "made-up-token", LINES_BRIEF_CHANNEL: BRIEF_CHANNEL, LINES_REPO: BRIEF_REPO };
@@ -46,9 +46,9 @@ test("a preview, eve dev, and a test holding real values reach no Slack", async 
 
 test("a spike's calls go to a stand-in on this machine, and to no other address", async () => {
   const spike = { ...PRODUCTION, VERCEL_ENV: undefined, LINES_SPIKE: "1" };
-  const got = await tryCall({ ...spike, SLACK_API_BASE_URL: "http://127.0.0.1:4999/api/" }, "chat.postMessage", { channel: "C0MADEUP", text: "x" });
+  const got = await tryCall({ ...spike, SLACK_API_BASE_URL: "http://127.0.0.1:4999/api/" }, "chat.postMessage", { channel: "C0MADEUP01", text: "x" });
   assert.equal(got?.url, "http://127.0.0.1:4999/api/chat.postMessage");
-  assert.match(got?.body ?? "", /channel=C0MADEUP/);
+  assert.match(got?.body ?? "", /channel=C0MADEUP01/);
   for (const base of ["https://slack.com/api/", "https://example.com/api/", "http://127.0.0.1.example.com/", "not a url"]) {
     assert.equal(await tryCall({ ...spike, SLACK_API_BASE_URL: base }, "chat.postMessage", { channel: BRIEF_CHANNEL }), null, base);
   }
@@ -61,7 +61,7 @@ test("production posts in the Brief's channel", async () => {
 });
 
 test("production reads and posts in no other channel, messages no one, and calls nothing the Brief does not use", async () => {
-  for (const channel of ["C0OTHER", "D0SOMEONE", "U0SOMEONE", ""]) {
+  for (const channel of ["C0OTHERPLACE", "D0SOMEONE", "U0SOMEONE", ""]) {
     for (const as of ["form", "json"] as const) assert.equal(await tryCall(PRODUCTION, "chat.postMessage", { channel }, as), null, `${as} ${channel}`);
     assert.equal(await tryCall(PRODUCTION, "conversations.replies", { channel }), null, channel);
   }
@@ -70,7 +70,7 @@ test("production reads and posts in no other channel, messages no one, and calls
     assert.equal(await tryCall(PRODUCTION, method, { channel: BRIEF_CHANNEL }), null, method);
   }
   // The address can name one channel and the body another: the body is the one Slack would take.
-  assert.equal(await tryCall(PRODUCTION, "", { channel: "C0OTHER" }, "form", `https://slack.com/api/chat.postMessage?channel=${BRIEF_CHANNEL}`), null);
+  assert.equal(await tryCall(PRODUCTION, "", { channel: "C0OTHERPLACE" }, "form", `https://slack.com/api/chat.postMessage?channel=${BRIEF_CHANNEL}`), null);
 });
 
 test("the token goes to Slack's Web API alone", async () => {
@@ -175,7 +175,14 @@ test("no one's own workspace, person, or repo is named in the code a stranger ru
     // FIRST-BRIEF.md is one admin's own steps. lines.json says who signed. The mount's README links to this repo.
     .filter((f) => !["FIRST-BRIEF.md", "test/first-brief.test.ts", "lines.json", "agent/lib/brief-rules.generated.ts", "mount/README.md", "test/outside.test.ts"].includes(f));
   assert.ok(files.length > 40);
-  for (const file of files) assert.doesNotMatch(readFileSync(new URL(file, brief), "utf8"), /\b[CUT]0[A-Z0-9]{9}\b|lines-sandbox|nkaustin83|builtbyape|timeZone: "/, file);
+  // The mount's package names the public copy, lines-app, as its repository and its issues, A5, and export.test holds them: those
+  // two links alone, word for word, in those two files.
+  const LINES_APP = ["git+https://github.com/nkaustin83/lines-app.git", "https://github.com/nkaustin83/lines-app/issues"];
+  const PUBLIC_LINKS: Record<string, readonly string[]> = { "mount/package.json": LINES_APP, "test/export.test.ts": LINES_APP };
+  for (const file of files) {
+    const text = (PUBLIC_LINKS[file] ?? []).reduce((left, link) => left.split(`"${link}"`).join('""'), readFileSync(new URL(file, brief), "utf8"));
+    assert.doesNotMatch(text, /\b[CUT]0[A-Z0-9]{9}\b|lines-sandbox|nkaustin83|builtbyape|timeZone: "/, file);
+  }
 });
 
 test("only production is real", () => {
@@ -216,7 +223,6 @@ test("the workbench reaches the one repo its rules are in, and reads the Brief's
   const setup = [
     ["POST", `${api}/app/installations/123456/access_tokens`], ["POST", `${api}/app-manifests/a1b2c3d4e5/conversions`], ["GET", `${api}/app/installations`], ["GET", `${api}/app/installations?per_page=100`],
     ["GET", `${api}/installation/repositories`], ["GET", `${api}/installation/repositories?per_page=100&page=2`], ["POST", `${slack}/auth.test`],
-    ["GET", `${slack}/conversations.list?types=public_channel%2Cprivate_channel&exclude_archived=true&limit=200`], ["GET", `${slack}/conversations.list?types=public_channel%2Cprivate_channel&exclude_archived=true&limit=200&cursor=dGVhbTpDMDYxRkE1UEI%3D`],
   ] as const;
   for (const [method, url] of setup) {
     for (const where of [{}, { place: null }, { issues: null }]) assert.equal(await ask(method, url, where), true, `${method} ${url}`);
@@ -227,7 +233,9 @@ test("the workbench reaches the one repo its rules are in, and reads the Brief's
     ["GET", `${api}/app-manifests/a1b2c3d4e5/conversions`], ["POST", `${api}/app-manifests/a1b2/c3/conversions`], ["POST", `${api}/app-manifests/a1b2c3d4e5/conversions?x=1`], ["DELETE", `${api}/app/installations`], ["GET", `${api}/app/installations?per_page=100&x=1`],
     ["GET", `${api}/app/installations/123456`], ["POST", `${api}/installation/repositories`], ["GET", `${api}/installation/repositories?visibility=all`], ["GET", `${api}/user/installations`],
     ["GET", `${slack}/auth.test`], ["POST", `${slack}/conversations.list?types=public_channel%2Cprivate_channel&exclude_archived=true&limit=200`], ["GET", `${slack}/conversations.list`],
-    ["GET", `${slack}/conversations.history?channel=C0OTHER`], ["POST", `${slack}/chat.postMessage`], ["GET", `${slack}/users.list`], ["POST", "https://slack.com.evil.example/api/auth.test"], ["POST", "http://slack.com/api/auth.test"],
+    // The channel list the setup page once read, C12: the owner's claim picks the Brief's channel now, so it is shut.
+    ["GET", `${slack}/conversations.list?types=public_channel%2Cprivate_channel&exclude_archived=true&limit=200`], ["GET", `${slack}/conversations.list?types=public_channel%2Cprivate_channel&exclude_archived=true&limit=200&cursor=dGVhbTpDMDYxRkE1UEI%3D`],
+    ["GET", `${slack}/conversations.history?channel=C0OTHERPLACE`], ["POST", `${slack}/chat.postMessage`], ["GET", `${slack}/users.list`], ["POST", "https://slack.com.evil.example/api/auth.test"], ["POST", "http://slack.com/api/auth.test"],
   ] as const) assert.equal(await ask(method, url), false, `${method} ${url}`);
   for (const [method, url] of read) assert.equal(await ask(method, url, { issues: null }), false, "no issues to read");
   assert.equal(await ask("GET", `${api}/repos/null`, { issues: null }), false, "nor a repo by the name of none");

@@ -5,6 +5,7 @@
 import { Button, Notice } from "@wxbase/ui";
 import { useEffect, useState } from "react";
 
+import { IssueView } from "./issue-view.tsx";
 import type { LabelDoor, LabelLook } from "./race.ts";
 
 /** A line needs about this many cases above it, as a race finds one. */
@@ -49,20 +50,20 @@ export function LabelPanel({ rule, door, onDone }: { rule: string; door: LabelDo
       {told ? <Notice kind="warning">{told}</Notice> : null}
       {look ? (
         <>
-          <p className="m-0 text-sm">{look.question}</p>
+          <div data-label-question="" className="grid gap-1">
+            <p className="m-0 text-xs text-text-2">The rule&apos;s question</p>
+            <p className="m-0 text-sm font-label">{look.question}</p>
+          </div>
           <p data-label-count="" className="m-0 text-sm text-text-2">
             {look.labeled} labeled{look.labeled ? `: ${look.options.map((o) => `${o.id} ${look.byOption[o.id] ?? 0}`).join(", ")}` : ""}. A line needs about {ENOUGH} cases above it. The closed issues of {look.repo}, which Lines only reads.
           </p>
           {issue ? (
-            <article data-label-issue={issue.id} className="grid gap-1 rounded-sm border border-border bg-bg p-3">
-              <p className="m-0 text-xs text-text-2">{issue.id}</p>
-              <h5 className="m-0 text-sm font-label wrap-anywhere">{issue.title}</h5>
-              <p className="m-0 max-h-[16rem] overflow-y-auto text-sm whitespace-pre-wrap wrap-anywhere">{issue.body || "No words beyond the title."}</p>
-            </article>
+            <IssueView id={issue.id} title={issue.title} body={issue.body} />
           ) : (
             <p className="m-0 text-sm text-text-2">{look.next.length ? "None left in this batch. Look again for more." : "Every closed issue there has a label of this rule."}</p>
           )}
-          <div className="flex flex-wrap gap-2">
+          {issue ? <p className="m-0 text-xs text-text-2">Your answer to the rule&apos;s question, for this issue</p> : null}
+          <div data-label-answers="" className="flex flex-wrap gap-2">
             {issue
               ? look.options.map((o) => (
                   <Button key={o.id} disabled={busy} title={o.sentence} onClick={() => void give(issue.id, o.id)}>

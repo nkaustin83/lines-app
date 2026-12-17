@@ -7,7 +7,9 @@
 // D4: the first person to sign in from the page, by any way that is on, holding the code's cookie, becomes the owner. The GitHub App is
 // made by manifest from the page, its keys kept sealed, and installed on the rules repo from the page.
 // D5: the Slack app is made from the runs lane's prefilled link; its bot token and signing secret are pasted and kept sealed; the
-// repo and the channel are picked from lists.
+// repo is picked from a list. The Brief's channel is not picked here: C12, breaks 1 and 2, planning's call, it is the channel where
+// the owner types @Lines and the claim's code, and the Brief keeps its id. The app asks for no scope to list channels, so nothing
+// here calls conversations.list.
 //
 // It imports nothing that is not node's own.
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
@@ -17,11 +19,11 @@ import config from "../../../../config/owner.json" with { type: "json" };
 import { appJwt, appKeyOf, installationToken, seal, unseal } from "../app-token.ts";
 import { answer, bodyOf, no, type Route, type Rules } from "../hosted.ts";
 import { loadSettings, saveFirst, saveSetting, type Saved, secretIsMade, type SettingsPool } from "../settings.ts";
-import { account, addressOf, AT, atHome, codeCounted, type Env, fromAnother, fromHere, kept, keeps, type Outside, waysOn } from "../sign-in.ts";
+import { account, addressOf, AT, atHome, codeCounted, type Env, fromAnother, fromHere, kept, keeps, type Outside, sameSigner, waysOn } from "../sign-in.ts";
 import { manifestFor } from "./manifest.ts";
 
 export const SETUP = `${AT}/setup`;
-export const SETUP_ROUTES = { state: SETUP, made: `${SETUP}/made`, repos: `${SETUP}/repos`, channels: `${SETUP}/channels` } as const;
+export const SETUP_ROUTES = { state: SETUP, made: `${SETUP}/made`, repos: `${SETUP}/repos` } as const;
 /** The page, and where GitHub comes back to once the App is installed. */
 export const SETUP_PAGE = "/setup.html";
 
@@ -72,6 +74,12 @@ const same = (a: string, b: string) => {
   return x.length === y.length && timingSafeEqual(x, y);
 };
 
+/**
+ * The Brief's channel, by its id, as the Brief keeps it from the owner's claim: C12, breaks 1 and 2. A name the old picker kept reads as
+ * no channel, so the page asks for the claim again, and the claim keeps the id over it.
+ */
+export const channelIdOf = (kept: string | undefined): string | null => (kept && /^[CG][A-Z0-9]{8,}$/.test(kept) ? kept : null);
+
 export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
   const { pool, base, send, now = Date.now } = kit;
   const env = () => outside.env;
@@ -80,11 +88,19 @@ export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
    * Closed for good, by the orchestrator's call, Dec 16, way (b), so a copy that keeps its variables never moves to this page, Nate's
    * own among them: no setup code, or an owner named another way, by config/owner.json or LINES_ADMINS. Then every route here answers
    * only the locked line, the owner too.
+   *
+   * C12, break 4, way (a), planning's call: config/owner.json that names only the owner this page kept, LINES_OWNER_ACCOUNT, does not
+   * close it. The repo step writes just that into the rules repo, and on the one-button path the rules repo is the copy's own, so the
+   * redeploy bundles it: closed by it, the page shut on its own owner before step 5. Compared as ownRulesRepo writes it, a Lines account
+   * by its id and a GitHub login by its letters, each name that is set. Any other name still closes it, and locked() still lets only the
+   * kept owner through.
    */
   const closed = () => {
     const e = env();
-    const named = (outside.owner === undefined ? config.github : outside.owner) || (outside.ownerLines === undefined ? (config as { lines?: unknown }).lines : outside.ownerLines);
-    return !e["LINES_SETUP_CODE"] || Boolean(named) || Boolean((e["LINES_ADMINS"] ?? "").trim());
+    const names = [outside.owner === undefined ? config.github : outside.owner, outside.ownerLines === undefined ? (config as { lines?: unknown }).lines : outside.ownerLines].filter((n): n is string => typeof n === "string" && n !== "");
+    const keptOwner = e["LINES_OWNER_ACCOUNT"];
+    const named = names.length > 0 && !(keptOwner && names.every((n) => sameSigner(n, keptOwner)));
+    return !e["LINES_SETUP_CODE"] || named || Boolean((e["LINES_ADMINS"] ?? "").trim());
   };
   /** Claimed from this page, or set as LINES_OWNER_ACCOUNT: locked to everyone but that owner, who finishes the steps. */
   const locked = () => closed() || Boolean(env()["LINES_OWNER_ACCOUNT"]);
@@ -146,7 +162,7 @@ export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
       email: Boolean(e["RESEND_API_KEY"] && e["LINES_EMAIL_FROM"]),
       app: app ?? (e["LINES_GITHUB_CLIENT_ID"] ? { slug: null, installUrl: null } : null),
       repos: { rules: e["LINES_RULES_REPO"] ?? null, brief: e["LINES_REPO"] ?? null },
-      slack: { link: kit.slackLink && address ? kit.slackLink(address) : null, token: Boolean(e["SLACK_BOT_TOKEN"]), secret: Boolean(e["SLACK_SIGNING_SECRET"]), channel: e["LINES_BRIEF_CHANNEL"] ?? null },
+      slack: { link: kit.slackLink && address ? kit.slackLink(address) : null, token: Boolean(e["SLACK_BOT_TOKEN"]), secret: Boolean(e["SLACK_SIGNING_SECRET"]), channel: channelIdOf(e["LINES_BRIEF_CHANNEL"]) },
       slackOwner: Boolean(e["LINES_OWNER"]),
       // The morning Brief, and the time zone its 8 o'clock is in: a Vercel variable, since eve fixes a schedule's zone at build.
       morning: { on: e["LINES_MORNING"] === "1", zone: e["LINES_ZONE"] || "UTC" },
@@ -247,21 +263,11 @@ export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
     return null;
   };
 
-  /** The channels the bot is in, or may see, to pick the Brief's. */
-  const channelsOf = async (): Promise<{ id: string; name: string }[] | null> => {
-    const token = env()["SLACK_BOT_TOKEN"];
-    if (!token) return null;
-    const r = await send(`https://slack.com/api/conversations.list?${new URLSearchParams({ types: "public_channel,private_channel", exclude_archived: "true", limit: "200" })}`, { headers: { authorization: `Bearer ${token}` } });
-    const b = (r.ok ? await r.json() : {}) as { ok?: unknown; channels?: { id?: unknown; name?: unknown }[] };
-    if (b.ok !== true) return null;
-    return (b.channels ?? []).flatMap((c) => (typeof c.id === "string" && typeof c.name === "string" ? [{ id: c.id, name: c.name }] : []));
-  };
-
   const press = async (request: Request): Promise<Response> => {
     const b = await bodyOf(request);
     const what = b?.["do"];
     if (what === "code") return setupGuard("code", (r) => code(r))(new Request(request.url, { method: "POST", headers: request.headers, body: JSON.stringify(b) }));
-    const as: Record<string, "open" | "owner"> = { resend: "open", manifest: "open", claim: "open", repo: "owner", slack: "owner", channel: "owner", "slack-owner": "owner", morning: "owner" };
+    const as: Record<string, "open" | "owner"> = { resend: "open", manifest: "open", claim: "open", repo: "owner", slack: "owner", "slack-owner": "owner", morning: "owner" };
     const need = typeof what === "string" ? as[what] : undefined;
     if (!need) return no(400, WORDS.notAPress);
     return setupGuard(need, async (_r, who) => {
@@ -296,13 +302,6 @@ export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
           await saveSetting(pool(), base, "SLACK_SIGNING_SECRET", signing);
           return answer(200, { kept: true });
         }
-        if (what === "channel") {
-          const channels = await channelsOf();
-          const picked = channels?.find((c) => c.id === b?.["id"]);
-          if (!picked) return no(400, "Pick a channel the Brief's bot can see. Nothing was kept.");
-          await saveSetting(pool(), base, "LINES_BRIEF_CHANNEL", picked.name);
-          return answer(200, { kept: true });
-        }
         if (what === "morning") {
           if (typeof b?.["on"] !== "boolean") return no(400, WORDS.notAPress);
           await saveSetting(pool(), base, "LINES_MORNING", b["on"] ? "1" : "");
@@ -311,13 +310,16 @@ export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
         if (what === "slack-owner") {
           // The owner's Slack identity, by a claim the runs lane's Brief reads, agreed Dec 16: a 6-digit code, kept as the base64url
           // SHA-256 of its digits, for 30 minutes. The owner types @Lines and the code in the Brief's channel, and the Brief keeps
-          // who typed it as LINES_OWNER. Three wrong tries end it, and the page makes a new one.
-          if (env()["LINES_OWNER"]) return no(409, "The Brief knows its owner in Slack already. Nothing changed.");
-          if (!env()["SLACK_BOT_TOKEN"] || !env()["LINES_BRIEF_CHANNEL"]) return no(409, "Connect Slack and pick the Brief's channel first.");
+          // who typed it as LINES_OWNER. Three wrong tries end it, and the page makes a new one. With no channel kept yet, the channel
+          // it is typed in becomes the Brief's, C12, breaks 1 and 2: so it needs Slack connected, and no channel first.
+          const e = env();
+          if (e["LINES_OWNER"]) return no(409, "The Brief knows its owner in Slack already. Nothing changed.");
+          if (!e["SLACK_BOT_TOKEN"] || !e["SLACK_SIGNING_SECRET"]) return no(409, "Keep the Slack app's bot token and signing secret first.");
           const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
           const hash = createHash("sha256").update(code, "ascii").digest("base64url");
           await saveSetting(pool(), base, "LINES_OWNER_CLAIM", JSON.stringify({ hash, until: new Date(now() + 30 * 60_000).toISOString() }));
-          return answer(200, { code, say: "In your Brief's channel, type @Lines and then this code. It works for 30 minutes." });
+          const where = channelIdOf(env()["LINES_BRIEF_CHANNEL"]) ? "In your Brief's channel" : "In the channel where the Brief should post";
+          return answer(200, { code, say: `${where}, type @Lines and then this code. It works for 30 minutes.` });
         }
         return no(400, WORDS.notAPress);
       } catch {
@@ -352,16 +354,11 @@ export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
     const r = await reposOf().catch(() => null);
     return r ? answer(200, { repos: r }) : no(502, WORDS.github);
   });
-  const channels = setupGuard("owner", async () => {
-    const c = await channelsOf().catch(() => null);
-    return c ? answer(200, { channels: c }) : no(502, "Slack did not list the channels. Check that the bot token is kept, and the app is installed.");
-  });
 
   return [
     { method: "GET", path: SETUP_ROUTES.state, handler: state },
     { method: "POST", path: SETUP_ROUTES.state, handler: press },
     { method: "GET", path: SETUP_ROUTES.made, handler: made },
     { method: "GET", path: SETUP_ROUTES.repos, handler: repos },
-    { method: "GET", path: SETUP_ROUTES.channels, handler: channels },
   ];
 }

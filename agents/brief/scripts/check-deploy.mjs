@@ -42,6 +42,8 @@ export const DOORS = [
   // Who has an account, and the owner's yes or no to each. The owner's alone.
   { name: "Who has an account, with no sign-in", path: "/eve/v1/lines/people", method: "GET", refuses: shut },
   { name: "A yes to someone, from a page on another site", path: "/eve/v1/lines/people", body: { do: "admin", id: "made-up-id" }, refuses: shut },
+  // The last Brief's counts and issues, for a member, Nate's shell order of Dec 16, Part 2. No one else reads them.
+  { name: "The last Brief, with no sign-in", path: "/eve/v1/lines/brief-today", method: "GET", refuses: shut },
   { name: "A sign-out, from a page on another site", path: "/eve/v1/lines/sign-out", body: {}, refuses: [403] },
   { name: "A sign-in, begun by a page on another site", path: "/eve/v1/lines/sign-in", method: "GET", refuses: [403, 404] },
   { name: "A sign-in no one began", path: "/eve/v1/lines/auth/callback/github?code=made-up&state=made-up", method: "GET", refuses: [302, 404, 429] },
@@ -61,7 +63,6 @@ export const DOORS = [
   { name: "A setup code, from a page on another site", path: "/eve/v1/lines/setup", body: { do: "code", code: "made-up" }, refuses: [403, 404] },
   { name: "A GitHub App no one began making", path: "/eve/v1/lines/setup/made?code=made-up&state=made-up", method: "GET", refuses: [401, 403, 404] },
   { name: "The App's repos, from a page on another site", path: "/eve/v1/lines/setup/repos", method: "GET", refuses: [403, 404] },
-  { name: "Slack's channels, from a page on another site", path: "/eve/v1/lines/setup/channels", method: "GET", refuses: [403, 404] },
   { name: "The page for one not let in", path: "/eve/v1/lines/refused", method: "GET", refuses: [400, 403] },
   { name: "A name for one who is not signed in", path: "/eve/v1/lines/who", method: "GET", refuses: [200], says: (text) => visitorWho(text) },
   { name: "Slack's address, with no signature", path: "/eve/v1/slack", body: { type: "url_verification", challenge: "x" }, refuses: shut },

@@ -267,9 +267,9 @@ test("every route there is needs an admin", async () => {
     const res = await r.handler(new Request(ADDRESS + r.path, { method: r.method, headers: { origin: ADDRESS } }));
     if (res.status !== 401) open.push(`${r.method} ${r.path}`);
   }
-  // The sign-in's own eight, which are for anyone, and the setup page's five. This copy's owner.json names its owner, so the setup
+  // The sign-in's own eight, which are for anyone, and the setup page's four. This copy's owner.json names its owner, so the setup
   // page is closed for good, way (b): each of its routes answers only the locked line, a 403, never a 401. A new one stops here.
-  assert.deepEqual(open.sort(), ["GET /eve/v1/lines/auth/callback/github", "GET /eve/v1/lines/auth/callback/google", "GET /eve/v1/lines/refused", "GET /eve/v1/lines/setup", "GET /eve/v1/lines/setup/channels", "GET /eve/v1/lines/setup/made", "GET /eve/v1/lines/setup/repos", "GET /eve/v1/lines/sign-in", "GET /eve/v1/lines/who", "POST /eve/v1/lines/setup", "POST /eve/v1/lines/sign-in/code", "POST /eve/v1/lines/sign-in/enter", "POST /eve/v1/lines/sign-out"]);
+  assert.deepEqual(open.sort(), ["GET /eve/v1/lines/auth/callback/github", "GET /eve/v1/lines/auth/callback/google", "GET /eve/v1/lines/refused", "GET /eve/v1/lines/setup", "GET /eve/v1/lines/setup/made", "GET /eve/v1/lines/setup/repos", "GET /eve/v1/lines/sign-in", "GET /eve/v1/lines/who", "POST /eve/v1/lines/setup", "POST /eve/v1/lines/sign-in/code", "POST /eve/v1/lines/sign-in/enter", "POST /eve/v1/lines/sign-out"]);
 });
 
 // The orchestrator's call, Dec 11, 3:45 p.m.: a race's cases may come from a repo of their own, which is only ever read.

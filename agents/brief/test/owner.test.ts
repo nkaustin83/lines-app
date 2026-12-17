@@ -26,14 +26,14 @@ test("with no owner set, nobody may apply", () => {
 });
 
 test("only the owner talks to Lines, by a mention in the Brief's channel; anyone else there gets a short no", () => {
-  const mention = { principalId: OWNER, isBot: false, channelId: "C0LINES", briefChannel: "C0LINES", owner: OWNER };
+  const mention = { principalId: OWNER, isBot: false, channelId: "C0LINESBRIEF", briefChannel: "C0LINESBRIEF", owner: OWNER };
   assert.equal(answerMention(mention), "talk");
   assert.equal(answerMention({ ...mention, principalId: "slack:T0LINES:U0OTHER" }), "no", "someone else");
   assert.equal(answerMention({ ...mention, owner: undefined }), "no", "no owner set");
-  assert.equal(answerMention({ ...mention, channelId: "C0OTHER" }), "silence", "the owner, in another channel");
+  assert.equal(answerMention({ ...mention, channelId: "C0OTHERPLACE" }), "silence", "the owner, in another channel");
   assert.equal(answerMention({ ...mention, briefChannel: null }), "silence", "no channel set");
   assert.equal(answerMention({ ...mention, channelId: "D0NATE" }), "silence", "the owner, in a direct message");
-  assert.equal(answerMention({ ...mention, principalId: "slack:T0LINES:U0OTHER", channelId: "C0OTHER" }), "silence");
+  assert.equal(answerMention({ ...mention, principalId: "slack:T0LINES:U0OTHER", channelId: "C0OTHERPLACE" }), "silence");
   assert.equal(answerMention({ ...mention, isBot: true }), "silence", "a bot, so two bots never answer each other");
   assert.equal(answerMention({ ...mention, principalId: null }), "silence");
 });

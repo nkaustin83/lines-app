@@ -55,8 +55,8 @@ try {
     check("and no turn starts", !stranger.turned());
 
     for (const [what, go] of [
-      ["Someone else mentions Lines in another channel", () => mention("U0OTHER", "C0OTHER")],
-      ["The owner mentions Lines in another channel", () => mention(OWNER, "C0OTHER")],
+      ["Someone else mentions Lines in another channel", () => mention("U0OTHER", "C0OTHERPLACE")],
+      ["The owner mentions Lines in another channel", () => mention(OWNER, "C0OTHERPLACE")],
       ["The owner sends Lines a DM", () => send({ type: "message", user: OWNER, channel: "D0OWNER", channel_type: "im", text: "hello" })],
       ["Someone else sends Lines a DM", () => send({ type: "message", user: "U0OTHER", channel: "D0OTHER", channel_type: "im", text: "hello" })],
     ]) {

@@ -11,7 +11,7 @@ const { TRIES_AN_HOUR } = await import("../agent/lib/tries.ts");
 
 const root = new URL("../../../", import.meta.url);
 const doc = readFileSync(new URL("SECURITY.md", root), "utf8");
-const REAL = { VERCEL_ENV: "production", LINES_BRIEF_CHANNEL: "C0MADEUP", LINES_REPO: "made-up/sandbox", GITHUB_SANDBOX_TOKEN: "made-up" };
+const REAL = { VERCEL_ENV: "production", LINES_BRIEF_CHANNEL: "C0MADEUP01", LINES_REPO: "made-up/sandbox", GITHUB_SANDBOX_TOKEN: "made-up" };
 
 test("every file it names is there, and it says how to report a hole in private", () => {
   for (const [, path] of doc.matchAll(/\]\((?!http)([^)#]+)\)/g)) assert.ok(existsSync(new URL(path!, root)), path);
@@ -33,8 +33,8 @@ test("only production is real, one channel may be posted to, and an issue may be
   const send = (async (request: Request | string) => (sent.push(typeof request === "string" ? request : request.url), Response.json({ ok: true }))) as unknown as typeof fetch;
   const slack = slackFetch(() => REAL, send);
   const post = (method: string, channel: string) => slack(`https://slack.com/api/${method}`, { method: "POST", body: new URLSearchParams({ channel }) });
-  await post("chat.postMessage", "C0MADEUP");
-  for (const [method, channel] of [["chat.postMessage", "C0OTHER"], ["chat.postMessage", "D0SOMEONE"], ["chat.postMessage", "U0SOMEONE"], ["conversations.open", "C0MADEUP"], ["chat.delete", "C0MADEUP"]]) await assert.rejects(Promise.resolve(post(method!, channel!)), `${method} ${channel}`);
+  await post("chat.postMessage", "C0MADEUP01");
+  for (const [method, channel] of [["chat.postMessage", "C0OTHERPLACE"], ["chat.postMessage", "D0SOMEONE"], ["chat.postMessage", "U0SOMEONE"], ["conversations.open", "C0MADEUP01"], ["chat.delete", "C0MADEUP01"]]) await assert.rejects(Promise.resolve(post(method!, channel!)), `${method} ${channel}`);
   const issue = "/repos/made-up/sandbox/issues/1";
   const github = (method: string, path: string) => callGitHub(method, path, {}, REAL, send);
   for (const [method, path] of [["GET", issue], ["POST", `${issue}/labels`], ["DELETE", `${issue}/labels/bug`]]) await github(method!, path!);

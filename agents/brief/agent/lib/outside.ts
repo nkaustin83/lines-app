@@ -6,6 +6,7 @@
 
 import { installationToken } from "../../../../apps/workbench/server/app-token.ts";
 import { saveSetting, settingsEnv, settingsFresh } from "../../../../apps/workbench/server/settings.ts";
+import { isChannelId, type KeepName } from "./slack-in.ts";
 import { thePool } from "./store.ts";
 import { whyNotReal, type Env } from "./where.ts";
 
@@ -26,15 +27,18 @@ export async function linesEnvFresh(): Promise<Env> {
   }
 }
 
-/** Keeps what a mention in Slack settles, sealed, as the setup page keeps its settings: the owner, and the claim's tries. */
-export async function keepSetting(name: "LINES_OWNER" | "LINES_OWNER_CLAIM", value: string): Promise<void> {
+/**
+ * Keeps what a mention in Slack settles, sealed, as the setup page keeps its settings: the owner, the claim's tries, and the
+ * Brief's channel when the claim picked it.
+ */
+export async function keepSetting(name: KeepName, value: string): Promise<void> {
   await saveSetting(thePool(), process.env, name, value);
 }
 
 /** The one Slack channel Lines may read or post in: LINES_BRIEF_CHANNEL, by its id. Null until it is set. */
 export function briefChannel(env: Env = linesEnv()): string | null {
   const id = env.LINES_BRIEF_CHANNEL ?? "";
-  return /^[CG][A-Z0-9]{2,}$/.test(id) ? id : null;
+  return isChannelId(id) ? id : null;
 }
 
 /** The one repo Lines may read or write to: LINES_REPO, as owner/name. Null until it is set. */
@@ -221,7 +225,7 @@ const RULES_MAY = ({ branch }: RulesPlace): readonly (readonly [method: string, 
 /**
  * The App's own calls, each with the App's key, before a rules repo may be set: an installation's token, by its number, C6;
  * and the setup page's, Phase D: making the App from its manifest, finding its installation, the repos it was given, and
- * checking a Slack bot token and listing its channels, for the owner to pick from. No other path, method, or host.
+ * checking a Slack bot token. No list of Slack's channels: the owner's claim picks the Brief's, C12. No other path, method, or host.
  */
 const APP_CALLS: readonly (readonly [method: string, url: RegExp])[] = [
   ["POST", /^https:\/\/api\.github\.com\/app\/installations\/\d+\/access_tokens$/],
@@ -229,7 +233,6 @@ const APP_CALLS: readonly (readonly [method: string, url: RegExp])[] = [
   ["GET", /^https:\/\/api\.github\.com\/app\/installations(?:\?per_page=\d{1,3})?$/],
   ["GET", /^https:\/\/api\.github\.com\/installation\/repositories(?:\?per_page=\d{1,3}(?:&page=\d{1,4})?)?$/],
   ["POST", /^https:\/\/slack\.com\/api\/auth\.test$/],
-  ["GET", /^https:\/\/slack\.com\/api\/conversations\.list\?types=public_channel%2Cprivate_channel&exclude_archived=true&limit=\d{1,4}(?:&cursor=[A-Za-z0-9%=_-]{1,200})?$/],
 ];
 
 /**

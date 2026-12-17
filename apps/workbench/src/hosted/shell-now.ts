@@ -1,0 +1,80 @@
+// What Needs you and At a glance read, gathered from Lines' own doors on the page: who waits (People), drafts sent to the owner,
+// the races, Rules' own items, and the last Brief. Nate's shell order, Dec 16, Parts 0 and 2. A part that could not be read is
+// null, so its figure says so, never a number made up. What was read is kept for ten seconds, so the Brief and the glance asking
+// at once read once.
+import type { RaceDoor } from "../ruleset/race.ts";
+import type { RaceNow, ShellNow } from "../seam/needs.ts";
+import type { Inbox } from "./hosted-place.ts";
+import type { PeopleDoor } from "./people-door.ts";
+
+export const BRIEF_TODAY = "/eve/v1/lines/brief-today";
+const KEEP_MS = 10_000;
+
+export type ShellParts = {
+  readonly owner: boolean;
+  readonly ownerId: string;
+  readonly people: PeopleDoor | null;
+  readonly inbox: Inbox | null;
+  readonly race: RaceDoor | undefined;
+  /** Rules' items, as Rules shows them. */
+  readonly rules: () => readonly { key: string; state: string; signedLine?: { model: string; call: number; file: number | null } | undefined }[];
+  readonly get: typeof fetch;
+  readonly now?: () => number;
+};
+
+const ruleIdOf = (rule: unknown): string => (rule && typeof rule === "object" && typeof (rule as { id?: unknown }).id === "string" ? (rule as { id: string }).id : "");
+
+/** The last Brief, from the route, or null when it could not be read. */
+async function briefOf(get: typeof fetch): Promise<ShellNow["brief"]> {
+  try {
+    const res = await get(BRIEF_TODAY, { headers: { accept: "application/json" } });
+    if (!res.ok) return null;
+    const b = (await res.json()) as Record<string, unknown>;
+    const at = typeof b["at"] === "string" ? b["at"] : null;
+    const n = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null);
+    const [filed, asked] = [n(b["filed"]), n(b["asked"])];
+    if (filed === null || asked === null) return null;
+    const items = (Array.isArray(b["items"]) ? b["items"] : []).flatMap((i: unknown) => {
+      const x = (i ?? {}) as Record<string, unknown>;
+      return typeof x["subject"] === "string" && typeof x["rule"] === "string" ? [{ subject: x["subject"], rule: x["rule"], pick: typeof x["pick"] === "string" ? x["pick"] : null, filed: x["filed"] === true }] : [];
+    });
+    return { at, filed, asked, items };
+  } catch {
+    return null;
+  }
+}
+
+export function shellReader(parts: ShellParts): () => Promise<ShellNow> {
+  const clock = parts.now ?? Date.now;
+  let kept: { at: number; now: Promise<ShellNow> } | null = null;
+  const read = async (): Promise<ShellNow> => {
+    const waiting = parts.people
+      ? parts.people
+          .refresh()
+          .then(() => {
+            const p = parts.people!.now();
+            return p.read && !p.trouble ? p.people.filter((x) => x.role === "waiting").map((x) => ({ id: x.id, name: x.name || x.login || "Someone", since: x.since })) : null;
+          })
+          .catch(() => null)
+      : Promise.resolve([]);
+    const sent = parts.inbox
+      ? parts.inbox
+          .refresh()
+          .then(() => parts.inbox!.list().map((d) => ({ key: d.id, rule: ruleIdOf(d.rule), by: d.by, at: d.sentAt })))
+          .catch(() => null)
+      : Promise.resolve([]);
+    const races = parts.race
+      ? parts.race
+          .look()
+          .then((l) => ("why" in l ? null : (l.races as unknown as RaceNow[])))
+          .catch(() => null)
+      : Promise.resolve(null);
+    const [w, s, r, brief] = await Promise.all([waiting, sent, races, briefOf(parts.get)]);
+    const rules = parts.rules().flatMap((i) => (i.key.startsWith("rule:") ? [{ id: i.key.slice("rule:".length), state: i.state, signedLine: i.signedLine }] : []));
+    return { owner: parts.owner, ownerId: parts.ownerId, readAt: new Date(clock()).toISOString(), waiting: w, sent: s, rules, races: r, brief };
+  };
+  return () => {
+    if (!kept || clock() - kept.at > KEEP_MS) kept = { at: clock(), now: read() };
+    return kept.now;
+  };
+}
