@@ -91,8 +91,12 @@ async function fieldsOf(request: Request): Promise<Record<string, unknown>> {
 /**
  * The fetch every Slack call goes through. eve hands it all of its Slack traffic when it is given no base address, so
  * the stand-in's address is never passed to eve: this sends the call there itself.
+ *
+ * `answering` is the channel of the mention being answered, for the owner's claim alone, C12 break 5. While no channel is
+ * kept, the door lets one thing through: chat.postEphemeral, shown to one person, in that channel. Once one is kept, it is
+ * as before, and `answering` counts for nothing.
  */
-export function slackFetch(env: () => Env = linesEnv, send: typeof fetch = fetch): typeof fetch {
+export function slackFetch(env: () => Env = linesEnv, send: typeof fetch = fetch, answering?: string): typeof fetch {
   return async (input, init) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
@@ -110,12 +114,38 @@ export function slackFetch(env: () => Env = linesEnv, send: typeof fetch = fetch
 
     if (env().SLACK_API_BASE_URL) refuse("SLACK_API_BASE_URL names a stand-in, and this is production.");
     if (method !== "auth.test") {
-      const channel = briefChannel(env()) ?? refuse(NO_CHANNEL);
+      const kept = briefChannel(env());
+      if (kept === null) {
+        const answer = method === "chat.postEphemeral" && answering !== undefined && isChannelId(answering);
+        if (!answer || (await fieldsOf(request))["channel"] !== answering) refuse(NO_CHANNEL);
+        return send(request);
+      }
+      const channel = kept;
       const field = Object.hasOwn(CHANNEL_FIELD, method) ? CHANNEL_FIELD[method] : undefined;
       if (field === undefined) refuse(`the Brief never calls Slack's ${method}.`);
       if ((await fieldsOf(request))[field] !== channel) refuse(`${method} names a channel that is not the Brief's.`);
     }
     return send(request);
+  };
+}
+
+/**
+ * The answer to the owner's claim in Slack, shown to the one who typed it alone, in the channel of their mention: right,
+ * wrong, or ended. C12 break 5: with no channel kept yet, eve's own Slack calls go through a door that lets none of them
+ * out, so this answer takes its own door, which lets this one call through, and only to `channelId`.
+ */
+export function answerTo(channelId: string, env: () => Env = linesEnv, send: typeof fetch = fetch): (body: Readonly<Record<string, string | undefined>>) => Promise<void> {
+  const door = slackFetch(env, send, channelId);
+  return async (body) => {
+    const token = env().SLACK_BOT_TOKEN;
+    if (!token) throw new Error("SLACK_BOT_TOKEN is not set in Vercel, and the setup page has kept none.");
+    const r = await door("https://slack.com/api/chat.postEphemeral", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json; charset=utf-8" },
+      body: JSON.stringify({ ...body, channel: channelId }),
+    });
+    const said = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (said.ok !== true) throw new Error(`Slack did not post the claim's answer: ${said.error ?? r.status}.`);
   };
 }
 

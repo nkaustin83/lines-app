@@ -1,6 +1,6 @@
 import { defaultSlackAuth, slackChannel } from "eve/channels/slack";
 
-import { briefChannel, keepSetting, linesEnv, linesEnvFresh, slackFetch } from "../lib/outside";
+import { answerTo, briefChannel, keepSetting, linesEnv, linesEnvFresh, slackFetch } from "../lib/outside";
 import { answerMention, mayApply, ONLY_OWNER_TALKS } from "../lib/owner";
 import { answerClaim, keepClaim, verifySlack } from "../lib/slack-in";
 import { asksForBrief, briefOnAsk } from "../lib/post";
@@ -32,7 +32,10 @@ export default slackChannel({
     const tell = async (text: string) => {
       if (message.author === undefined) return;
       const thread = message.threadTs !== message.ts ? { thread_ts: message.threadTs } : {};
-      await ctx.slack.request("chat.postEphemeral", { channel: message.channelId, user: message.author.userId, ...thread, text });
+      const body = { channel: message.channelId, user: message.author.userId, ...thread, text };
+      // With no channel kept, eve's door lets nothing out: the claim's answer takes its own, to this channel alone. C12 break 5.
+      if (channel === null) await answerTo(message.channelId)(body);
+      else await ctx.slack.request("chat.postEphemeral", body);
     };
     // The owner's claim, while the Brief has none: the code the setup page showed, typed after a mention. No turn starts.
     const claim = answerClaim({

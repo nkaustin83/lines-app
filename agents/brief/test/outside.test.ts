@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { briefChannel, briefRepo, callGitHub, gitHubIsOpen, issueAt, OutsideRefusedError, rulesFetch, slackFetch, whyNotReal, type Env } from "../agent/lib/outside.ts";
+import { answerTo, briefChannel, briefRepo, callGitHub, gitHubIsOpen, issueAt, OutsideRefusedError, rulesFetch, slackFetch, whyNotReal, type Env } from "../agent/lib/outside.ts";
+import { answerClaim, codeHash, keepClaim, SAY_OWNER_HERE, SAY_WRONG } from "../agent/lib/slack-in.ts";
 
 const BRIEF_CHANNEL = "C0MADEUP01";
 const BRIEF_REPO = "made-up/sandbox";
@@ -272,4 +273,91 @@ test("nothing in the agent goes around the door", () => {
       assert.equal([...text.matchAll(/gatewayAsk/g)].length, 1, file);
     }
   }
+});
+
+// C12 break 5, copy 2, Dec 17: with no channel kept, the owner's claim was answered through a door that let nothing out, so
+// a stranger heard nothing, right code or wrong. While no channel is kept, the door lets one call through: chat.postEphemeral,
+// to the channel of the mention being answered. Once one is kept, it is as before.
+const HERE = "C0ANSWER01";
+const NO_CHANNEL_YET: Env = { VERCEL_ENV: "production", SLACK_BOT_TOKEN: "made-up-token", LINES_REPO: BRIEF_REPO };
+
+/** One call through a door answering a mention in `answering`: what got out, or null when it was refused. */
+async function answerCall(env: Env, answering: string | undefined, method: string, fields: Record<string, string>, as: "form" | "json" = "json") {
+  const sent: string[] = [];
+  const send = (async (input: RequestInfo | URL, init?: RequestInit) => (sent.push(new Request(input, init).url), Response.json({ ok: true }))) as typeof fetch;
+  const body = as === "json" ? JSON.stringify(fields) : new URLSearchParams(fields).toString();
+  try {
+    await slackFetch(() => env, send, answering)(`https://slack.com/api/${method}`, { method: "POST", headers: { "content-type": as === "json" ? "application/json" : "application/x-www-form-urlencoded" }, body });
+  } catch (error) {
+    if (!(error instanceof OutsideRefusedError)) throw error;
+    assert.equal(sent.length, 0, "a refused call still went out");
+    assert.match(error.message, /LINES_BRIEF_CHANNEL is not set to a channel's id|names a channel that is not the Brief's/);
+    return null;
+  }
+  return sent;
+}
+
+test("with no channel kept, the door lets out one answer, shown to one person, in the channel of the mention, and nothing else", async () => {
+  for (const as of ["json", "form"] as const) assert.deepEqual(await answerCall(NO_CHANNEL_YET, HERE, "chat.postEphemeral", { channel: HERE, user: "U0SOMEONE1", text: "x" }, as), ["https://slack.com/api/chat.postEphemeral"], as);
+  for (const [method, fields] of [
+    ["chat.postEphemeral", { channel: "C0OTHERPLACE", user: "U0SOMEONE1", text: "x" }],
+    ["chat.postEphemeral", { user: "U0SOMEONE1", text: "x" }],
+    ["chat.postMessage", { channel: HERE, text: "x" }],
+    ["chat.update", { channel: HERE, ts: "1.2", text: "x" }],
+    ["conversations.info", { channel: HERE }],
+    ["assistant.threads.setStatus", { channel_id: HERE, thread_ts: "1.2", status: "x" }],
+    ["users.list", {}],
+  ] as const) assert.equal(await answerCall(NO_CHANNEL_YET, HERE, method, fields), null, `${method} ${JSON.stringify(fields)}`);
+  // Answering nothing, or a DM or a person, lets nothing out.
+  for (const answering of [undefined, "", "D0DIRECT01", "U0SOMEONE1"]) assert.equal(await answerCall(NO_CHANNEL_YET, answering, "chat.postEphemeral", { channel: answering ?? HERE, user: "U0SOMEONE1", text: "x" }), null, String(answering));
+  // Off production, a stand-in or nothing, as for every other call.
+  assert.equal(await answerCall({ ...NO_CHANNEL_YET, VERCEL_ENV: "preview" }, HERE, "chat.postEphemeral", { channel: HERE, user: "U0SOMEONE1", text: "x" }).catch(() => null), null);
+});
+
+test("with a channel kept, as Nate's copy keeps it on Vercel, the door is as before: the answer goes to that channel alone", async () => {
+  assert.equal(await answerCall(PRODUCTION, HERE, "chat.postEphemeral", { channel: HERE, user: "U0SOMEONE1", text: "x" }), null);
+  assert.deepEqual(await answerCall(PRODUCTION, HERE, "chat.postEphemeral", { channel: BRIEF_CHANNEL, user: "U0SOMEONE1", text: "x" }), ["https://slack.com/api/chat.postEphemeral"]);
+  assert.deepEqual(await answerCall(PRODUCTION, undefined, "chat.postMessage", { channel: BRIEF_CHANNEL, text: "x" }), ["https://slack.com/api/chat.postMessage"]);
+});
+
+test("a stranger's claim with no channel kept is answered where it was typed: a wrong code told so, a right one kept and told", async () => {
+  const CODE = "042917";
+  const NOW = Date.parse("2026-12-17T14:53:46.000Z");
+  const env: Record<string, string | undefined> = { ...NO_CHANNEL_YET, LINES_OWNER_CLAIM: JSON.stringify({ hash: codeHash(CODE), until: new Date(NOW + 30 * 60_000).toISOString() }) };
+  const posts: { url: string; auth: string | null; body: Record<string, string> }[] = [];
+  const send = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const r = new Request(input, init);
+    posts.push({ url: r.url, auth: r.headers.get("authorization"), body: JSON.parse(await r.text()) });
+    return Response.json({ ok: true });
+  }) as typeof fetch;
+  const claim = (text: string) =>
+    answerClaim({ text, principalId: "slack:T0MADEUP:U0STRANGER", isBot: false, channelId: HERE, briefChannel: briefChannel(env), mayPick: true, owner: env.LINES_OWNER, kept: env.LINES_OWNER_CLAIM, now: NOW });
+  const keep = async (name: string, value: string) => void (env[name] = value);
+  const tell = async (say: string) => answerTo(HERE, () => env, send)({ channel: HERE, user: "U0STRANGER", text: say });
+
+  const wrong = claim("<@U0LINES> 111111");
+  assert.equal(wrong.kind, "refused");
+  await keepClaim(wrong, keep);
+  await tell(wrong.kind === "refused" ? wrong.say : "");
+  assert.deepEqual(posts.splice(0), [{ url: "https://slack.com/api/chat.postEphemeral", auth: "Bearer made-up-token", body: { channel: HERE, user: "U0STRANGER", text: SAY_WRONG } }]);
+  assert.equal(env.LINES_BRIEF_CHANNEL, undefined, "a wrong code keeps no channel");
+
+  const right = claim(`<@U0LINES> ${CODE}`);
+  assert.equal(right.kind, "owner");
+  await keepClaim(right, keep);
+  await tell(right.kind === "owner" ? right.say : "");
+  assert.deepEqual(posts.splice(0).map((p) => p.body), [{ channel: HERE, user: "U0STRANGER", text: SAY_OWNER_HERE }]);
+  assert.equal(env.LINES_BRIEF_CHANNEL, HERE);
+  assert.equal(env.LINES_OWNER, "slack:T0MADEUP:U0STRANGER");
+  assert.equal(env.LINES_OWNER_CLAIM, "");
+  // Now the channel is kept, and the door is as before: that channel alone.
+  assert.equal(await answerCall(env, "C0OTHERPLACE", "chat.postEphemeral", { channel: "C0OTHERPLACE", user: "U0STRANGER", text: "x" }), null);
+  assert.deepEqual(await answerCall(env, undefined, "chat.postMessage", { channel: HERE, text: "x" }), ["https://slack.com/api/chat.postMessage"]);
+});
+
+test("the claim's answer says so when Slack refuses it, or when there is no token", async () => {
+  const no = (async () => Response.json({ ok: false, error: "not_in_channel" })) as unknown as typeof fetch;
+  await assert.rejects(answerTo(HERE, () => NO_CHANNEL_YET, no)({ channel: HERE, user: "U0STRANGER", text: "x" }), /not_in_channel/);
+  const never = (async () => assert.fail("a call went out")) as unknown as typeof fetch;
+  await assert.rejects(answerTo(HERE, () => ({ ...NO_CHANNEL_YET, SLACK_BOT_TOKEN: "" }), never)({ channel: HERE, user: "U0STRANGER", text: "x" }), /SLACK_BOT_TOKEN/);
 });
