@@ -7,7 +7,7 @@ import { thinkingPort } from "@wxbase/seam";
 
 import { EVE_FAILED, EVE_UNREAD, eveDrafts } from "./agent/eve-plug.ts";
 import { mountWorkbench, seamOver } from "./mount.tsx";
-import { me, owner } from "./page.ts";
+import { me, owner, owners } from "./page.ts";
 import { rulesetFiles } from "./rules/rule-files.ts";
 import { browserFolder } from "./ruleset/browser-folder.ts";
 import { rulesThink } from "./ruleset/dock.ts";
@@ -21,7 +21,7 @@ import { moveSettings } from "./settings-move.ts";
 // Rules: every rule in one place, read live from the owner's Lines folder once they grant it, and as the page was built
 // until then. Only for the owner, on their own machine, does it take the folder, or change a rule. For a visitor it only reads, and
 // a built page leaves out the code that writes: import.meta.env.DEV comes first, so the build drops that whole side.
-const built = await readRuleset(rulesetFiles, null, owner);
+const built = await readRuleset(rulesetFiles, null, owners);
 const door: RulesDoor =
   import.meta.env.DEV && me.id === owner
     ? rulesDoor({ built, me, owner, store: localStorage, folder: browserFolder(), placeOf: (dir) => placeOf(dir, (own) => ownPlace(folderRepo(own), owner)), drafter: `${me.name}, by hand` })

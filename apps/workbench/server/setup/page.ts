@@ -40,6 +40,7 @@ export function askPage(manifest: Manifest, action: string): string {
 <p>It may do this, and on no repositories but the ones you pick:</p>
 <ul>
 <li>Read and write the files, to save a rule.</li>
+<li>Read the issues, and add or take away a label on one, for the Brief.</li>
 ${pulls ? "<li>Open a pull request, so a person can look at a rule first.</li>\n" : ""}<li>Read the repository's name and basic details. GitHub gives every app this.</li>
 </ul>
 <p>GitHub calls it public, so a person other than you can sign in through it. You say who gets in: until you do, they can do nothing here.</p>

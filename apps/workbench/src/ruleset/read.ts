@@ -3,9 +3,10 @@
 // rules/yeses.json: until it has, Rules says it is not committed yet. Anywhere else there are no answers, and the yeses are all.
 // The same reading serves the files as the page was built, a folder's, and the hosted workbench's.
 import { readRuleset as readByYeses, type RuleState as ByYeses } from "@eve-lines/rules";
-import { inOrder as yesesInOrder, type Lists as ListsFile, parseLabels, parseLines, parseLists, parseYeses, type Yes as Kept, wordsFingerprint } from "@eve-lines/shapes";
+import { GITHUB_HANDLE, inOrder as yesesInOrder, type Lists as ListsFile, parseLabels, parseLines, parseLists, parseYeses, type Yes as Kept, wordsFingerprint } from "@eve-lines/shapes";
 
 import { emptyRule } from "../drafts/rule-draft.ts";
+import { isOwnerForm } from "../owner-forms.ts";
 import { type ReadRule, readRules } from "../rules/read-rules.ts";
 import { FIRST_TYPES, type Labels, type Lists, noLabels, type RulesetItem } from "./ruleset.ts";
 
@@ -94,8 +95,6 @@ function hostedPress(y: Kept): Press[] {
   return y.kind === "reopen" ? [{ ...saved, question: `reopen-${y.rule}`, kind: "reopen", choice: "reopen" }] : [];
 }
 
-/** GitHub reads big and small letters in a handle as one. */
-export const sameHandle = (a: string | null | undefined, b: string | null | undefined): boolean => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 type InFile = { acceptedAt: string | null; words: string };
 
 /** What the owner's yeses say of one rule, where they are all there is: packages/rules says what each yes comes to. */
@@ -160,7 +159,11 @@ function rulingOf(id: string, rule: InFile | null, presses: readonly Press[], ke
  * Reads it all. A file that does not fit its shape is a problem in words, and never stops the rest. A yes counts only when it
  * is the owner's: a rule someone else accepted reads as a draft, and a line someone else signed signs nothing.
  */
-export async function readRuleset(files: Files, answers: Answers | null, owner: string): Promise<Read> {
+export async function readRuleset(files: Files, answers: Answers | null, owner: string | readonly string[]): Promise<Read> {
+  // The owner by every form they are known by, a handle or a Lines account, matched as the server matches them: C12 break 7.
+  const owners = typeof owner === "string" ? [owner].filter(Boolean) : owner;
+  const theOwner = (signer: string | null | undefined) => isOwnerForm(owners, signer);
+  const ownerFile = { github: owners.find((o) => GITHUB_HANDLE.test(o)) ?? null, ...(owners.some((o) => o.startsWith("lines:")) ? { lines: owners.find((o) => o.startsWith("lines:")) } : {}) };
   const problems: Read["problems"] = [];
   const parse = <T>(file: string, shape: (v: unknown) => T): T | null => {
     const text = files[file];
@@ -178,9 +181,9 @@ export async function readRuleset(files: Files, answers: Answers | null, owner: 
   const fileLines: string[] = [];
   const lineOf: Record<string, SignedLine> = {};
   const rulings: Record<string, Ruling> = {};
-  const kept = (parse("rules/yeses.json", parseYeses)?.yeses ?? []).filter((y) => sameHandle(y.by, owner));
+  const kept = (parse("rules/yeses.json", parseYeses)?.yeses ?? []).filter((y) => theOwner(y.by));
   const presses = [...(answers?.answers ?? []).filter(isPress), ...kept.flatMap(hostedPress)];
-  const byYeses = new Map((answers ? [] : (await readByYeses({ ...files, "config/owner.json": JSON.stringify({ github: owner || null }) })).rules).map((r) => [r.id, r]));
+  const byYeses = new Map((answers ? [] : (await readByYeses({ ...files, "config/owner.json": JSON.stringify(ownerFile) })).rules).map((r) => [r.id, r]));
   for (const r of rules) {
     if (!("rule" in r)) {
       problems.push({ file: r.file, problem: r.problem });
@@ -190,11 +193,11 @@ export async function readRuleset(files: Files, answers: Answers | null, owner: 
     if (l) labels[r.folder] = { project: l.project, workflow: l.workflow, type: l.type, tags: l.tags };
     const lines = parse(`rules/${r.folder}/lines.json`, parseLines);
     const own = byYeses.get(r.folder);
-    const line = !answers ? (own?.line ? [own.line] : []) : lines && !lines.madeUp ? lines.lines.filter((x) => x.rule === r.folder && sameHandle(x.signedBy, owner)) : [];
+    const line = !answers ? (own?.line ? [own.line] : []) : lines && !lines.madeUp ? lines.lines.filter((x) => x.rule === r.folder && theOwner(x.signedBy)) : [];
     if (line.length) signed.push(r.folder);
     if (line[0]) lineOf[r.folder] = { model: line[0].model, call: line[0].call, file: line[0].file };
     if (line.some((x) => x.file !== null)) fileLines.push(r.folder);
-    if (answers) rulings[r.folder] = rulingOf(r.folder, { acceptedAt: sameHandle(r.rule.acceptedBy, owner) ? r.rule.acceptedAt : null, words: await wordsFingerprint(r.rule) }, presses, kept);
+    if (answers) rulings[r.folder] = rulingOf(r.folder, { acceptedAt: theOwner(r.rule.acceptedBy) ? r.rule.acceptedAt : null, words: await wordsFingerprint(r.rule) }, presses, kept);
     else if (own) rulings[r.folder] = ownRuling(r.folder, own, kept);
   }
   for (const id of new Set(presses.map((p) => p.rule))) {

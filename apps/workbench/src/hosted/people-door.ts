@@ -1,6 +1,7 @@
 // People, as the owner's page reads them: who is in, who waits, and the owner's presses. server/people.ts decides all of it.
 export const PEOPLE = "/eve/v1/lines/people";
-export type Person = { id: string; login: string; name: string; role: "owner" | "admin" | "member" | "waiting"; since: string; named: boolean };
+/** A person with no GitHub has no login: they came by email or Google, and the server sends the address they came by, for the owner. */
+export type Person = { id: string; login: string | null; name: string; email?: string | null; role: "owner" | "admin" | "member" | "waiting"; since: string; named: boolean };
 export type People = { people: readonly Person[]; trouble: string | null; read: boolean };
 export type Press = "admin" | "member" | "remove";
 export type PeopleDoor = {

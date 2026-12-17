@@ -45,6 +45,11 @@ test("the header counts the issues, what Lines put on by itself, and the questio
   const filed = { state: "applied" as const, appliedBy: "lines:morning-brief", appliedAt: "2026-12-10T00:00:00.000Z" };
   assert.match(draw([item("type", tickets("type", 2, ["bug"], "sure", filed))])[0].text.text, /1 issue\. Lines put 1 label on by itself, on lines you signed\. Nothing needs you\.$/);
   assert.match(draw([])[0].text.text, /No new issues\.$/);
+  // No rule accepted, C12: the head says so, and where to accept one. With rules, nothing new is still "No new issues".
+  assert.match(draw([], { noRules: true })[0].text.text, /^\*Brief for made-up\/sandbox\.\* No rule is accepted yet\. Accept one on the Rules page, and the Brief reads issues for it\.$/);
+  assert.equal(briefBlocks("made-up/sandbox", [], { noRules: true }).text, "Brief for made-up/sandbox. No rule is accepted yet. Accept one on the Rules page, and the Brief reads issues for it.");
+  assert.match(draw([], { noRules: false })[0].text.text, /No new issues\.$/);
+  assert.doesNotMatch(JSON.stringify(draw([item("type", tickets("type", 2, ["bug", "enhancement"]))], { noRules: true })), /No rule is accepted/, "a Brief with cards says its counts");
 });
 
 test("no Brief goes over Slack's 50 blocks, and one with more says how many issues wait", () => {

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { MIN_CASES, parseLines, questionCanonical, rightRateLowerBound } from "@eve-lines/shapes";
+import { MIN_CASES, parseLines, questionCanonical, rightRateLowerBound, sameSigner } from "@eve-lines/shapes";
 
 import type { Job, Line } from "./types.ts";
 
@@ -45,9 +45,15 @@ export interface LoadedLines {
 /** How each rule is asked at run time: the other rules asked in the same call. A rule not named is asked alone. */
 export interface Asking {
   readonly askedWith?: Readonly<Record<string, readonly string[]>>;
-  /** The owner. When named, a line someone else signed never opens. Null is a copy no one owns yet, where none does. */
-  readonly signedBy?: string | null;
+  /**
+   * The owner, in one form or every form config/owner.json gives: a GitHub handle, a Lines account, or both. When named, a
+   * line someone else signed never opens, and one the owner signed in any of their forms does: planning's call, Dec 17,
+   * break 7. Null, or no form, is a copy no one owns yet, where none does.
+   */
+  readonly signedBy?: string | readonly string[] | null;
 }
+
+const ownersOf = (owner: string | readonly string[] | null): readonly string[] => (owner === null ? [] : typeof owner === "string" ? [owner] : owner);
 
 const sameRules = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id) => b.includes(id));
 
@@ -87,8 +93,8 @@ export function loadLines(input: unknown, jobs: readonly Job[], asking: Asking =
       continue;
     }
     seen.add(line.job);
-    // GitHub reads a handle's big and small letters as one.
-    if (asking.signedBy !== undefined && line.signedBy.toLowerCase() !== asking.signedBy?.toLowerCase()) {
+    // GitHub reads a handle's big and small letters as one, and a Lines account is known by its id.
+    if (asking.signedBy !== undefined && !ownersOf(asking.signedBy).some((o) => sameSigner(line.signedBy, o))) {
       closed.push({ job: line.job, reason: "not-the-owners" });
       continue;
     }

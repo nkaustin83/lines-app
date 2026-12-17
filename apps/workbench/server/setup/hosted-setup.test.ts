@@ -197,6 +197,8 @@ test("the App, by manifest from the page: back to the page's own address, its ke
   const manifest = m.json["manifest"] as { redirect_url: string; setup_url: string; callback_urls: string[]; public: boolean };
   assert.deepEqual([manifest.redirect_url, manifest.setup_url, manifest.callback_urls], [`${ADDRESS}${SETUP_ROUTES.made}`, `${ADDRESS}/setup.html`, [`${ADDRESS}/eve/v1/lines/auth/callback/github`]]);
   // Named for this copy, with a fresh tail each press, so a second press, or a second copy, never asks GitHub for a name it has.
+  // What the App may do, as the laptop's asks: the Brief reads issues and labels them through this same App, C12 break 6.
+  assert.deepEqual((m.json["manifest"] as { default_permissions: unknown }).default_permissions, { contents: "write", issues: "write", metadata: "read" });
   const named = (m.json["manifest"] as { name: string }).name;
   assert.match(named, /^Lines lines-example [a-z0-9]{4}$/);
   // A way back this browser did not begin keeps nothing.
@@ -234,6 +236,22 @@ test("the App, by manifest from the page: back to the page's own address, its ke
   const inOrg = await d.press({ do: "manifest", org: "acme-co" });
   assert.equal(new URL(String(inOrg.json["to"])).pathname, "/organizations/acme-co/settings/apps/new");
   assert.match((inOrg.json["manifest"] as { name: string }).name, /^Lines lines-example [a-z0-9]{4}$/);
+});
+
+test("a Slack link that cannot be made, for an address Slack cannot reach, leaves it out and the page still answers", async () => {
+  const kept = outside.slackLink;
+  outside.slackLink = () => {
+    throw new Error("Lines' address must be one Slack can reach, such as https://lines.example.com.");
+  };
+  try {
+    const b = browser();
+    await b.open();
+    const s = await b.state();
+    assert.equal(s.status, 200);
+    assert.equal((s.json["slack"] as { link: unknown }).link, null);
+  } finally {
+    outside.slackLink = kept;
+  }
 });
 
 test("the hosted App's name: the copy's host without .vercel.app, dots made hyphens, cut to fit GitHub's 34, and the tail", () => {

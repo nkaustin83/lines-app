@@ -17,9 +17,10 @@ import { shellReader } from "./hosted/shell-now.ts";
 import { feedOf, glanceOf, needViews } from "./seam/needs.ts";
 import { PeopleList } from "./hosted/people.tsx";
 import { mountWorkbench, seamOver } from "./mount.tsx";
-import { owner } from "./page.ts";
+import { pageOwner } from "./owner-forms.ts";
+import { owners } from "./page.ts";
 import { rulesetFiles } from "./rules/rule-files.ts";
-import { readRuleset, sameHandle } from "./ruleset/read.ts";
+import { readRuleset } from "./ruleset/read.ts";
 import { rulesDoor } from "./ruleset/rules-door.ts";
 import type { Looking } from "./who.ts";
 
@@ -48,16 +49,19 @@ if (!handle || !role) {
   };
   showAlone("Your account waits", <Waiting handle={name} go={{ look: () => location.reload(), out }} />);
 } else {
-  // Known by their own handle. Only the owner's is the owner's, and only the owner accepts.
-  const me: Looking = { kind: "person", id: sameHandle(handle, owner) ? owner : handle, name };
-  const built = await readRuleset(rulesetFiles, null, owner);
+  // Known by their own handle. Only the owner's is the owner's, and only the owner accepts. The owner is config/owner.json's, by
+  // either form, matched as the server's roleOf matches it; and one the server says is the owner, as the setup page kept them
+  // (LINES_OWNER_ACCOUNT), is the owner here too, before a redeploy carries owner.json: C12 break 7.
+  const { forms, owner, me: id } = pageOwner({ owners, handle, role });
+  const me: Looking = { kind: "person", id, name };
+  const built = await readRuleset(rulesetFiles, null, forms);
   const people = role === "owner" ? peopleDoor(get) : null;
   const more = () => (role === "member" ? [{ about: "What you may do here", words: "member" }] : []);
   // Races, and the signing of their lines: Nate passed the walk, Dec 11, "2. Done."
   const host = hostedPlace({ handle, name, fetch: get, go, running: running ?? null, races: true, more, ...(role === "member" ? { built: rulesetFiles } : {}) });
   // A draft goes to the owner by Send to owner, and the owner's Rules shows what was sent: the orchestrator's call, Dec 11, B.
   const sent = role === "owner" ? { inbox: inbox(get) } : { outbox: outbox(get) };
-  const door = rulesDoor({ built, me, owner, store: localStorage, host, drafter: `${name}, by hand`, ...sent });
+  const door = rulesDoor({ built, me, owner, owners: forms, store: localStorage, host, drafter: `${name}, by hand`, ...sent });
   door.account = { body: <AccountPanel me={{ name, handle, github, role }} gitHubOn={ways.github} door={accountDoor(get)} go={{ to: go, again: () => location.reload() }} /> };
   if (people) door.people = { waiting: () => waitingIn(people.now()).length, listen: people.listen, body: (<><PeopleList door={people} /><AppKeyBox door={appKeyDoor(get)} /></>) };
   if (people) {

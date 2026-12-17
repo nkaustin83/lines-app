@@ -29,7 +29,7 @@ Object.assign(process.env, {
   LINES_REPO: "made-up/sandbox", LINES_SPIKE: "1", LINES_DECISION_MODEL: "mock", LINES_OWNER: "slack:T0LINES:U0NATE", LINES_STORE_DIR: mkdtempSync(join(tmpdir(), "lines-post-")),
   GITHUB_API_BASE_URL: `http://127.0.0.1:${(github.address() as AddressInfo).port}`,
 });
-const { asksForBrief, briefOnAsk } = await import("../agent/lib/post.ts");
+const { asksForBrief, briefOnAsk, postBrief } = await import("../agent/lib/post.ts");
 
 let next = 0;
 const issue = (title: string): Made => ({ number: (next += 1), title, body: "Words.", labels: [] });
@@ -57,7 +57,17 @@ test("it posts one Brief, and the next says there is nothing new", async () => {
   assert.match(words(), /A theme/);
   await ask();
   assert.match(words(), /No new issues/);
+  assert.doesNotMatch(words(), /No rule is accepted/);
   assert.deepEqual(told, []);
+});
+
+test("with no rule accepted, the Brief, by a mention or the morning, says so rather than that nothing is new", async () => {
+  // The rules here are made up, so one Brief takes the issue first; then, as on a copy with no rule accepted, nothing is asked.
+  issues = [issue("A stranger's first issue")];
+  await ask();
+  await postBrief(async (message: any) => (posts.push(message.blocks), { ok: true }), []);
+  assert.match(words(), /No rule is accepted yet\. Accept one on the Rules page, and the Brief reads issues for it\./);
+  assert.doesNotMatch(words(), /No new issues/);
 });
 
 test("a Brief Slack refuses loses nothing: the next one asks again, and lists what was filed, with Undo", async () => {

@@ -7,13 +7,21 @@ import { type PeopleDoor, type Person, type Press, waitingIn } from "./people-do
 
 const ROLE = { owner: "Owner", admin: "Admin", member: "Member", waiting: "Waiting" } as const;
 
+/** How a person is called here: their GitHub login, or, for one who came by email or Google, the name they gave. C12 break 7, Dec 17:
+ *  an email person read as "null" on every press. */
+export const nameOf = (p: Pick<Person, "login" | "name" | "email">): string => p.login || p.name || p.email || "Someone";
+
 function Who({ p }: { p: Person }) {
   return (
     <div className="grid min-w-0 flex-1 basis-[12rem]">
-      <span className="font-label wrap-anywhere">{p.name && p.name !== p.login ? p.name : p.login}</span>
-      <a href={`https://github.com/${encodeURIComponent(p.login)}`} target="_blank" rel="noreferrer" className="text-sm text-text-2 wrap-anywhere hover:underline">
-        github.com/{p.login}
-      </a>
+      <span className="font-label wrap-anywhere">{p.name && p.name !== p.login ? p.name : nameOf(p)}</span>
+      {p.login ? (
+        <a href={`https://github.com/${encodeURIComponent(p.login)}`} target="_blank" rel="noreferrer" className="text-sm text-text-2 wrap-anywhere hover:underline">
+          github.com/{p.login}
+        </a>
+      ) : p.email ? (
+        <span className="text-sm text-text-2 wrap-anywhere">{p.email}</span>
+      ) : null}
     </div>
   );
 }
@@ -29,27 +37,27 @@ function Row({ p, door, onDone }: { p: Person; door: PeopleDoor; onDone: (words:
     if (done) onDone(words);
   };
   const a = (words: string, what: Press, said: string) => (
-    <Button disabled={busy} aria-label={`${words}: ${p.login}`} onClick={() => void press(what, said)}>
+    <Button disabled={busy} aria-label={`${words}: ${nameOf(p)}`} onClick={() => void press(what, said)}>
       {words}
     </Button>
   );
   return (
-    <li data-person={p.login} className="grid gap-2 border-b border-border px-3 py-2 last:border-0">
+    <li data-person={p.login ?? p.id} className="grid gap-2 border-b border-border px-3 py-2 last:border-0">
       <div className="flex flex-wrap items-center gap-2">
         <Who p={p} />
         {p.role === "waiting" ? (
           <>
-            {a("Admin", "admin", `${p.login} is an admin.`)}
-            {a("Member", "member", `${p.login} is a member.`)}
-            {a("No", "remove", `You said no to ${p.login}, and nothing of them is kept.`)}
+            {a("Admin", "admin", `${nameOf(p)} is an admin.`)}
+            {a("Member", "member", `${nameOf(p)} is a member.`)}
+            {a("No", "remove", `You said no to ${nameOf(p)}, and nothing of them is kept.`)}
           </>
         ) : (
           <>
             <Tag>{ROLE[p.role]}</Tag>
             {p.named ? null : (
               <>
-                {p.role === "member" ? a("Make admin", "admin", `${p.login} is an admin.`) : a("Make member", "member", `${p.login} is a member.`)}
-                <Button disabled={busy} aria-expanded={sure} aria-label={`Remove: ${p.login}`} onClick={() => setSure(true)}>
+                {p.role === "member" ? a("Make admin", "admin", `${nameOf(p)} is an admin.`) : a("Make member", "member", `${nameOf(p)} is a member.`)}
+                <Button disabled={busy} aria-expanded={sure} aria-label={`Remove: ${nameOf(p)}`} onClick={() => setSure(true)}>
                   Remove
                 </Button>
               </>
@@ -60,8 +68,8 @@ function Row({ p, door, onDone }: { p: Person; door: PeopleDoor; onDone: (words:
       {p.named && p.role !== "owner" ? <p className="m-0 text-sm text-text-2">In by LINES_ADMINS, which is changed on Vercel.</p> : null}
       {sure ? (
         <div className="flex flex-wrap items-center gap-2">
-          <p className="m-0 text-sm text-text-2">{p.login} is signed out everywhere, and would have to ask again.</p>
-          {a("Remove them", "remove", `${p.login} is removed, and signed out everywhere.`)}
+          <p className="m-0 text-sm text-text-2">{nameOf(p)} is signed out everywhere, and would have to ask again.</p>
+          {a("Remove them", "remove", `${nameOf(p)} is removed, and signed out everywhere.`)}
           <Button tone="quiet" onClick={() => setSure(false)}>
             Cancel
           </Button>

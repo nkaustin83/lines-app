@@ -14,6 +14,7 @@
     "test": "node --test \"src/**/*.test.ts\" \"server/**/*.test.ts\"",
     "test:browser": "playwright test",
     "prove": "node server/prove.mjs",
+    "prove:owner": "node --no-deprecation scripts/prove-owner.mjs",
     "agent": "eve dev --port 4328 --no-default-extensions",
     "lab": "node scripts/lab.mjs",
     "lab:check": "node scripts/lab-check.mjs"

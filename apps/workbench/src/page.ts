@@ -7,6 +7,7 @@ import "@wxbase/tokens/fonts.css";
 import config from "../../../config/owner.json" with { type: "json" };
 import mark from "./brand/lines-mark-small-currentcolor.svg";
 import linesLook from "./looks/lines-geist.json";
+import { ownerFormsOf } from "./owner-forms.ts";
 import { whoIsLooking } from "./who.ts";
 import "./workbench.css";
 
@@ -30,9 +31,10 @@ document.head.prepend(tokens);
 // address and the rail draws it at the screen's own pixels. Moved here unchanged: apps/workbench/public/brand/SHA256SUMS.txt holds its hash.
 export const MARK = mark;
 
-// The one person who accepts, by config/owner.json: Nate, named by his GitHub handle. And who is looking now: Nate on his own
-// machine, and a visitor anywhere else, who.ts.
-export const owner = config.github;
+// The one person who accepts, by config/owner.json: by their GitHub handle, their Lines account, or both, C12 break 7. And who is
+// looking now: the owner on their own machine, and a visitor anywhere else, who.ts.
+export const owners = ownerFormsOf(config as { github?: unknown; lines?: unknown });
+export const owner = owners[0] ?? "";
 export const me = whoIsLooking({ dev: import.meta.env.DEV, host: location.hostname, owner });
 
 // A person the mount has not seen starts in Lines' look, and follows their system's light and dark, by Nate's ruling, Dec 8:

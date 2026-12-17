@@ -39,7 +39,15 @@ export interface BriefOptions {
   readonly fold?: boolean;
   /** Rules whose file line the undo guard has shut. */
   readonly shut?: readonly string[];
+  /** True when no rule is accepted, so the Brief reads no issue for any. */
+  readonly noRules?: boolean;
 }
+
+/**
+ * The head of a Brief with no rule to run, C12, planning's call: a copy made from lines-app carries no one's yes, so its
+ * owner's first Brief would say "No new issues." with issues open.
+ */
+export const NO_RULES = "No rule is accepted yet. Accept one on the Rules page, and the Brief reads issues for it.";
 
 /** Slack mrkdwn needs &, <, and > escaped in text we did not write. */
 function escape(text: string): string {
@@ -262,7 +270,7 @@ export function briefBlocks(repo: string, all: readonly BriefItem[], options: Br
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   const put = filed.length > 0 ? ` Lines put ${plural(filed.length, "label", "labels")} on by itself, on lines you signed.` : "";
   const needs = count > 0 ? ` ${plural(count, "question needs", "questions need")} you.` : " Nothing needs you.";
-  const head = items.length > 0 ? `${plural(issues, "issue", "issues")}.${put}${needs}` : "No new issues.";
+  const head = items.length > 0 ? `${plural(issues, "issue", "issues")}.${put}${needs}` : options.noRules ? NO_RULES : "No new issues.";
 
   const blocks: Block[] = [section(`*Brief for ${escape(repo)}.* ${head}`)];
   const shut = options.shut ?? [];

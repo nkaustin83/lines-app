@@ -1,5 +1,6 @@
 // Posts one Brief, however it was started: by the owner's mention, or by the morning schedule.
 import { briefBlocks, briefCounts, type Block, type BriefCounts } from "./brief";
+import { jobs } from "./jobs";
 import { itemsOf, morningBrief, shutNow } from "./morning";
 import { theStore } from "./store";
 
@@ -10,15 +11,18 @@ export class BriefError extends Error {
   override readonly name = "BriefError";
 }
 
-/** Posts the Brief, and says what it held, as counts alone. */
-export async function postBrief(send: Send): Promise<BriefCounts> {
+/**
+ * Posts the Brief, and says what it held, as counts alone. By a mention or by the morning, both through here: with no rule
+ * accepted, its head says so, and where to accept one.
+ */
+export async function postBrief(send: Send, rules: readonly unknown[] = jobs): Promise<BriefCounts> {
   const brief = await morningBrief();
   const items = await itemsOf(brief);
   const shut = await shutNow();
   let refused: unknown;
   // A Slack that refuses the folding block still gets its Brief.
   for (const fold of [true, false]) {
-    const response = await send(briefBlocks(brief.repo, items, { waiting: brief.waiting, shut, fold }));
+    const response = await send(briefBlocks(brief.repo, items, { waiting: brief.waiting, shut, fold, noRules: rules.length === 0 }));
     if (response.ok) {
       // Saved only once it is posted. An issue counts as asked when a saved Brief holds it, so a Brief that never
       // reached Slack loses nothing: the next one asks again.

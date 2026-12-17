@@ -20,7 +20,7 @@ import { localTime, withAdded } from "./times.ts";
 import { isBlank, type Labels, type Lists, noLabels, type RulesetItem } from "./ruleset.ts";
 import type { Ruleset, RulesetDoor } from "./ruleset-view.tsx";
 
-type Given = { built: Read; me: Actor & { id: string }; owner: string; store: Pick<Storage, "getItem" | "setItem">; drafter: string; /** A folder to pick, and where its rules are, or why it is not one. */ folder?: FolderDoor; placeOf?: (dir: Dir) => Promise<Place | string>; /** Or a place that is open already. */ host?: Host; /** Reopen shows on a rule's row. In the lab first: the workbench takes it once Nate has seen it there. */ reopens?: boolean; /** The owner's drafts sent by others. */ inbox?: Inbox; /** Where one who is not the owner sends a draft. */ outbox?: Outbox };
+type Given = { built: Read; me: Actor & { id: string }; owner: string; /** Every form the owner is known by, when more than `owner`: C12 break 7. */ owners?: readonly string[]; store: Pick<Storage, "getItem" | "setItem">; drafter: string; /** A folder to pick, and where its rules are, or why it is not one. */ folder?: FolderDoor; placeOf?: (dir: Dir) => Promise<Place | string>; /** Or a place that is open already. */ host?: Host; /** Reopen shows on a rule's row. In the lab first: the workbench takes it once Nate has seen it there. */ reopens?: boolean; /** The owner's drafts sent by others. */ inbox?: Inbox; /** Where one who is not the owner sends a draft. */ outbox?: Outbox };
 /** What the floats read: every rule on the page, its labels, and whether it is committed. */
 export type RulesNow = { rules: ReadRule[]; items: readonly RulesetItem[]; live: boolean };
 export type RulesDoor = RulesetDoor & { rulesNow(): RulesNow; refresh(): Promise<void>; draftsElsewhere(): void };
@@ -28,7 +28,7 @@ export type RulesDoor = RulesetDoor & { rulesNow(): RulesNow; refresh(): Promise
 // One he converted, whose folder is gone, is in no rule file: it shows only once the folder is open.
 const AS_BUILT = "These are your rules as this page was started, and one you converted may not be here.";
 
-export function rulesDoor({ built, me, owner, store, drafter, folder, placeOf, host, reopens = false, inbox, outbox }: Given): RulesDoor {
+export function rulesDoor({ built, me, owner, owners, store, drafter, folder, placeOf, host, reopens = false, inbox, outbox }: Given): RulesDoor {
   const key = (what: string) => `wx.lines.${what}.${me.id}`;
   const drafts = keptDrafts(store, key("ruleset-drafts"), drafter);
   moveOldDrafts(store, me.id, drafts);
@@ -92,7 +92,7 @@ export function rulesDoor({ built, me, owner, store, drafter, folder, placeOf, h
     changed();
     try {
       const { files, answers } = await from.read();
-      read = await readRuleset(files, answers, owner);
+      read = await readRuleset(files, answers, owners ?? owner);
       trouble = null;
     } catch (e) {
       trouble = host ? `${e instanceof Error && e.message ? e.message : "Your rules could not be read."} These are your rules as last read.` : `Your Lines folder could not be read, so these are your rules as last read${e instanceof Error && e.message ? `: ${e.message}` : "."}`;

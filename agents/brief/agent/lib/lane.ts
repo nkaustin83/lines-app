@@ -3,7 +3,7 @@ import { loadLines, type Job, type Line } from "@eve-lines/lane";
 import type { Experimental_DecisionModel as DecisionModel } from "ai";
 
 import { asActed } from "./act";
-import { briefLines, rulesOwner } from "./brief-rules.generated.ts";
+import { briefLines, rulesOwners } from "./brief-rules.generated.ts";
 import { jobs, ruleTypes } from "./jobs";
 import { MOCK_MODEL_ID, mockDecisionModel, spikeLine } from "./spike";
 
@@ -11,10 +11,11 @@ export { jobs } from "./jobs";
 
 /**
  * The owner's signed lines, checked against the jobs as they are now. A line anyone else signed stays shut, and with no
- * owner, every one does. The Brief asks each rule alone, one call per rule, so only a line measured that way opens:
+ * owner, every one does. The owner in every form config/owner.json gives, a GitHub handle, a Lines account, or both, so a
+ * line they signed by either opens: planning's call, Dec 17, break 7. The Brief asks each rule alone, one call per rule, so only a line measured that way opens:
  * loadLines closes any other as asked-differently.
  */
-const loaded = loadLines(briefLines, jobs, { signedBy: rulesOwner });
+const loaded = loadLines(briefLines, jobs, { signedBy: rulesOwners });
 
 /** The model a rule is asked of, and the signed line its answer is held to. */
 export interface Asking {

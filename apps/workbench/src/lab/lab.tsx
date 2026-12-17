@@ -8,7 +8,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { EVE_FAILED, EVE_UNREAD, eveDrafts } from "../agent/eve-plug.ts";
-import { defaults, looks, MARK, me, owner } from "../page.ts";
+import { defaults, looks, MARK, me, owner, owners } from "../page.ts";
 import { rulesetFiles, rulesRead } from "../rules/rule-files.ts";
 import { rulesThink } from "../ruleset/dock.ts";
 import { inFloat } from "../ruleset/in-float.ts";
@@ -19,7 +19,7 @@ import { labDoor } from "./lab-door.ts";
 import { LAB_LABELS } from "./lab-rules.ts";
 
 // Only the four rules Lines began with, so a rule Nate converts changes nothing here.
-const built = await readRuleset(rulesetFiles, null, owner);
+const built = await readRuleset(rulesetFiles, null, owners);
 const door = labDoor({ read: rulesRead.rules.filter((r) => r.folder in LAB_LABELS), signed: built.signed, fileLines: built.fileLines, store: sessionStorage, me, owner, drafter: `${me.name}, by hand` });
 // Lines' own seam. A rule's float reads what the lab's Rules shows.
 const seam = linesSeam({ owner, rules: () => ({ rules: door.rules(), readAt: rulesRead.readAt, how: "in the lab", more: inFloat(door.now().items) }) });

@@ -184,3 +184,28 @@ test("a line someone else signed never opens when the owner is named, nor any li
   assert.deepEqual(loadLines(one, [job], { signedBy: "someone-else" }).closed, [{ job: "type", reason: "not-the-owners" }]);
   assert.deepEqual(loadLines(one, [job], { signedBy: null }).closed, [{ job: "type", reason: "not-the-owners" }]);
 });
+
+// Planning's call, Dec 17, break 7: an owner known by a handle and a Lines account, or by the account alone, as one who
+// claimed Lines by email is. Made-up account.
+test("a line the owner signed in any of their forms opens, and one by anyone else never does", () => {
+  const ACCOUNT = "lines:abc123 Made Up Owner";
+  const byAccount = file(line({ signedBy: ACCOUNT }));
+  const opens = (input: unknown, signedBy: string | readonly string[] | null) => loadLines(input, [job], { signedBy }).open.size;
+  assert.equal(opens(byAccount, ["nkaustin83", ACCOUNT]), 1, "signed by their account, known by both");
+  assert.equal(opens(file(line()), ["nkaustin83", ACCOUNT]), 1, "signed by their handle, known by both");
+  assert.equal(opens(byAccount, [ACCOUNT]), 1, "an owner by email alone");
+  assert.equal(opens(byAccount, ACCOUNT), 1, "one form, as a string");
+  assert.equal(opens(file(line({ signedBy: "lines:abc123 Another Name" })), [ACCOUNT]), 1, "an account is known by its id");
+  assert.equal(opens(file(line({ signedBy: "lines:zzz999 Someone Else" })), ["nkaustin83", ACCOUNT]), 0);
+  assert.equal(opens(byAccount, ["nkaustin83"]), 0, "an account the owner file does not name");
+  assert.equal(opens(byAccount, []), 0, "no form: a copy no one owns");
+});
+
+test("planted: the old match, one string by its letters, refuses the owner's line signed by their account", () => {
+  const ACCOUNT = "lines:abc123 Made Up Owner";
+  const old = (signedBy: string, owner: string) => signedBy.toLowerCase() === owner.toLowerCase();
+  // brief.ts wrote the owner handle first, so an owner known by both was asked as their handle alone.
+  assert.equal(old(ACCOUNT, "nkaustin83"), false);
+  assert.equal(loadLines(file(line({ signedBy: ACCOUNT })), [job], { signedBy: "nkaustin83" }).open.size, 0);
+  assert.equal(loadLines(file(line({ signedBy: ACCOUNT })), [job], { signedBy: ["nkaustin83", ACCOUNT] }).open.size, 1);
+});

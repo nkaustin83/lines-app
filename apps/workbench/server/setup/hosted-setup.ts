@@ -139,6 +139,15 @@ export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
   };
 
   /** What the page shows. A visitor, once there is an owner, learns only that. Before, without the code, only that it is asked. */
+  /** Slack's link to make the app, or null: the runs lane's maker refuses an address Slack cannot reach, such as a copy on this
+   *  machine, and that is no reason for the whole page to fail. Found by prove:owner, Dec 17. */
+  const linkFor = (address: string): string | null => {
+    try {
+      return kit.slackLink && address ? kit.slackLink(address) : null;
+    } catch {
+      return null;
+    }
+  };
   const state = setupGuard("any", async (_request, who) => {
     const e = env();
     const address = addressOf(e) ?? "";
@@ -162,7 +171,7 @@ export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
       email: Boolean(e["RESEND_API_KEY"] && e["LINES_EMAIL_FROM"]),
       app: app ?? (e["LINES_GITHUB_CLIENT_ID"] ? { slug: null, installUrl: null } : null),
       repos: { rules: e["LINES_RULES_REPO"] ?? null, brief: e["LINES_REPO"] ?? null },
-      slack: { link: kit.slackLink && address ? kit.slackLink(address) : null, token: Boolean(e["SLACK_BOT_TOKEN"]), secret: Boolean(e["SLACK_SIGNING_SECRET"]), channel: channelIdOf(e["LINES_BRIEF_CHANNEL"]) },
+      slack: { link: linkFor(address), token: Boolean(e["SLACK_BOT_TOKEN"]), secret: Boolean(e["SLACK_SIGNING_SECRET"]), channel: channelIdOf(e["LINES_BRIEF_CHANNEL"]) },
       slackOwner: Boolean(e["LINES_OWNER"]),
       // The morning Brief, and the time zone its 8 o'clock is in: a Vercel variable, since eve fixes a schedule's zone at build.
       morning: { on: e["LINES_MORNING"] === "1", zone: e["LINES_ZONE"] || "UTC" },

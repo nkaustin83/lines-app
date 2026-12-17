@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { parseLines, parseRule, parseYeses, wordsFingerprint } from "@eve-lines/shapes";
 
-import { giveYes, isOwner, ownersFormOf, readRuleset } from "../src/index.ts";
+import { briefRulesSource, giveYes, isOwner, ownersFormOf, readRuleset } from "../src/index.ts";
 import { withChange } from "../src/files.ts";
 import { AT, files, json, lineOf, ruleOf } from "./made-up.ts";
 
@@ -51,4 +51,27 @@ test("an owner known by both counts by either, and each yes keeps the form it ca
   assert.equal(ownersFormOf(RENAMED, both), ACCOUNT);
   assert.equal(isOwner("made-up-owner", "made-up-owner"), true, "one form, as before");
   assert.equal(isOwner(null, both), false);
+});
+
+// Planning's call, Dec 17, break 7: the Brief is asked with every form the owner has, so a line they signed by their
+// account opens when they are known by a handle too. The lane's side is in packages/lane/test/lines.test.ts.
+test("the Brief's file names every form of the owner, and carries the line they signed by their account", async () => {
+  let at = files({ size: ruleOf("size") }, { "config/owner.json": json({ github: "made-up-owner", lines: ACCOUNT }) });
+  const w = await wordsFingerprint(parseRule(ruleOf("size")));
+  const accept = await giveYes(at, { kind: "accept", rule: "size", words: w }, { by: ACCOUNT, at: AT });
+  assert.ok(accept.ok, accept.ok ? "" : accept.why);
+  at = withChange(at, accept.files);
+  const rule = parseRule(JSON.parse(at["rules/size/rule.json"] as string));
+  const sign = await giveYes(at, { kind: "sign", rule: "size", line: await lineOf(rule) }, { by: ACCOUNT, at: LATER, typed: "size" });
+  assert.ok(sign.ok, sign.ok ? "" : sign.why);
+  const source = await briefRulesSource(withChange(at, sign.files));
+  assert.match(source, /rulesOwner: string \| null = "made-up-owner";/, "the handle first, as before");
+  assert.ok(source.includes(`rulesOwners: readonly string[] = ${JSON.stringify(["made-up-owner", ACCOUNT])};`));
+  assert.ok(source.includes(`"signedBy":${JSON.stringify(ACCOUNT)}`), "the line they signed by their account is carried");
+});
+
+test("the Brief's owners: an email owner's account alone, and none in a copy no one owns", async () => {
+  const of = async (owner: object) => /rulesOwners: readonly string\[\] = (.*);/.exec(await briefRulesSource(files({ size: ruleOf("size") }, { "config/owner.json": json(owner) })))?.[1];
+  assert.equal(await of({ github: null, lines: ACCOUNT }), JSON.stringify([ACCOUNT]));
+  assert.equal(await of({ github: null }), "[]");
 });

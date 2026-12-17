@@ -16,6 +16,9 @@ export const briefReopened: Readonly<Record<string, string>> = {};
 
 // The owner, from config/owner.json. Only a line they signed opens.
 export const rulesOwner: string | null = null;
+// Every form config/owner.json gives the owner, a GitHub handle, a Lines account, or both. A line they signed in any of
+// them opens: planning's call, Dec 17.
+export const rulesOwners: readonly string[] = [];
 
 // The owner's signed lines for these rules, each copied from its rule's lines.json.
 export const briefLines = { version: 1, lines: [] } as const;

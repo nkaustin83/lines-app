@@ -47,8 +47,10 @@ export function manifestFor({ origin, owner, name, via, port, back, installed }:
     // may try, and the owner says who gets in: sign-in.ts.
     public: true,
     hook_attributes: { url: origin, active: false },
-    // No email address: Lines keeps none.
-    default_permissions: { contents: "write", metadata: "read", ...(via === "pr" ? { pull_requests: "write" as const } : {}) },
+    // No email address: Lines keeps none. Contents, to save a rule. Issues, because the Brief uses this same App: it reads the open
+    // issues and adds or takes away a label, and GitHub answers 403 to an App not given issues (C12 break 6, copy 2, Dec 17).
+    // Pull requests only when rules go that way. manifest.test.ts holds every GitHub path the Brief and the rules writer call to these.
+    default_permissions: { contents: "write", issues: "write", metadata: "read", ...(via === "pr" ? { pull_requests: "write" as const } : {}) },
     default_events: [],
     request_oauth_on_install: false,
   };
