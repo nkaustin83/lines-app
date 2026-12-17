@@ -15,11 +15,29 @@ export type Manifest = {
   request_oauth_on_install: boolean;
 };
 
+/** GitHub takes an App's name 34 characters long and no more. */
+export const APP_NAME_MAX = 34;
+
+/** The hosted page's App name, one per press: "Lines ", the copy's host without ".vercel.app", its dots made hyphens and cut so the
+ *  whole fits GitHub's 34, a space, and the 4 letters or digits it is given. An App's name is unique across all of GitHub, so a name
+ *  made from the owner alone was taken after the first copy: Nate's order of Dec 17, planning's call. */
+export function hostedAppName(origin: string, tail: string): string {
+  let host = "";
+  try {
+    host = new URL(origin).hostname.toLowerCase();
+  } catch {
+    host = "";
+  }
+  host = host.replace(/\.vercel\.app$/, "").replace(/\./g, "-");
+  const room = APP_NAME_MAX - "Lines ".length - " ".length - tail.length;
+  host = host.slice(0, Math.max(0, room)).replace(/-+$/, "");
+  return host ? `Lines ${host} ${tail}` : `Lines ${tail}`;
+}
+
 /** What GitHub is asked to make. It asks for the least that saves a rule. */
-export function manifestFor({ origin, owner, via, port, back, installed }: { origin: string; owner: string; via?: "commit" | "pr" | undefined; port: number; /** Where GitHub sends the browser with the code: the laptop's own, or the hosted page's, Phase D. */ back?: string; /** Where GitHub sends the browser once the app is installed. */ installed?: string }): Manifest {
+export function manifestFor({ origin, owner, name, via, port, back, installed }: { origin: string; owner: string; /** The hosted page's name, made by hostedAppName; the laptop's is the owner's. */ name?: string; via?: "commit" | "pr" | undefined; port: number; /** Where GitHub sends the browser with the code: the laptop's own, or the hosted page's, Phase D. */ back?: string; /** Where GitHub sends the browser once the app is installed. */ installed?: string }): Manifest {
   return {
-    // GitHub takes 34 characters and no more.
-    name: `Lines for ${owner}`.slice(0, 34),
+    name: (name ?? `Lines for ${owner}`).slice(0, APP_NAME_MAX),
     url: origin,
     redirect_url: back ?? `http://127.0.0.1:${port}/made`,
     ...(installed ? { setup_url: installed } : {}),

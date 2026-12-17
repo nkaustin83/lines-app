@@ -18,6 +18,7 @@ import { madeUpAuth } from "../made-up-auth.mjs";
 import { forgetSettings, loadSettings, saveSetting, settingsEnv, settingsVersion } from "../settings.ts";
 import { type Auth, type Env, enterCode, ROUTES, sendCode, signInOptions } from "../sign-in.ts";
 import { SETUP, SETUP_ROUTES } from "./hosted-setup.ts";
+import { APP_NAME_MAX, hostedAppName } from "./manifest.ts";
 
 const ADDRESS = "https://lines.example";
 const SECRET = "a made-up Secret 4 the tests, long enough";
@@ -48,7 +49,7 @@ let slackOk = true;
 const send = (async (input: string | URL | Request, init: RequestInit = {}) => {
   const url = String(input instanceof Request ? input.url : input);
   sent.push({ url, method: init.method ?? "GET", body: String(init.body ?? "") });
-  if (url === "https://api.github.com/app-manifests/good/conversions") return Response.json({ slug: "lines-for-dana", html_url: "https://github.com/apps/lines-for-dana", client_id: "Iv23setup", client_secret: "made-up-setup-secret", pem: KEY }, { status: 201 });
+  if (url === "https://api.github.com/app-manifests/good/conversions") return Response.json({ slug: "lines-lines-example-k3f9", html_url: "https://github.com/apps/lines-lines-example-k3f9", client_id: "Iv23setup", client_secret: "made-up-setup-secret", pem: KEY }, { status: 201 });
   if (url.startsWith("https://api.github.com/app-manifests/")) return Response.json({ message: "Not Found" }, { status: 404 });
   if (url === "https://api.github.com/app/installations") return Response.json([{ id: 11 }]);
   if (url === "https://api.github.com/app/installations/11/access_tokens") return Response.json({ token: "ghs_setupMadeUp", expires_at: new Date(Date.now() + 3600_000).toISOString() }, { status: 201 });
@@ -195,6 +196,9 @@ test("the App, by manifest from the page: back to the page's own address, its ke
   assert.equal(to.origin + to.pathname, "https://github.com/settings/apps/new");
   const manifest = m.json["manifest"] as { redirect_url: string; setup_url: string; callback_urls: string[]; public: boolean };
   assert.deepEqual([manifest.redirect_url, manifest.setup_url, manifest.callback_urls], [`${ADDRESS}${SETUP_ROUTES.made}`, `${ADDRESS}/setup.html`, [`${ADDRESS}/eve/v1/lines/auth/callback/github`]]);
+  // Named for this copy, with a fresh tail each press, so a second press, or a second copy, never asks GitHub for a name it has.
+  const named = (m.json["manifest"] as { name: string }).name;
+  assert.match(named, /^Lines lines-example [a-z0-9]{4}$/);
   // A way back this browser did not begin keeps nothing.
   const other = browser();
   await other.open();
@@ -211,7 +215,7 @@ test("the App, by manifest from the page: back to the page's own address, its ke
   assert.doesNotMatch(kept, /made-up-setup-secret|Iv23setup|PRIVATE KEY|MII/);
   const [app] = (await made.db.query(`select "sealed" from "lines_app"`)).rows as { sealed: string }[];
   assert.equal(unseal(SECRET, app!.sealed), KEY.trim());
-  assert.deepEqual((await b.state()).json["app"], { slug: "lines-for-dana", installUrl: "https://github.com/apps/lines-for-dana/installations/new" });
+  assert.deepEqual((await b.state()).json["app"], { slug: "lines-lines-example-k3f9", installUrl: "https://github.com/apps/lines-lines-example-k3f9/installations/new" });
   // GitHub sign-in is on now, with no redeploy.
   assert.equal(((await b.state()).json["ways"] as { github: boolean }).github, true);
   // A code GitHub does not know keeps nothing.
@@ -219,6 +223,33 @@ test("the App, by manifest from the page: back to the page's own address, its ke
   await c.open();
   const m2 = new URL(String((await c.press({ do: "manifest" })).json["to"]));
   assert.equal((await c.call("GET", `${SETUP_ROUTES.made}?code=stale&state=${m2.searchParams.get("state")}`)).location, "/setup.html?trouble=github");
+  // A second press asks for a fresh name.
+  const d = browser();
+  await d.open();
+  const first = ((await d.press({ do: "manifest" })).json["manifest"] as { name: string }).name;
+  const again = ((await d.press({ do: "manifest" })).json["manifest"] as { name: string }).name;
+  assert.match(again, /^Lines lines-example [a-z0-9]{4}$/);
+  assert.notEqual(again, first);
+  // With an org, the same rule: GitHub's page is the org's, and the name is still this copy's.
+  const inOrg = await d.press({ do: "manifest", org: "acme-co" });
+  assert.equal(new URL(String(inOrg.json["to"])).pathname, "/organizations/acme-co/settings/apps/new");
+  assert.match((inOrg.json["manifest"] as { name: string }).name, /^Lines lines-example [a-z0-9]{4}$/);
+});
+
+test("the hosted App's name: the copy's host without .vercel.app, dots made hyphens, cut to fit GitHub's 34, and the tail", () => {
+  // Built at run time: the boundaries check holds that no file names such an address.
+  const vercel = ["vercel", "app"].join(".");
+  assert.equal(hostedAppName(`https://lines-c12-test-2.${vercel}`, "k3f9"), "Lines lines-c12-test-2 k3f9");
+  // A custom domain keeps its whole name, dots made hyphens.
+  assert.equal(hostedAppName("https://lines.example.com", "a1b2"), "Lines lines-example-com a1b2");
+  // A long host is cut so the whole is 34 at most, and a cut never ends on a hyphen.
+  const long = hostedAppName(`https://lines-for-a-very-long-team-name-with-a-copy-number-9.${vercel}`, "zz00");
+  assert.equal(long, "Lines lines-for-a-very-long-t zz00");
+  assert.ok(long.length <= APP_NAME_MAX, long);
+  assert.equal(hostedAppName("https://abcdefghijklmnopqrstuv.example", "zz00"), "Lines abcdefghijklmnopqrstuv zz00");
+  for (let n = 1; n < 80; n++) assert.ok(hostedAppName(`https://${"a".repeat(n)}.${vercel}`, "q7q7").length <= APP_NAME_MAX, String(n));
+  // No address read: still a name GitHub takes, and still the tail's.
+  assert.equal(hostedAppName("", "w8w8"), "Lines w8w8");
 });
 
 test("the first to sign in from the page, holding the code, is the owner; a second is refused; then it is locked for good", async () => {

@@ -20,7 +20,7 @@ import { appJwt, appKeyOf, installationToken, seal, unseal } from "../app-token.
 import { answer, bodyOf, no, type Route, type Rules } from "../hosted.ts";
 import { loadSettings, saveFirst, saveSetting, type Saved, secretIsMade, type SettingsPool } from "../settings.ts";
 import { account, addressOf, AT, atHome, codeCounted, type Env, fromAnother, fromHere, kept, keeps, type Outside, sameSigner, waysOn } from "../sign-in.ts";
-import { manifestFor } from "./manifest.ts";
+import { hostedAppName, manifestFor } from "./manifest.ts";
 
 export const SETUP = `${AT}/setup`;
 export const SETUP_ROUTES = { state: SETUP, made: `${SETUP}/made`, repos: `${SETUP}/repos` } as const;
@@ -195,14 +195,16 @@ export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
     return answer(200, { kept: true });
   };
 
-  /** What the page posts to GitHub to make the App: its manifest, and a state this browser alone holds. */
+  /** Four lowercase letters or digits, fresh each press, so a second press on the same copy asks GitHub for a fresh name too. */
+  const tail = (): string => Array.from({ length: 4 }, () => "abcdefghijklmnopqrstuvwxyz0123456789"[randomInt(36)]).join("");
+  /** What the page posts to GitHub to make the App: its manifest, named for this copy, and a state this browser alone holds. */
   const manifest = (b: Record<string, unknown> | null): Response => {
     const address = addressOf(env()) ?? "";
     const org = typeof b?.["org"] === "string" && /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/.test(b["org"]) ? b["org"] : null;
     const state = randomBytes(24).toString("base64url").replace(/[^A-Za-z0-9]/g, "").slice(0, 32);
     const made = answer(200, {
       to: `https://github.com/${org ? `organizations/${org}/` : ""}settings/apps/new?state=${state}`,
-      manifest: manifestFor({ origin: address, owner: org ?? "this Lines", via: env()["LINES_RULES_VIA"] === "pr" ? "pr" : "commit", port: 0, back: address + SETUP_ROUTES.made, installed: address + SETUP_PAGE }),
+      manifest: manifestFor({ origin: address, owner: org ?? "", name: hostedAppName(address, tail()), via: env()["LINES_RULES_VIA"] === "pr" ? "pr" : "commit", port: 0, back: address + SETUP_ROUTES.made, installed: address + SETUP_PAGE }),
     });
     made.headers.append("set-cookie", keeps(STATE, state, 10 * 60, address));
     return made;

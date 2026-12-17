@@ -42,6 +42,8 @@ const realFetch = globalThis.fetch;
  * `wrote` is config/owner.json as the repo step wrote it; redeploy() makes every route again with it, as Vercel's next build would.
  */
 let wrote: { github?: string | null; lines?: string } = {};
+/** The App names the page posted to GitHub's page, in order. */
+let named: string[] = [];
 let deployed: { github?: string | null; lines?: string } = {};
 let routes: ReturnType<typeof hostedRoutes> = [];
 let redeploy = () => {};
@@ -49,7 +51,7 @@ let redeploy = () => {};
 /** GitHub's and Slack's APIs, made up, by the one `send`. */
 const send = (async (input: string | URL | Request) => {
   const url = String(input instanceof Request ? input.url : input);
-  if (url === "https://api.github.com/app-manifests/good/conversions") return Response.json({ slug: "lines-for-dana", html_url: "https://github.com/apps/lines-for-dana", client_id: "Iv23setup", client_secret: "made-up-setup-secret", pem: KEY }, { status: 201 });
+  if (url === "https://api.github.com/app-manifests/good/conversions") return Response.json({ slug: "lines-localhost-k3f9", html_url: "https://github.com/apps/lines-localhost-k3f9", client_id: "Iv23setup", client_secret: "made-up-setup-secret", pem: KEY }, { status: 201 });
   if (url === "https://api.github.com/app/installations") return Response.json([{ id: 11 }]);
   if (url === "https://api.github.com/app/installations/11/access_tokens") return Response.json({ token: "ghs_setupMadeUp", expires_at: new Date(Date.now() + 3600_000).toISOString() }, { status: 201 });
   if (url === "https://api.github.com/repos/dana/rules/installation") return Response.json({ id: 11 });
@@ -123,6 +125,7 @@ test.beforeEach(async () => {
   builtAt = -1;
   mail = [];
   wrote = {};
+  named = [];
   redeploy();
 });
 
@@ -133,7 +136,8 @@ const fresh = async (browser: Browser, colorScheme: "light" | "dark" = "light") 
   await context.route(/^https:\/\/(github\.com|api\.slack\.com)\//, async (route) => {
     const request = route.request();
     if (request.url().startsWith("https://github.com/settings/apps/new") && request.method() === "POST") {
-      const manifest = JSON.parse(new URLSearchParams(request.postData() ?? "").get("manifest") ?? "{}") as { redirect_url?: string };
+      const manifest = JSON.parse(new URLSearchParams(request.postData() ?? "").get("manifest") ?? "{}") as { redirect_url?: string; name?: string };
+      named.push(String(manifest.name));
       const state = new URL(request.url()).searchParams.get("state");
       return route.fulfill({ status: 302, headers: { location: `${manifest.redirect_url}?code=good&state=${state}` } });
     }
@@ -184,6 +188,7 @@ test("an email-only owner sets up the whole Lines from the page: the App, the re
       forgetSettings();
       builtAt = -1;
       wrote = {};
+      named = [];
       redeploy();
     }
     const page = await fresh(browser, scheme);
@@ -194,7 +199,10 @@ test("an email-only owner sets up the whole Lines from the page: the App, the re
     // The App, made on GitHub's page and back.
     await button(page, "Make it on GitHub").click();
     await expect(page.locator('[data-step="2"]')).toHaveAttribute("data-done", "");
-    await expect(page.locator('[data-step="2"]')).toContainText("lines-for-dana");
+    await expect(page.locator('[data-step="2"]')).toContainText("lines-localhost-k3f9");
+    // GitHub was asked for a name of this copy's own, with a fresh tail: never one a first copy already took.
+    expect(named).toHaveLength(1);
+    expect(named[0]).toMatch(/^Lines localhost [a-z0-9]{4}$/);
     // The owner, by a code.
     await becomeOwner(page, "Dana", `dana-${scheme}@example.com`);
     await expect(page.locator('[data-step="3"]')).toHaveAttribute("data-done", "");
