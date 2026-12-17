@@ -18,7 +18,7 @@ import config from "../../../../config/owner.json" with { type: "json" };
 
 import { appJwt, appKeyOf, installationToken, seal, unseal } from "../app-token.ts";
 import { answer, bodyOf, no, type Route, type Rules } from "../hosted.ts";
-import { loadSettings, saveFirst, saveSetting, type Saved, secretIsMade, type SettingsPool } from "../settings.ts";
+import { forgetSetting, loadSettings, saveFirst, savedSetting, saveSetting, type Saved, secretIsMade, type SettingsPool } from "../settings.ts";
 import { account, addressOf, AT, atHome, codeCounted, type Env, fromAnother, fromHere, kept, keeps, type Outside, sameSigner, waysOn } from "../sign-in.ts";
 import { hostedAppName, manifestFor } from "./manifest.ts";
 
@@ -293,12 +293,23 @@ export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
           const brief = b?.["brief"] === undefined ? rules : repos.find((x) => x.name === b?.["brief"]);
           if (!rules || !brief) return no(400, "Pick a repo the App is installed on. Nothing was kept.");
           // What lines init does, the page does here, D4: the rules repo names its owner, so their yes counts there. Read first; a
-          // repo that names someone else is refused, and nothing is kept.
-          const owned = await ownRulesRepo(rules.name, rules.branch);
-          if (owned) return owned;
-          await saveSetting(pool(), base, "LINES_RULES_REPO", rules.name);
-          await saveSetting(pool(), base, "LINES_RULES_BRANCH", rules.branch);
-          await saveSetting(pool(), base, "LINES_REPO", brief.name);
+          // repo that names someone else is refused, and nothing is kept. The repos are kept first, so the way out to GitHub knows the
+          // rules repo is this one, which need not be the copy's own: planning's call, Dec 17, found by prove:owner. A write that is
+          // refused, or fails, puts back what was kept before, so nothing is kept.
+          const names = ["LINES_RULES_REPO", "LINES_RULES_BRANCH", "LINES_REPO"] as const;
+          const was = await Promise.all(names.map((n) => savedSetting(pool(), base, n)));
+          const keep = async (values: readonly (string | undefined)[]) => {
+            for (const [k, n] of names.entries()) {
+              const v = values[k];
+              await (v === undefined ? forgetSetting(pool(), base, n) : saveSetting(pool(), base, n, v));
+            }
+          };
+          await keep([rules.name, rules.branch, brief.name]);
+          const owned = await ownRulesRepo(rules.name, rules.branch).catch(() => no(502, WORDS.github));
+          if (owned) {
+            await keep(was);
+            return owned;
+          }
           return answer(200, { kept: true });
         }
         if (what === "slack") {

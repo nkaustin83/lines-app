@@ -184,14 +184,17 @@ Your agent gets one tool. A person gets the question, and your function gets the
 | The Brief in Slack, and its taps | Runs on a real Slack and GitHub. It labels by itself on signed lines, and a tap labels |
 | Undo | Works on a real Slack and GitHub: it takes the label off the issue, and the rule counts it |
 | The stop at 3 undos | Tested on stand-ins. Live, it has counted one undo, not yet three |
-| Connecting Slack from one link | Tested without Slack. Not yet run on a real one |
+| Connecting Slack from one link | Proven live: the app made from the link, its address verified, the owner's claim, and a Brief with cards |
 | Postgres | Runs on Neon. Tested with Neon's driver and the standard one, on a Postgres inside the tests |
 | Export: a rule's folder, with its mount | Works. The mount is on npm as [`@eve-lines/eve`](https://www.npmjs.com/package/@eve-lines/eve) |
 | The workbench, on your own machine | Works |
 | The workbench, on the web: sign-in, accounts, and People | Works with real GitHub sign-in, tested with a second real person |
 | The workbench, on the web: the chat | Works. A real model answers and drafts rules |
 | The workbench, on the web: a race | Works. The 150-issue race above ran there |
-| The workbench, on the web: a yes becomes a commit | Tested with a stand-in GitHub. Not yet on a real repo |
+| The workbench, on the web: a yes becomes a commit | Proven live on a real repo: an owner signed in by email accepts, and a member's draft the owner accepted, each a commit naming the owner |
+| The workbench, on the web: sign-in by email | Proven live: sign-up by a code, a wrong or spent code refused, the limit on codes, and an unknown address answered like a known one |
+| Deploy it, on a new copy | Proven live: by the button and the setup page, in about 19 minutes |
+| On a new copy: a member's chat, an admin's race, and the owner's sign | Proven with stand-ins only. Live model calls on a Vercel Hobby team need bought AI Gateway credit, and the page has no exception press yet |
 
 To watch the Brief run, with real taps on the stand-ins: `pnpm --dir agents/brief prove`.
 

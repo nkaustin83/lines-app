@@ -5,7 +5,7 @@ import { createHmac } from "node:crypto";
 import { test } from "node:test";
 
 import "./agent-imports.ts";
-const { answerClaim, claimOf, codeHash, keepClaim, SAY_ENDED, SAY_LAST, SAY_NONE, SAY_OWNER, SAY_OWNER_HERE, SAY_WRONG, SKEW_SECONDS, verifySlack } = await import("../agent/lib/slack-in.ts");
+const { answerClaim, claimOf, codeHash, keepClaim, SAY_ENDED, SAY_LAST, SAY_NONE, SAY_OWNER, SAY_OWNER_HERE, SAY_WRONG, SKEW_SECONDS, typingOnceKept, verifySlack } = await import("../agent/lib/slack-in.ts");
 
 const SECRET = ["made", "up", "signing", "secret"].join("-");
 const NOW = Date.parse("2026-12-16T22:00:00.000Z");
@@ -129,4 +129,16 @@ test("a save that fails part way keeps no owner without the claim's channel, and
     saved.push(name);
   }));
   assert.deepEqual(saved, []);
+});
+
+// After the proof, Dec 17: eve's "Thinking..." before a channel is kept was refused by the door and logged in break 5's words.
+test("eve's Thinking... shows only once a channel is kept, so no refusal is logged before", async () => {
+  let shown = 0;
+  const next = async () => void (shown += 1);
+  await typingOnceKept(() => null)({}, {}, next);
+  assert.equal(shown, 0, "no channel: no call");
+  await typingOnceKept(() => "C0BRIEFLINES")({}, {}, next);
+  assert.equal(shown, 1, "a channel: eve's own, once");
+  const { readFileSync } = await import("node:fs");
+  assert.match(readFileSync(new URL("../agent/channels/slack.ts", import.meta.url), "utf8"), /renderers: \[\{ received: typingOnceKept\(\(\) => briefChannel\(\)\) \}\]/);
 });

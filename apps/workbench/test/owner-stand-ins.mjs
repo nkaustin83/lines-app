@@ -73,8 +73,8 @@ globalThis.fetch = async (input, init) => {
     if (path === "/app-manifests/good/conversions") return json({ slug: "lines-made-up", html_url: "https://github.com/apps/lines-made-up", client_id: "Iv23madeUp", client_secret: "made-up-app-secret", pem: KEY }, 201);
     if (path === "/app/installations") return json([{ id: 11 }]);
     if (path === "/app/installations/11/access_tokens") return json({ token: INSTALLATION, expires_at: new Date(Date.now() + 3600_000).toISOString() }, 201);
-    if (path === `/repos/${how.rulesRepo}/installation` || path === `/repos/${how.issuesRepo}/installation`) return json({ id: 11 });
-    if (path === "/installation/repositories") return json({ total_count: 2, repositories: [how.rulesRepo, how.issuesRepo].map((full_name) => ({ full_name, default_branch: "main" })) });
+    if ([how.rulesRepo, how.issuesRepo, how.copyOwn].includes(path.replace(/^\/repos\//, "").replace(/\/installation$/, "")) && path.endsWith("/installation")) return json({ id: 11 });
+    if (path === "/installation/repositories") return json({ total_count: 3, repositories: [...new Set([how.copyOwn ?? how.rulesRepo, how.rulesRepo, how.issuesRepo])].map((full_name) => ({ full_name, default_branch: "main" })) });
     if (path === `/repos/${how.issuesRepo}`) return json({ full_name: how.issuesRepo, private: false });
     if (path === `/repos/${how.issuesRepo}/issues`) return json(Number(url.searchParams.get("page") ?? "1") > 1 || url.searchParams.get("state") !== "closed" ? [] : issues);
     if (path.startsWith(`/repos/${how.rulesRepo}/`)) {

@@ -128,3 +128,14 @@ export async function keepClaim(answer: ClaimAnswer, keep: (name: KeepName, valu
   }
   if (answer.keep !== null) await keep("LINES_OWNER_CLAIM", answer.keep);
 }
+
+/**
+ * eve's "Thinking..." on a mention, as a renderer's `received`: shown only once the Brief has a channel. Before one is kept,
+ * the door refuses it, and that refusal reads in the log in the very words of break 5's real failure, so a working claim
+ * looked like a broken one. So with no channel, no call is made and nothing is logged. After the proof, Dec 17.
+ */
+export function typingOnceKept(kept: () => string | null): (message: unknown, channel: unknown, next: () => Promise<void>) => Promise<void> {
+  return async (_message, _channel, next) => {
+    if (kept() !== null) await next();
+  };
+}

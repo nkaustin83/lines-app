@@ -2,7 +2,7 @@ import { defaultSlackAuth, slackChannel } from "eve/channels/slack";
 
 import { answerTo, briefChannel, keepSetting, linesEnv, linesEnvFresh, slackFetch } from "../lib/outside";
 import { answerMention, mayApply, ONLY_OWNER_TALKS } from "../lib/owner";
-import { answerClaim, keepClaim, verifySlack } from "../lib/slack-in";
+import { answerClaim, keepClaim, typingOnceKept, verifySlack } from "../lib/slack-in";
 import { asksForBrief, briefOnAsk } from "../lib/post";
 import { answerTap } from "../lib/tap";
 
@@ -12,6 +12,8 @@ export default slackChannel({
   botName: "Lines",
   api: { fetch: slackFetch() },
   uploadPolicy: "disabled",
+  // eve's "Thinking..." only once the Brief has a channel: before, the door would refuse it, and log that it did.
+  renderers: [{ received: typingOnceKept(() => briefChannel()) }],
 
   // SLACK_BOT_TOKEN and SLACK_SIGNING_SECRET: set in Vercel, or kept sealed by the setup page, Phase D, read when asked, so
   // neither waits on a redeploy. eve 1.10.0 takes the signing secret as a string alone (slackChannel.d.ts:183), so Slack's

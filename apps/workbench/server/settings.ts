@@ -101,6 +101,18 @@ export async function saveFirst(pool: SettingsPool, base: Env, name: Saved, valu
   return took.length === 1;
 }
 
+/** What is saved for one setting now, or undefined. Never a Vercel variable's: only what this page kept. */
+export async function savedSetting(pool: SettingsPool, base: Env, name: Saved): Promise<string | undefined> {
+  await loadSettings(pool, base);
+  return held.values.get(name);
+}
+
+/** Takes one saved setting away, and this copy knows at once. Never the made secret: it is not a Saved name. */
+export async function forgetSetting(pool: SettingsPool, base: Env, name: Saved): Promise<void> {
+  await pool.query(`delete from "lines_settings" where "name" = $1`, [name]);
+  await loadSettings(pool, base, { fresh: true });
+}
+
 /** Changes when a setting does, so what was made from the settings, Better Auth among them, is made again. */
 export const settingsVersion = (): number => held.version;
 

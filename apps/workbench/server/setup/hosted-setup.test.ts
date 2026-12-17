@@ -13,7 +13,7 @@ import { emailOTP } from "better-auth/plugins";
 import { ownerChange } from "@eve-lines/rules";
 
 import { forgetAppTokens, unseal } from "../app-token.ts";
-import { hostedRoutes } from "../hosted.ts";
+import { hostedRoutes, repoOf } from "../hosted.ts";
 import { madeUpAuth } from "../made-up-auth.mjs";
 import { forgetSettings, loadSettings, saveSetting, settingsEnv, settingsVersion } from "../settings.ts";
 import { type Auth, type Env, enterCode, ROUTES, sendCode, signInOptions } from "../sign-in.ts";
@@ -539,6 +539,61 @@ test("a rules repo that names this owner already is written nothing; one that na
   assert.match(String(r.json["why"]), /This copy is nkaustin83's\./);
   assert.match(String(r.json["why"]), /Nothing was kept\.$/);
   assert.deepEqual([writes.length, env["LINES_RULES_REPO"]], [0, undefined]);
+});
+
+/**
+ * The copy's own repo is dana/lines, as Vercel names it, and the owner keeps dana/rules. In production every call to GitHub goes
+ * through the Brief's door out (agents/brief/agent/lib/outside.ts, rulesFetch), which reaches the rules repo alone, read from
+ * repoOf: here it is stood in by the same rule. Planning's call, Dec 17, found by prove:owner.
+ */
+const COPY_OWN = settingsEnv({ ...BASE, VERCEL_GIT_REPO_OWNER: "dana", VERCEL_GIT_REPO_SLUG: "lines", VERCEL_GIT_COMMIT_REF: "main" });
+const throughTheDoor = (failWrite = false) => {
+  const theRepo = () => {
+    const at = repoOf(COPY_OWN);
+    return at ? `${at.owner}/${at.repo}` : null;
+  };
+  const doorSend = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    const repo = /^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/]+)\//.exec(url)?.[1];
+    if (repo !== undefined && repo !== theRepo()) throw new Error(`Lines refused to reach outside: the workbench never asks for GET ${url}.`);
+    return send(input, init);
+  }) as typeof fetch;
+  const doorRules = {
+    ...rules,
+    githubRepo: (at: { token: string; owner: string; repo: string }) => {
+      const inner = rules.githubRepo(at);
+      return {
+        read: inner.read,
+        write: async (r: { files: Record<string, string | null>; message: string }) => {
+          if (failWrite || `${at.owner}/${at.repo}` !== theRepo()) throw new Error("Lines refused to reach outside.");
+          return inner.write(r);
+        },
+      };
+    },
+  };
+  return hostedRoutes(doorRules as never, { ...outside, env: COPY_OWN, send: doorSend }).find((x) => x.method === "POST" && x.path === SETUP)!;
+};
+
+test("a rules repo that is not the copy's own is kept first, so the door out lets the write through, and owner.json is written there", async () => {
+  const b = await anOwner();
+  const route = throughTheDoor();
+  const r = await route.handler(b.ask(SETUP, { method: "POST", body: JSON.stringify({ do: "repo", rules: "dana/rules", brief: "dana/issues" }), headers: { "content-type": "application/json" } }));
+  assert.equal(r.status, 200);
+  assert.equal(writes.length, 1);
+  assert.match(String(writes[0]!.files["config/owner.json"]), /"lines": "lines:\w+ Dana"/);
+  assert.deepEqual([COPY_OWN["LINES_RULES_REPO"], COPY_OWN["LINES_RULES_BRANCH"], COPY_OWN["LINES_REPO"]], ["dana/rules", "trunk", "dana/issues"]);
+});
+
+test("a write that fails puts back what was kept before, so nothing is kept", async () => {
+  const b = await anOwner();
+  assert.equal((await b.press({ do: "repo", rules: "dana/rules", brief: "dana/issues" })).status, 200);
+  const before = [env["LINES_RULES_REPO"], env["LINES_RULES_BRANCH"], env["LINES_REPO"]];
+  writes = [];
+  repoFiles = {};
+  const r = await throughTheDoor(true).handler(b.ask(SETUP, { method: "POST", body: JSON.stringify({ do: "repo", rules: "dana/rules", brief: "dana/rules" }), headers: { "content-type": "application/json" } }));
+  assert.equal(r.status, 502);
+  assert.deepEqual([env["LINES_RULES_REPO"], env["LINES_RULES_BRANCH"], env["LINES_REPO"]], before);
+  assert.equal(writes.length, 0);
 });
 
 test("with no ownerChange to hand, the repo step keeps nothing, and says why", async () => {

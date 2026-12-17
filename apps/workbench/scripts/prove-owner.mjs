@@ -29,9 +29,12 @@ import { postgresHere } from "../../../agents/brief/scripts/postgres-here.mjs";
 const bench = fileURLToPath(new URL("..", import.meta.url));
 const root = join(bench, "..", "..");
 const began = Date.now();
-const KINDS = (process.argv[2] ? [process.argv[2]] : ["email", "github"]).filter((k) => k === "email" || k === "github");
+// elsewhere: an email owner whose rules repo is not the copy's own. Planning's call, Dec 17: the repo step keeps the repos first.
+const KINDS = (process.argv[2] ? [process.argv[2]] : ["email", "github", "elsewhere"]).filter((k) => ["email", "github", "elsewhere"].includes(k));
+/** The copy's own repo, as Vercel names it: the rules repo on the one-button path, and another one for elsewhere. */
+const COPY_OWN = (kind) => (kind === "elsewhere" ? "made-up/lines" : RULES_REPO);
 if (KINDS.length === 0) {
-  console.log("FAIL  Say email or github, or nothing for both.");
+  console.log("FAIL  Say email, github or elsewhere, or nothing for all three.");
   process.exit(1);
 }
 
@@ -99,8 +102,9 @@ const first = process.env.LINES_PROVE_OWNER_FIRST && existsSync(join(process.env
 let peakApp = 0;
 
 for (const kind of KINDS) {
-  console.log(`\nAs an owner who signs in ${kind === "email" ? "by an email code" : "with GitHub"}:`);
-  const say = (name) => `${kind === "email" ? "Email" : "GitHub"} owner: ${name}`;
+  const byEmail = kind !== "github";
+  console.log(`\nAs an owner who signs in ${byEmail ? "by an email code" : "with GitHub"}${kind === "elsewhere" ? ", whose rules repo is not the copy's own" : ""}:`);
+  const say = (name) => `${{ email: "Email owner", github: "GitHub owner", elsewhere: "Rules elsewhere" }[kind]}: ${name}`;
   const dir = join(work, `owner-${kind}`);
   mkdirSync(dir, { recursive: true });
   // The copy's rules repo, as the public cut leaves it: its rules, accepted by someone else, and no one's yes.
@@ -108,7 +112,7 @@ for (const kind of KINDS) {
   for (const id of ["area", "has-proof", "priority", "type"]) for (const f of ["rule.json", "labels.json"]) seed[`rules/${id}/${f}`] = readFileSync(join(root, "rules", id, f), "utf8");
   writeFileSync(join(dir, "seed.json"), JSON.stringify({ files: seed }));
   const options = JSON.parse(seed[`rules/${RULE}/rule.json`]).options.map((o) => o.id);
-  const how = { dir, person: kind === "github" ? GITHUB_OWNER : null, rulesRepo: RULES_REPO, issuesRepo: ISSUES_REPO, model: MODEL, options };
+  const how = { dir, person: kind === "github" ? GITHUB_OWNER : null, rulesRepo: RULES_REPO, issuesRepo: ISSUES_REPO, copyOwn: COPY_OWN(kind), model: MODEL, options };
   const repo = () => JSON.parse(readFileSync(join(dir, "repo.json"), "utf8")).files;
   const commits = () => lines(join(dir, "commits.jsonl"));
   const watch = join(dir, "out.txt");
@@ -132,7 +136,7 @@ for (const kind of KINDS) {
         // A stranger's copy, on the one-button path: its database, its address, the setup code, and Resend from the Marketplace.
         // What Vercel sets on a copy deployed from its own repo, which on the one-button path is the rules repo: the door out reads
         // it as the rules repo until the repo step keeps one.
-        VERCEL_GIT_REPO_OWNER: RULES_REPO.split("/")[0], VERCEL_GIT_REPO_SLUG: RULES_REPO.split("/")[1], VERCEL_GIT_COMMIT_REF: "main",
+        VERCEL_GIT_REPO_OWNER: COPY_OWN(kind).split("/")[0], VERCEL_GIT_REPO_SLUG: COPY_OWN(kind).split("/")[1], VERCEL_GIT_COMMIT_REF: "main",
         DATABASE_URL: postgres.url, BETTER_AUTH_URL: base, LINES_SETUP_CODE: CODE, RESEND_API_KEY: "re_madeUpKey123", LINES_EMAIL_FROM: "Lines <sign-in@lines.example>", AI_GATEWAY_API_KEY: "made-up",
       },
     });
@@ -250,9 +254,9 @@ for (const kind of KINDS) {
       return [kept.length === 1 && !JSON.stringify(kept).includes("PRIVATE KEY"), `${kept.length} kept`];
     });
     // 3. The owner.
-    await step(kind === "email" ? "They sign in by an email code, and are this Lines' owner" : "They sign in with GitHub, and are this Lines' owner", async () => {
+    await step(byEmail ? "They sign in by an email code, and are this Lines' owner" : "They sign in with GitHub, and are this Lines' owner", async () => {
       const three = page.locator('[data-step="3"]');
-      if (kind === "email") {
+      if (byEmail) {
         await three.getByLabel("Your name").fill("C12 Owner");
         await three.getByLabel("Email").fill("owner@example.com");
         await button(page, "Email me a code").click();
@@ -277,13 +281,14 @@ for (const kind of KINDS) {
       await page.locator('[data-step="4"][data-done]').waitFor();
       const written = JSON.parse(repo()["config/owner.json"]);
       owner = written.github ?? written.lines ?? "";
-      const right = kind === "email" ? written.github === null && /^lines:[A-Za-z0-9]+ C12 Owner$/.test(written.lines ?? "") : written.github === GITHUB_OWNER.login;
+      const right = byEmail ? written.github === null && /^lines:[A-Za-z0-9]+ C12 Owner$/.test(written.lines ?? "") : written.github === GITHUB_OWNER.login;
       return [right && commits().length === 1, JSON.stringify(written)];
     });
     // The redeploy that carries it: Vercel builds the copy again from its repo, which is the rules repo.
     stop();
     if (!existsSync(join(dir, "repo.json"))) throw new Error("the repo step wrote nothing, so there is nothing to redeploy");
-    const second = buildWith(`then-${kind}`, JSON.parse(repo()["config/owner.json"]));
+    // Elsewhere, owner.json went to the rules repo, not the copy's own, so the copy's next build is the first one again.
+    const second = kind === "elsewhere" ? first : buildWith(`then-${kind}`, JSON.parse(repo()["config/owner.json"]));
     await start(second);
     await step("After the redeploy that carries owner.json, the page is still open to them, at Slack", async () => {
       await page.reload();
