@@ -44,6 +44,7 @@ const send = (async (input: string | URL | Request) => {
   if (url === "https://api.github.com/app-manifests/good/conversions") return Response.json({ slug: "lines-for-dana", html_url: "https://github.com/apps/lines-for-dana", client_id: "Iv23setup", client_secret: "made-up-setup-secret", pem: KEY }, { status: 201 });
   if (url === "https://api.github.com/app/installations") return Response.json([{ id: 11 }]);
   if (url === "https://api.github.com/app/installations/11/access_tokens") return Response.json({ token: "ghs_setupMadeUp", expires_at: new Date(Date.now() + 3600_000).toISOString() }, { status: 201 });
+  if (url === "https://api.github.com/repos/dana/rules/installation") return Response.json({ id: 11 });
   if (url.startsWith("https://api.github.com/installation/repositories")) return Response.json({ repositories: [{ full_name: "dana/rules", default_branch: "main" }, { full_name: "dana/issues", default_branch: "main" }] });
   if (url === "https://slack.com/api/auth.test") return Response.json({ ok: true });
   if (url.startsWith("https://slack.com/api/conversations.list")) return Response.json({ ok: true, channels: [{ id: "C0BRIEF", name: "brief" }] });
@@ -68,7 +69,13 @@ test.beforeAll(async () => {
     }
     return auth;
   };
-  const routes = hostedRoutes({} as Rules, { env, auth: authNow, pool: () => made.pool as never, send, base: base as Env, slackLink: (a: string) => `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify({ url: a }))}` });
+  // A stranger's copy: config/owner.json names no one, as the public cut writes it.
+  // The rules repo, made up, and lines init's change in packages/rules' contract: hosted-setup.test.ts holds that change in full.
+  const rules = {
+    githubRepo: () => ({ read: async () => ({ files: {}, at: "a1" }), write: async () => ({ at: "a2" }) }),
+    ownerChange: async (_f: unknown, owner: { github: string | null; lines?: string }) => ({ ok: true, files: { "config/owner.json": JSON.stringify(owner) }, message: "owns this copy" }),
+  };
+  const routes = hostedRoutes(rules as unknown as Rules, { owner: null, ownerLines: null, env, auth: authNow, pool: () => made.pool as never, send, base: base as Env, slackLink: (a: string) => `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify({ url: a }))}` });
   const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".ico": "image/x-icon" };
   server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", address);
@@ -221,10 +228,30 @@ test("a second owner is refused, even one who gave the code first; then the page
   await expect(second.getByRole("alert")).toContainText("This Lines has an owner already");
   // Looked at again, it is set up, and offers them nothing.
   await second.reload();
-  await expect(second.getByRole("heading", { name: "This Lines is set up" })).toBeVisible();
+  await expect(second.getByRole("heading", { name: "This Lines already has its owner" })).toBeVisible();
   const visitor = await fresh(browser);
   await visitor.goto(`${address}/setup.html`);
-  await expect(visitor.getByRole("heading", { name: "This Lines is set up" })).toBeVisible();
+  await expect(visitor.getByRole("heading", { name: "This Lines already has its owner" })).toBeVisible();
   await expect(visitor.getByLabel("Setup code")).toHaveCount(0);
   await shot(visitor, "setup-4-locked");
+});
+
+test("a copy with no setup code, or with LINES_ADMINS set, shows only that it has its owner, light and dark", async ({ browser }) => {
+  const code = base["LINES_SETUP_CODE"];
+  try {
+    for (const [what, set] of [["no code", { LINES_SETUP_CODE: undefined }], ["LINES_ADMINS", { LINES_ADMINS: "nkaustin83:123" }]] as const) {
+      Object.assign(base, { LINES_SETUP_CODE: code, LINES_ADMINS: undefined }, set);
+      for (const scheme of ["light", "dark"] as const) {
+        const page = await fresh(browser, scheme);
+        await page.goto(`${address}/setup.html`);
+        await expect(page.getByRole("heading", { name: "This Lines already has its owner" })).toBeVisible();
+        await expect(page.getByLabel("Setup code")).toHaveCount(0);
+        await expect(page.locator("[data-step], button, input")).toHaveCount(0);
+        if (what === "no code") await shot(page, `setup-5-closed-${scheme}`);
+        await page.context().close();
+      }
+    }
+  } finally {
+    Object.assign(base, { LINES_SETUP_CODE: code, LINES_ADMINS: undefined });
+  }
 });

@@ -51,7 +51,7 @@ export async function answerTap(tap: Tap, slack: TapSlack): Promise<void> {
     } else {
       // The error's name and message only: it holds no issue's words.
       console.error(`A tap failed: ${error instanceof Error ? `${error.name}: ${error.message}` : "unknown"}`);
-      await tell("That did not work, and nothing changed. Tap again.");
+      await tell("That did not finish. Tap again to finish it.");
     }
     decisionId = await decisionOf(tap.value);
   }

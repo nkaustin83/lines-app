@@ -5,7 +5,7 @@
 //
 // Every press here is made with admin(), so neither a visitor nor a member starts anything. A member may read what was raced. A race is kept in the admin's own database: numbers, picks,
 // and each case's name, and never a case's words.
-import { answer, bodyOf, no, type Route, repoDoor, type Rules, SLUG, type Texts, timeOf } from "./hosted.ts";
+import { answer, bodyOf, no, type Route, repoDoor, repoOf, type Rules, SLUG, type Texts, timeOf } from "./hosted.ts";
 import { type Admin, admin, AT, member, type Outside } from "./sign-in.ts";
 
 export const RACE = `${AT}/race`;
@@ -113,6 +113,27 @@ const NO_MODELS = "This Lines may not call a model here. A race runs where Lines
 const ONE_AT_A_TIME = "A race is running already. Wait for it to end. Nothing was called.";
 
 export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now: () => number }): Route[] {
+  /**
+   * A cases repo's closed issues, with the person's token: their own, or Lines' App's for one with no GitHub. The App's is made for the
+   * rules repo, and GitHub's docs say nothing of it reading another owner's public repo. So when GitHub refuses the App's read (401,
+   * 403, or 404), of a cases repo that is not the rules repo, it is read once more with no token, GET only, by the same door; and its
+   * cases are taken only when that read finds it public. The token stays first: Vercel's shared addresses can spend GitHub's 60 an
+   * hour. By the orchestrator's call, Dec 16, for the runs lane's D8 walk.
+   */
+  const casesOf = async (a: Admin, repo: string, token: string, most?: number): Promise<Awaited<ReturnType<RaceKit["closedIssues"]>>> => {
+    try {
+      return await kit.closedIssues(repo, { token }, most);
+    } catch (e) {
+      const { name, message } = (e ?? {}) as { name?: unknown; message?: unknown };
+      const refused = name === "IssuesError" && typeof message === "string" && /no such repo|did not take the sign-in|may not read it/.test(message);
+      const rulesAt = repoOf(outside.env);
+      const isRules = rulesAt !== null && `${rulesAt.owner}/${rulesAt.repo}`.toLowerCase() === repo.toLowerCase();
+      if (a.github !== null || !refused || isRules) throw e;
+      const again = await kit.closedIssues(repo, { token: "" }, most).catch(() => null);
+      if (!again || again.from !== "public") throw e;
+      return again;
+    }
+  };
   const { env, now } = outside;
   const { at, trouble } = repoDoor(rules, env);
   const query = async (sql: string, values: unknown[] = []) => (await kit.pool().query(sql, values)).rows;
@@ -148,7 +169,7 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
     const of = casesRepo(env);
     if (w.from !== "taps" && !of) return no(409, "This Lines does not know which repo's issues to race on. Its owner sets LINES_CASES_REPO, or LINES_REPO, on Vercel.");
     if (w.from === "taps" && !kit.taps) return no(409, "There are no taps here to race on.");
-    const file = w.from === "taps" ? await kit.taps!(token) : await kit.closedIssues(of ?? "", { token });
+    const file = w.from === "taps" ? await kit.taps!(token) : await casesOf(a, of ?? "", token);
     // A person's own labels, from Lines' own store, on that repo's closed issues: each one's answer for this rule is theirs.
     if (w.from === "labels") {
       const given = new Map((await query(`select "subject", "label" from "lines_labels" where "rule" = $1`, [w.rule])).map((r) => [String(r["subject"]), String(r["label"])]));
@@ -307,7 +328,7 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
       for (const r of rows) byOption[String(r["label"])] = (byOption[String(r["label"])] ?? 0) + 1;
       // Newest first: the newest labeled-plus-forty hold at least forty with no label. vercel/eve lists five pull requests for each
       // issue, so all its 1,000 newest took 60 seconds a look, live, Dec 11. This is a few pages.
-      const file = await kit.closedIssues(of, { token }, done.size + 40);
+      const file = await casesOf(a, of, token, done.size + 40);
       const next = (file.cases as { id: string; title: string; body: string }[]).filter((c) => !done.has(c.id)).slice(0, 10).map((c) => ({ id: c.id, title: c.title, body: c.body.slice(0, 8000) }));
       return answer(200, { rule, ...shape, repo: of, labeled: rows.length, byOption, next });
     } catch (e) {

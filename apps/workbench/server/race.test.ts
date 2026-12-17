@@ -55,7 +55,7 @@ beforeEach(async () => {
   );
 });
 
-type How = { now?: string; env?: Env; login?: string | null; role?: string; kit?: Partial<RaceKit>; ask?: unknown; issues?: unknown[]; /** Who is signed in, read at each request, and the server's clock. */ who?: () => { login: string; githubId: string }; clock?: () => number };
+type How = { now?: string; env?: Env; login?: string | null; role?: string; kit?: Partial<RaceKit>; ask?: unknown; issues?: unknown[]; /** Who is signed in, read at each request, and the server's clock. */ who?: () => Record<string, unknown>; clock?: () => number; /** Lines' App's token, for one with no GitHub. */ appToken?: () => Promise<string | null> };
 const setUp = (how: How = {}) => {
   const auth: Auth = { handler: async () => new Response(null), api: { getSession: async () => (how.login === null ? null : { session: { id: "s" }, user: how.who?.() ?? { login: how.login ?? "ana", githubId: "7", role: how.role } }), listUserAccounts: async () => [{ id: "a", providerId: "github" }], getAccessToken: async () => ({ accessToken: TOKEN }) } };
   const issues = (async (url: string) => {
@@ -76,7 +76,7 @@ const setUp = (how: How = {}) => {
     pool: () => poolOver(db) as ReturnType<RaceKit["pool"]>,
     ...how.kit,
   };
-  const routes = hostedRoutes({ convert: convert as never, giveYes: giveYes as never, githubRepo: (at) => githubRepo({ ...at, send: gitHub.send }) }, { env: { ...ENV, ...how.env }, auth: () => auth, now: () => (how.clock ? how.clock() : how.now ? Date.parse(how.now) : Date.now()), race: kit });
+  const routes = hostedRoutes({ convert: convert as never, giveYes: giveYes as never, githubRepo: (at) => githubRepo({ ...at, send: gitHub.send }) }, { env: { ...ENV, ...how.env }, auth: () => auth, now: () => (how.clock ? how.clock() : how.now ? Date.parse(how.now) : Date.now()), race: kit, ...(how.appToken ? { appToken: how.appToken } : {}) });
   const ask = async (method: "GET" | "POST", body?: unknown, headers: Record<string, string> = { origin: ADDRESS }) => {
     const route = routes.find((r) => r.method === method && r.path === RACE) ?? assert.fail("no route");
     const res = await route.handler(new Request(ADDRESS + RACE, { method, headers, ...(body === undefined ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) }) }));
@@ -267,8 +267,9 @@ test("every route there is needs an admin", async () => {
     const res = await r.handler(new Request(ADDRESS + r.path, { method: r.method, headers: { origin: ADDRESS } }));
     if (res.status !== 401) open.push(`${r.method} ${r.path}`);
   }
-  // The sign-in's own eight, which are for anyone, and the setup page's two, which ask for the setup code. A new one stops here.
-  assert.deepEqual(open.sort(), ["GET /eve/v1/lines/auth/callback/github", "GET /eve/v1/lines/auth/callback/google", "GET /eve/v1/lines/refused", "GET /eve/v1/lines/setup", "GET /eve/v1/lines/sign-in", "GET /eve/v1/lines/who", "POST /eve/v1/lines/setup", "POST /eve/v1/lines/sign-in/code", "POST /eve/v1/lines/sign-in/enter", "POST /eve/v1/lines/sign-out"]);
+  // The sign-in's own eight, which are for anyone, and the setup page's five. This copy's owner.json names its owner, so the setup
+  // page is closed for good, way (b): each of its routes answers only the locked line, a 403, never a 401. A new one stops here.
+  assert.deepEqual(open.sort(), ["GET /eve/v1/lines/auth/callback/github", "GET /eve/v1/lines/auth/callback/google", "GET /eve/v1/lines/refused", "GET /eve/v1/lines/setup", "GET /eve/v1/lines/setup/channels", "GET /eve/v1/lines/setup/made", "GET /eve/v1/lines/setup/repos", "GET /eve/v1/lines/sign-in", "GET /eve/v1/lines/who", "POST /eve/v1/lines/setup", "POST /eve/v1/lines/sign-in/code", "POST /eve/v1/lines/sign-in/enter", "POST /eve/v1/lines/sign-out"]);
 });
 
 // The orchestrator's call, Dec 11, 3:45 p.m.: a race's cases may come from a repo of their own, which is only ever read.
@@ -474,4 +475,59 @@ test("a model whose first call fails is out of the race, and a failed call is ba
   const done = await ask("POST", runOf(planned));
   const [m] = done.body.progress.models;
   assert.deepEqual([m.dropped, m.right, m.failed >= 1, m.back === m.failed], [true, 0, true, true]);
+});
+
+// The cases of a public repo, for one with no GitHub, by the orchestrator's call, Dec 16: Lines' App's token first; if GitHub refuses
+// that read, once more with no token, GET only, and only for a public repo that is not the rules repo.
+
+/** A GitHub that refuses the App's token for one repo, and answers anyone with no token, and what it was asked, with or without one. */
+const casesGitHub = (repo: string, { hidden = false, refuseToken = true } = {}) => {
+  const asked: string[] = [];
+  const send = (async (url: string, init?: RequestInit) => {
+    const auth = new Headers(init?.headers).has("authorization");
+    asked.push(`${init?.method ?? "GET"} ${auth ? "token" : "none"} ${url.replace("https://api.github.com", "")}`);
+    if (!url.includes(`/repos/${repo}`)) return Response.json({}, { status: 404 });
+    if (auth && refuseToken) return Response.json({ message: "Resource not accessible by integration" }, { status: 403 });
+    if (url.endsWith(`/repos/${repo}`)) return Response.json({ private: hidden });
+    return Response.json(ISSUES.slice((Number(/&page=(\d+)/.exec(url)?.[1]) - 1) * 100, Number(/&page=(\d+)/.exec(url)?.[1]) * 100));
+  }) as typeof fetch;
+  return { asked, kit: { closedIssues: (r: string, { token }: { token: string }, most?: number) => closedIssues!(r, { token, send }, most) } };
+};
+/** One with no GitHub: a Lines account, an admin by the owner's yes. */
+const noGitHub = (repo: string, more: Parameters<typeof casesGitHub>[1] = {}, env: Env = {}) => {
+  const g = casesGitHub(repo, more);
+  const s = setUp({ env: { LINES_CASES_REPO: repo, ...env }, who: () => ({ id: "Xk3v9QmT2pLr8sWb1nYc4dHf6gJa0eZu", name: "Dana", email: "dana@example.com", emailVerified: true, role: "admin" }), appToken: async () => TOKEN, kit: g.kit as never });
+  return { ...s, asked: g.asked };
+};
+
+test("one with no GitHub races a public repo the App's token may not read: GitHub refuses it, and one read with no token takes its cases", async () => {
+  const { ask, asked } = noGitHub("public-org/history");
+  const { status, body } = await ask("POST", { ...WANT, do: "plan" });
+  assert.equal(status, 200, JSON.stringify(body));
+  // The App's token first, refused; then GET with no token, of that repo alone.
+  assert.deepEqual(asked.slice(0, 2), ["GET token /repos/public-org/history", "GET none /repos/public-org/history"]);
+  assert.ok(asked.slice(1).every((a) => a.startsWith("GET none /repos/public-org/history")));
+});
+
+test("the retry is never for the rules repo, never for a private repo, and never when the token's read worked", async () => {
+  // The rules repo: the App's token is made for it, so a refusal there stands.
+  const rules = noGitHub("ana/lines");
+  assert.notEqual((await rules.ask("POST", { ...WANT, do: "plan" })).status, 200);
+  assert.deepEqual(rules.asked.filter((a) => a.includes(" none ")), []);
+  // A private repo: one read with no token finds it so, and its cases are never taken.
+  const hidden = noGitHub("public-org/secret", { hidden: true });
+  const got = await hidden.ask("POST", { ...WANT, do: "plan" });
+  assert.notEqual(got.status, 200);
+  assert.ok(!JSON.stringify(got.body).includes("cases"));
+  // The token's read worked: one read, by the token, and none without.
+  const fine = noGitHub("public-org/history", { refuseToken: false });
+  assert.equal((await fine.ask("POST", { ...WANT, do: "plan" })).status, 200);
+  assert.deepEqual(fine.asked.filter((a) => a.includes(" none ")), []);
+});
+
+test("one with GitHub of their own is never retried with no token: their own token's refusal stands", async () => {
+  const g = casesGitHub("public-org/history");
+  const { ask } = setUp({ env: { LINES_CASES_REPO: "public-org/history" }, kit: g.kit as never });
+  assert.notEqual((await ask("POST", { ...WANT, do: "plan" })).status, 200);
+  assert.deepEqual(g.asked.filter((a) => a.includes(" none ")), []);
 });

@@ -12,8 +12,10 @@
 // It imports nothing that is not node's own.
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 
-import { appJwt, appKeyOf, seal, unseal } from "../app-token.ts";
-import { answer, bodyOf, no, type Route } from "../hosted.ts";
+import config from "../../../../config/owner.json" with { type: "json" };
+
+import { appJwt, appKeyOf, installationToken, seal, unseal } from "../app-token.ts";
+import { answer, bodyOf, no, type Route, type Rules } from "../hosted.ts";
 import { loadSettings, saveFirst, saveSetting, type Saved, secretIsMade, type SettingsPool } from "../settings.ts";
 import { account, addressOf, AT, atHome, codeCounted, type Env, fromAnother, fromHere, kept, keeps, type Outside, waysOn } from "../sign-in.ts";
 import { manifestFor } from "./manifest.ts";
@@ -42,11 +44,13 @@ export type SetupKit = {
   readonly send: typeof fetch;
   /** The runs lane's prefilled Slack app link, for this Lines' own address. */
   readonly slackLink?: ((address: string) => string) | undefined;
+  /** packages/rules, as hostedRoutes is handed it: the rules repo's reads and writes, and what lines init writes there. */
+  readonly rules?: Pick<Rules, "githubRepo" | "ownerChange"> | undefined;
   readonly now?: () => number;
 };
 
 const WORDS = {
-  locked: "This Lines is set up. Its owner signs in, and goes on from Rules.",
+  locked: "This Lines already has its owner.",
   noCode: "This Lines has no setup code. Its owner sets LINES_SETUP_CODE on Vercel, with the project's other variables.",
   wrongCode: "That is not this Lines' setup code. Check it, and try again.",
   tooMany: "That is 5 tries in 10 minutes from this network. Wait a while, and try again.",
@@ -72,7 +76,18 @@ export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
   const { pool, base, send, now = Date.now } = kit;
   const env = () => outside.env;
   const secret = () => env()["BETTER_AUTH_SECRET"] ?? "";
-  const locked = () => Boolean(env()["LINES_OWNER_ACCOUNT"]);
+  /**
+   * Closed for good, by the orchestrator's call, Dec 16, way (b), so a copy that keeps its variables never moves to this page, Nate's
+   * own among them: no setup code, or an owner named another way, by config/owner.json or LINES_ADMINS. Then every route here answers
+   * only the locked line, the owner too.
+   */
+  const closed = () => {
+    const e = env();
+    const named = (outside.owner === undefined ? config.github : outside.owner) || (outside.ownerLines === undefined ? (config as { lines?: unknown }).lines : outside.ownerLines);
+    return !e["LINES_SETUP_CODE"] || Boolean(named) || Boolean((e["LINES_ADMINS"] ?? "").trim());
+  };
+  /** Claimed from this page, or set as LINES_OWNER_ACCOUNT: locked to everyone but that owner, who finishes the steps. */
+  const locked = () => closed() || Boolean(env()["LINES_OWNER_ACCOUNT"]);
   const isOpen = (request: Request): boolean => {
     const [until, m] = (kept(request.headers, OPEN) ?? "").split(".");
     return Boolean(until && m && Number(until) > now() / 1000 && same(m, mark(secret(), `setup:${until}`)));
@@ -95,6 +110,8 @@ export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
     } catch {
       return no(503, WORDS.noDatabase);
     }
+    // Closed for good: the locked line, and nothing else, to anyone.
+    if (closed()) return need === "any" ? answer(200, { locked: true, needsCode: false }) : no(403, WORDS.locked);
     const signedIn = await account(request, outside);
     const who: Who = { open: isOpen(request), owner: signedIn?.role === "owner", signedIn };
     if (need === "owner" && !who.owner) return no(locked() ? 403 : 401, WORDS.ownerOnly);
@@ -208,6 +225,28 @@ export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
     return typeof row?.["sealed"] === "string" ? unseal(secret(), row["sealed"]) : null;
   };
 
+  /**
+   * Writes into the rules repo what lines init writes, by packages/rules' own ownerChange, in one commit by Lines' App: the owner's
+   * config/owner.json, and the Brief's list when the repo holds it. Null when it is written, or there was nothing to write; else the
+   * answer to give, with nothing kept.
+   */
+  const ownRulesRepo = async (full: string, branch: string): Promise<Response | null> => {
+    const owner = env()["LINES_OWNER_ACCOUNT"];
+    const change = kit.rules?.ownerChange;
+    if (!owner || !change || !kit.rules) return no(409, "This Lines cannot write its owner into the rules repo yet, so nothing was kept.");
+    const [o = "", r = ""] = full.split("/");
+    const token = await installationToken(env(), pool as never, { owner: o, repo: r }, { send }).catch(() => null);
+    if (!token) return no(502, WORDS.github);
+    const repo = kit.rules.githubRepo({ token, owner: o, repo: r, branch, ...(env()["LINES_RULES_VIA"] === "pr" ? { pullRequest: true } : {}) });
+    const { files, at } = await repo.read();
+    // Their GitHub login when they came by GitHub; else their Lines account, which is how their yes is written.
+    const who = owner.startsWith("lines:") ? { github: null, lines: owner } : { github: owner };
+    const got = await change(files, who);
+    if (!got.ok) return got.same ? null : no(409, `${got.why} Nothing was kept.`);
+    await repo.write({ ok: true, files: got.files, message: got.message }, at);
+    return null;
+  };
+
   /** The channels the bot is in, or may see, to pick the Brief's. */
   const channelsOf = async (): Promise<{ id: string; name: string }[] | null> => {
     const token = env()["SLACK_BOT_TOKEN"];
@@ -236,6 +275,10 @@ export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
           const rules = repos.find((x) => x.name === b?.["rules"]);
           const brief = b?.["brief"] === undefined ? rules : repos.find((x) => x.name === b?.["brief"]);
           if (!rules || !brief) return no(400, "Pick a repo the App is installed on. Nothing was kept.");
+          // What lines init does, the page does here, D4: the rules repo names its owner, so their yes counts there. Read first; a
+          // repo that names someone else is refused, and nothing is kept.
+          const owned = await ownRulesRepo(rules.name, rules.branch);
+          if (owned) return owned;
           await saveSetting(pool(), base, "LINES_RULES_REPO", rules.name);
           await saveSetting(pool(), base, "LINES_RULES_BRANCH", rules.branch);
           await saveSetting(pool(), base, "LINES_REPO", brief.name);

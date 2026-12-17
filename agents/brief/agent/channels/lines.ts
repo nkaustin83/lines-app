@@ -1,5 +1,5 @@
 import * as race from "@eve-lines/race";
-import { convert, giveYes, readRuleset } from "@eve-lines/rules";
+import { convert, giveYes, ownerChange, readRuleset } from "@eve-lines/rules";
 import { parseLines, parseRule } from "@eve-lines/shapes";
 import { githubRepo } from "@eve-lines/rules/github";
 import { betterAuth } from "better-auth";
@@ -43,7 +43,7 @@ function auth(): Auth | null {
   return made.auth;
 }
 
-const rules = { convert, giveYes, githubRepo: (place: Parameters<typeof githubRepo>[0]) => githubRepo({ ...place, send: door }) };
+const rules = { convert, giveYes, ownerChange, githubRepo: (place: Parameters<typeof githubRepo>[0]) => githubRepo({ ...place, send: door }) };
 const { casesFor, lineToSign, listModels, parseRaceRun, planRace, runRace } = race;
 const kit = {
   casesFor, lineToSign, listModels, parseRaceRun, planRace, runRace, readRuleset, pool: thePool,

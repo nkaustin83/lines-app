@@ -32,6 +32,26 @@ export function newDecisionId(): string {
  * The store in files: one JSON file for tickets, and one JSONL file each for the call log, the Briefs, and the labeled
  * cases. It is enough for one machine. A deployed agent has PostgresStore, which passes the same tests.
  */
+/** What Windows answers for a moment while another process has the file open, or is replacing it. */
+const BUSY = new Set(["EPERM", "EBUSY", "EACCES"]);
+const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/**
+ * Does a file step again, a few times with a short wait, while Windows says the file is busy, then throws as before. Dec 16:
+ * a tap's "applied" was lost when its rename met another process reading tickets.json, and the label was on while the
+ * ticket said open. A rename is whole, so no one ever reads half a file: only the moment of the swap can be refused.
+ */
+export function whenFree<T>(step: () => T, { tries = 6, waitMs = 25 }: { readonly tries?: number; readonly waitMs?: number } = {}): T {
+  for (let i = 1; ; i++) {
+    try {
+      return step();
+    } catch (error) {
+      if (!BUSY.has((error as NodeJS.ErrnoException).code ?? "") || i >= tries) throw error;
+      pause(waitMs * i);
+    }
+  }
+}
+
 export class TicketStore implements Store {
   readonly #ticketsPath: string;
   readonly #callsPath: string;
@@ -60,7 +80,7 @@ export class TicketStore implements Store {
 
   #read(): Record<string, Ticket> {
     try {
-      return JSON.parse(readFileSync(this.#ticketsPath, "utf8")) as Record<string, Ticket>;
+      return JSON.parse(whenFree(() => readFileSync(this.#ticketsPath, "utf8"))) as Record<string, Ticket>;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
       throw error;
@@ -70,7 +90,7 @@ export class TicketStore implements Store {
   #write(all: Record<string, Ticket>): void {
     const temp = `${this.#ticketsPath}.${process.pid}.tmp`;
     writeFileSync(temp, JSON.stringify(all, null, 2));
-    renameSync(temp, this.#ticketsPath);
+    whenFree(() => renameSync(temp, this.#ticketsPath));
   }
 
   /** Writes tickets. Each is checked against the frozen shape first, so the store never holds one that breaks it. */

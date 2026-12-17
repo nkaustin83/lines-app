@@ -10,8 +10,9 @@ import { PGlite } from "@electric-sql/pglite";
 import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 import { emailOTP } from "better-auth/plugins";
+import { ownerChange } from "@eve-lines/rules";
 
-import { unseal } from "../app-token.ts";
+import { forgetAppTokens, unseal } from "../app-token.ts";
 import { hostedRoutes } from "../hosted.ts";
 import { madeUpAuth } from "../made-up-auth.mjs";
 import { forgetSettings, loadSettings, settingsEnv, settingsVersion } from "../settings.ts";
@@ -51,6 +52,7 @@ const send = (async (input: string | URL | Request, init: RequestInit = {}) => {
   if (url.startsWith("https://api.github.com/app-manifests/")) return Response.json({ message: "Not Found" }, { status: 404 });
   if (url === "https://api.github.com/app/installations") return Response.json([{ id: 11 }]);
   if (url === "https://api.github.com/app/installations/11/access_tokens") return Response.json({ token: "ghs_setupMadeUp", expires_at: new Date(Date.now() + 3600_000).toISOString() }, { status: 201 });
+  if (url === "https://api.github.com/repos/dana/rules/installation") return Response.json({ id: 11 });
   if (url.startsWith("https://api.github.com/installation/repositories")) return Response.json({ repositories: [{ full_name: "dana/rules", default_branch: "trunk" }, { full_name: "dana/issues", default_branch: "main" }] });
   if (url === "https://slack.com/api/auth.test") return Response.json({ ok: slackOk });
   if (url.startsWith("https://slack.com/api/conversations.list")) return Response.json({ ok: true, channels: [{ id: "C0BRIEF", name: "brief" }, { id: "C0OTHER", name: "random" }] });
@@ -70,6 +72,9 @@ beforeEach(async () => {
   for (const t of ["lines_session", "lines_account", "lines_user", "lines_verification", "lines_rate_limit", "lines_codes", "lines_settings", "lines_app"]) await made.db.query(`delete from "${t}"`);
   forgetSettings();
   await loadSettings(made.pool as never, BASE);
+  repoFiles = {};
+  writes = [];
+  forgetAppTokens();
   builtAt = -1;
   sent = [];
   mail = [];
@@ -82,8 +87,22 @@ beforeEach(async () => {
   }) as typeof fetch;
 });
 
-const outside = { env, auth: authNow, pool: () => made.pool as never, send, base: BASE, slackLink: (address: string) => `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify({ url: address }))}` };
-const routes = () => hostedRoutes({} as never, outside);
+// A stranger's copy: config/owner.json names no one, as the public cut writes it.
+const outside = { owner: null as string | null, ownerLines: null as string | null, env, auth: authNow, pool: () => made.pool as never, send, base: BASE, slackLink: (address: string) => `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify({ url: address }))}` };
+/**
+ * The rules repo, made up: what it holds, and each write with the token it came by. lines init's change is packages/rules' own.
+ */
+let repoFiles: Record<string, string> = {};
+let writes: { token: string; files: Record<string, string | null>; message: string }[] = [];
+const rules = {
+  githubRepo: ({ token }: { token: string }) => ({
+    read: async () => ({ files: { ...repoFiles }, at: "a1" }),
+    write: async (r: { files: Record<string, string | null>; message: string }) => (writes.push({ token, files: r.files, message: r.message }), { at: "a2" }),
+  }),
+  // lines init's own change, packages/rules' ownerChange, as the command line makes it.
+  ownerChange,
+};
+const routes = () => hostedRoutes(rules as never, outside);
 const route = (method: string, path: string) => routes().find((r) => r.method === method && r.path === path.split("?")[0])!;
 
 let places = 0;
@@ -162,11 +181,10 @@ test("the code: a wrong one says so, 5 tries from one network, the right one ope
   assert.equal((await d.press({ do: "manifest" })).status, 401);
 });
 
-test("with no setup code on Vercel, the code opens nothing, and says what to set", async () => {
+test("with no setup code on Vercel, the code opens nothing, and says only that this Lines has its owner (way (b))", async () => {
   const o = { ...outside, env: settingsEnv({ ...BASE, LINES_SETUP_CODE: undefined }) };
   const r = await hostedRoutes({} as never, o).find((x) => x.method === "POST" && x.path === SETUP)!.handler(browser().ask(SETUP, { method: "POST", body: JSON.stringify({ do: "code", code: "" }) }));
-  assert.equal(r.status, 404);
-  assert.match(((await r.json()) as { why: string }).why, /LINES_SETUP_CODE/);
+  assert.deepEqual([r.status, await r.json()], [403, { why: "This Lines already has its owner." }]);
 });
 
 test("the App, by manifest from the page: back to the page's own address, its keys and private key sealed, and no redeploy", async () => {
@@ -327,4 +345,103 @@ test("the owner's lists are not read from another site's page", async () => {
     const r = await route("GET", path).handler(b.ask(path, { headers: { "sec-fetch-site": "cross-site" } }));
     assert.equal(r.status, 403, path);
   }
+});
+
+// Closed for good, by the orchestrator's call, Dec 16, way (b): a copy that keeps its variables, Nate's own among them, never moves
+// to this page. With no setup code, or an owner named another way, every route answers only the locked line, the owner too.
+
+/** Every setup route, as a visitor, and as one holding a cookie made up for a code that is not there. */
+const everyRoute = async (o: typeof outside) => {
+  const rs = hostedRoutes({} as never, o);
+  const at = (m: string, p: string) => rs.find((r) => r.method === m && r.path === p)!;
+  const b = browser();
+  const said: { what: string; status: number; body: unknown }[] = [];
+  for (const [m, p, body] of [["GET", SETUP], ["POST", SETUP, { do: "code", code: "made-up setup code" }], ["POST", SETUP, { do: "manifest" }], ["POST", SETUP, { do: "claim" }], ["POST", SETUP, { do: "repo" }], ["POST", SETUP, { do: "slack" }], ["GET", SETUP_ROUTES.made], ["GET", SETUP_ROUTES.repos], ["GET", SETUP_ROUTES.channels]] as [string, string, unknown?][]) {
+    const r = await at(m, p).handler(b.ask(p, m === "POST" ? { method: m, body: JSON.stringify(body), headers: { "content-type": "application/json" } } : {}));
+    said.push({ what: `${m} ${p} ${JSON.stringify(body ?? "")}`, status: r.status, body: await r.json().catch(() => null) });
+  }
+  return said;
+};
+const LOCKED = (said: Awaited<ReturnType<typeof everyRoute>>) => {
+  for (const s of said) {
+    if (s.what.startsWith(`GET ${SETUP} `)) assert.deepEqual([s.status, s.body], [200, { locked: true, needsCode: false }], s.what);
+    else assert.deepEqual([s.status, s.body], [403, { why: "This Lines already has its owner." }], s.what);
+  }
+  assert.deepEqual(sent, []);
+};
+
+test("with no setup code, there is no setup: every route says only that this Lines has its owner", async () => {
+  LOCKED(await everyRoute({ ...outside, env: settingsEnv({ ...BASE, LINES_SETUP_CODE: undefined }) }));
+  LOCKED(await everyRoute({ ...outside, env: settingsEnv({ ...BASE, LINES_SETUP_CODE: "" }) }));
+});
+
+test("an owner named in config/owner.json, by handle or by Lines account, closes it for good", async () => {
+  LOCKED(await everyRoute({ ...outside, owner: "nkaustin83" }));
+  LOCKED(await everyRoute({ ...outside, ownerLines: "lines:Xk3v9QmT2pLr8sWb1nYc4dHf6gJa0eZu Nate" }));
+});
+
+test("LINES_ADMINS set, as on a copy that keeps its variables, closes it for good; set to nothing, it does not", async () => {
+  LOCKED(await everyRoute({ ...outside, env: settingsEnv({ ...BASE, LINES_ADMINS: "nkaustin83:123" }) }));
+  const open = await everyRoute({ ...outside, env: settingsEnv({ ...BASE, LINES_ADMINS: "  " }) });
+  assert.deepEqual(open[0]!.body, { locked: false, needsCode: true });
+});
+
+test("the copy's own owner, signed in, is answered only the locked line too, when it is closed another way", async () => {
+  // Nate's copy: his login in LINES_ADMINS and in owner.json, no setup code. Signed in, he is the owner, and the page still says only that.
+  const b = browser();
+  await b.signUp("dana@example.com", "Dana");
+  const [row] = (await made.db.query(`select "id" from "lines_user"`)).rows as { id: string }[];
+  const o = { ...outside, ownerLines: `lines:${row!.id} Dana`, env: settingsEnv({ ...BASE, LINES_SETUP_CODE: undefined, LINES_ADMINS: "dana@example.com" }) };
+  const rs = hostedRoutes({} as never, o);
+  // She is the owner, in Rules.
+  const who = await (await rs.find((x) => x.path === ROUTES.who)!.handler(b.ask(ROUTES.who))).json();
+  assert.equal((who as { role: string }).role, "owner");
+  for (const p of [SETUP, SETUP_ROUTES.repos]) {
+    const r = await rs.find((x) => x.method === "GET" && x.path === p)!.handler(b.ask(p));
+    assert.deepEqual(await r.json(), p === SETUP ? { locked: true, needsCode: false } : { why: "This Lines already has its owner." });
+  }
+});
+
+test("an owner kept as LINES_OWNER_ACCOUNT on Vercel locks it as one kept by the page does", async () => {
+  const said = await everyRoute({ ...outside, env: settingsEnv({ ...BASE, LINES_OWNER_ACCOUNT: "lines:Xk3v9QmT2pLr8sWb1nYc4dHf6gJa0eZu Nate" }) });
+  assert.deepEqual(said[0]!.body, { locked: true, needsCode: false });
+  assert.equal(said[1]!.status, 410);
+});
+
+// D4: the page does to the rules repo what lines init does, by packages/rules' own ownerChange, in one commit by Lines' App.
+
+test("keeping the rules repo writes lines init's change there, in one commit by the App, naming the owner as their yes is written", async () => {
+  const b = await anOwner();
+  const [row] = (await made.db.query(`select "id" from "lines_user"`)).rows as { id: string }[];
+  assert.equal((await b.press({ do: "repo", rules: "dana/rules", brief: "dana/issues" })).status, 200);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0]!.token, "ghs_setupMadeUp");
+  const written = JSON.parse(String(writes[0]!.files["config/owner.json"])) as { github: unknown; lines: unknown };
+  assert.deepEqual([written.github, written.lines], [null, `lines:${row!.id} Dana`]);
+  assert.equal(writes[0]!.message, `lines:${row!.id} Dana owns this copy`);
+  assert.doesNotMatch(JSON.stringify(writes), /dana@example\.com/);
+  assert.equal(env["LINES_RULES_REPO"], "dana/rules");
+});
+
+test("a rules repo that names this owner already is written nothing; one that names someone else is refused, and nothing is kept", async () => {
+  const b = await anOwner();
+  const [row] = (await made.db.query(`select "id" from "lines_user"`)).rows as { id: string }[];
+  repoFiles["config/owner.json"] = JSON.stringify({ github: null, lines: `lines:${row!.id} Dana` });
+  assert.equal((await b.press({ do: "repo", rules: "dana/rules" })).status, 200);
+  assert.equal(writes.length, 0);
+  await made.db.query(`delete from "lines_settings" where "name" in ('LINES_RULES_REPO', 'LINES_RULES_BRANCH', 'LINES_REPO')`);
+  await loadSettings(made.pool as never, BASE, { fresh: true });
+  repoFiles["config/owner.json"] = JSON.stringify({ github: "nkaustin83" });
+  const r = await b.press({ do: "repo", rules: "dana/rules" });
+  assert.equal(r.status, 409);
+  assert.match(String(r.json["why"]), /This copy is nkaustin83's\./);
+  assert.match(String(r.json["why"]), /Nothing was kept\.$/);
+  assert.deepEqual([writes.length, env["LINES_RULES_REPO"]], [0, undefined]);
+});
+
+test("with no ownerChange to hand, the repo step keeps nothing, and says why", async () => {
+  const b = await anOwner();
+  const r = await hostedRoutes({ githubRepo: rules.githubRepo } as never, outside).find((x) => x.method === "POST" && x.path === SETUP)!.handler(b.ask(SETUP, { method: "POST", body: JSON.stringify({ do: "repo", rules: "dana/rules" }), headers: { "content-type": "application/json" } }));
+  assert.equal(r.status, 409);
+  assert.equal(env["LINES_RULES_REPO"], undefined);
 });

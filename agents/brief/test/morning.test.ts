@@ -126,7 +126,7 @@ test("a GitHub that does not answer changes nothing, and the one who tapped is t
   const said: any[] = [];
   await answerTap({ actionId: "lines:apply:0", value: add.value, messageTs: "1.2", userId: "U0NATE", principalId: "slack:T0LINES:U0NATE" }, { channelId: "C0", request: async (op, body) => (said.push([op, body]), { ok: true }) });
   assert.equal(ticketStore().get(add.value)?.state, "open", "the ticket still waits");
-  assert.match(said.find(([op]) => op === "chat.postEphemeral")[1].text, /nothing changed/);
+  assert.match(said.find(([op]) => op === "chat.postEphemeral")[1].text, /^That did not finish\. Tap again to finish it\.$/);
   // The card is still there to tap, though its title could not be read.
   assert.ok(JSON.stringify(said.find(([op]) => op === "chat.update")[1].blocks).includes(add.value));
 });

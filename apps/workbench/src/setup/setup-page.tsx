@@ -200,7 +200,7 @@ function ReposStep({ s, door, again }: { s: Full; door: SetupDoor; again: () => 
       ) : null}
       {!done ? (
         <>
-          <Words>Install the App on the repo whose issues the Brief reads, and on the one your rules are in. They can be the same repo. Then list them here, and pick.</Words>
+          <Words>Install the App on the repo whose issues the Brief reads, and on the one your rules are in. They can be the same repo. Then list them here, and pick. Keeping them writes config/owner.json into the rules repo, naming you, in one commit by Lines&apos; App, as lines init does: only your yes counts there.</Words>
           {s.app?.installUrl ? (
             <div>
               <a className="text-sm underline" href={s.app.installUrl}>
@@ -327,11 +327,8 @@ export function SetupPage({ door, go, trouble }: { door: SetupDoor; go: SetupGo;
   if (!isFull(s)) {
     if (s.locked)
       return (
-        <Alone title="This Lines is set up">
-          <Words>Its owner signs in, and goes on from Rules.</Words>
-          <Buttons>
-            <Button onClick={() => go.to("/admin.html")}>Sign in</Button>
-          </Buttons>
+        <Alone title="This Lines already has its owner">
+          <span data-locked="" />
         </Alone>
       );
     return (

@@ -270,3 +270,17 @@ test("planted: with the database down, nothing is applied and nothing looks done
   assert.equal(effects, 0, "a label goes on nothing it cannot read");
   await assert.rejects(decide({ job, subject: "made-up/sandbox#7", state: "x", model: null, line, store: new PostgresStore(down) }), /down/);
 });
+
+test("planted, Dec 16: a step Windows calls busy is done again, and one that stays busy still throws", async () => {
+  const { whenFree } = await import("../src/tickets.ts");
+  const busy = (code: string) => Object.assign(new Error(code), { code });
+  let n = 0;
+  assert.equal(whenFree(() => (++n <= 2 ? (() => { throw busy("EPERM"); })() : "done"), { waitMs: 1 }), "done", "it fails twice, then works");
+  assert.equal(n, 3);
+  let m = 0;
+  assert.throws(() => whenFree(() => { m++; throw busy("EBUSY"); }, { tries: 4, waitMs: 1 }), /EBUSY/, "always busy: it throws as before");
+  assert.equal(m, 4, "and only after every try");
+  let k = 0;
+  assert.throws(() => whenFree(() => { k++; throw busy("ENOENT"); }, { waitMs: 1 }), /ENOENT/);
+  assert.equal(k, 1, "a missing file is not busy: it throws at once");
+});

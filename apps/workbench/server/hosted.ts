@@ -24,6 +24,11 @@ export type Rules = {
     read(): Promise<{ files: Texts; at: string }>;
     write(result: Result & { ok: true }, at: string): Promise<{ at: string; url?: string }>;
   };
+  /**
+   * What lines init does to a rules repo, as packages/rules writes it, so the setup page and the command line cannot drift: the
+   * owner's config/owner.json, and the Brief's list when the repo holds it. Phase D, D4. Optional until packages/rules has it.
+   */
+  ownerChange?(files: Texts, owner: { github: string | null; lines?: string }): Promise<{ ok: true; files: Record<string, string>; message: string } | { ok: false; why: string; same?: true }>;
 };
 export type Route = { readonly method: "GET" | "POST"; readonly path: string; readonly handler: (request: Request) => Promise<Response> };
 
@@ -112,7 +117,7 @@ export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number
   const base = given.pool ?? given.race?.pool;
   const rulesAt = repoOf(env);
   // One with no GitHub writes through Lines' own GitHub App, where the owner kept its key: C6. Never by another person's token.
-  const outside = { ...given, ...(base && rulesAt ? { appToken: () => appToken(env, base as () => AppPool, rulesAt, given.send ? { send: given.send } : {}) } : {}) };
+  const outside = { ...given, ...(!given.appToken && base && rulesAt ? { appToken: () => appToken(env, base as () => AppPool, rulesAt, given.send ? { send: given.send } : {}) } : {}) };
   const { at, trouble } = repoDoor(rules, env);
 
   const read = admin(async (_request, a) => {
@@ -166,7 +171,7 @@ export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number
     ...(pool ? draftRoutes(pool, outside) : []),
     ...(pool ? appKeyRoutes(pool as () => AppPool, outside) : []),
     // The setup page, Phase D: only where there is a database to keep what it sets.
-    ...(pool ? setupRoutes(outside, { pool: pool as () => SettingsPool, base: given.base ?? env, send: given.send ?? fetch, slackLink: given.slackLink }) : []),
+    ...(pool ? setupRoutes(outside, { pool: pool as () => SettingsPool, base: given.base ?? env, send: given.send ?? fetch, slackLink: given.slackLink, rules }) : []),
     ...(outside.race ? raceRoutes(outside.race, rules, { ...outside, now }) : []),
   ];
 }

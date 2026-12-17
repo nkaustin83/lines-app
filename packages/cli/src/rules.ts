@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 
 import { lineToSign, MOCK_MODEL, pickModel } from "@eve-lines/race";
-import { briefRuleIds, briefRulesSource, GENERATED, giveYes, readRuleset, saveDraft, type Ask, type Files, type Ruleset, type RuleState } from "@eve-lines/rules";
+import { briefRuleIds, briefRulesSource, GENERATED, giveYes, ownerChange, readRuleset, saveDraft, type Ask, type Files, type Ruleset, type RuleState } from "@eve-lines/rules";
 import { diskRepo } from "@eve-lines/rules/disk";
 import { parseOwner } from "@eve-lines/shapes";
 
@@ -92,14 +92,20 @@ export async function init(io: Io, flags: Flags): Promise<number> {
     }
     throw new Stop(handle === "" ? "Nothing was done." : `${handle} is not a GitHub handle.`);
   })();
-  if (set.owner !== null && set.owner.toLowerCase() !== owner.toLowerCase()) {
+  // The one change to owner.json, the setup page's too: packages/rules' ownerChange, so the two paths never drift.
+  let change = await ownerChange(files, { github: owner });
+  if (!change.ok && change.same !== true && set.owner !== null) {
     io.say(`This copy is ${set.owner}'s. Every rule they accepted turns back into a draft, and every line they signed closes.`);
     if ((await io.ask(`Type ${owner} to make it yours:`))?.trim().toLowerCase() !== owner.toLowerCase()) throw new Stop("Nothing was done.");
+    change = await ownerChange(files, { github: owner }, { replace: true });
   }
-  const next = { ...files, "config/owner.json": `${JSON.stringify({ about: "The one person whose yes counts here, by GitHub handle.", github: owner }, null, 2)}\n` };
-  const change: Record<string, string> = { "config/owner.json": next["config/owner.json"] };
-  if (files[GENERATED] !== undefined) change[GENERATED] = await briefRulesSource(next);
-  await repo.write({ files: change, message: `${owner} owns this copy` }, at);
+  if (!change.ok && change.same === true) {
+    io.say(`${owner} owns this copy already. Nothing was changed.`);
+    return 0;
+  }
+  if (!change.ok) throw new Stop(change.why);
+  const next = { ...files, ...change.files };
+  await repo.write({ files: change.files, message: change.message }, at);
   io.say(`${owner} owns this copy. Only their yes counts.`);
   const theirs = (await readRuleset(next)).rules.filter((r) => r.acceptedBySomeoneElse !== null);
   if (theirs.length) io.say(`It comes with ${theirs.length} rules someone else accepted: ${theirs.map((r) => r.id).join(", ")}. To you each is a draft. Accept the ones you want, and delete the rest.`);

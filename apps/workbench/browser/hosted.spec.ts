@@ -187,6 +187,30 @@ test("the owner signs in, writes a rule, converts it, and it is a commit in thei
   await expect(row(page, "stale")).toContainText("Accepted");
 });
 
+// The runs lane's D8 walk, with C12, asked it: on a stranger's copy, the rules that came with it were accepted by someone else, so to
+// its owner each is a draft. One Convert accepts it, its folder as it is.
+test("a rule someone else accepted is a draft to this owner, and one Convert accepts it, its folder as it was", async ({ page }) => {
+  const files: Record<string, string> = { "rules/lists.json": text("rules/lists.json"), "config/owner.json": text("config/owner.json") };
+  for (const id of ["area", "has-proof", "priority", "type"]) for (const f of ["rule.json", "labels.json"]) files[`rules/${id}/${f}`] = text(`rules/${id}/${f}`);
+  files["rules/type/rule.json"] = `${JSON.stringify({ ...JSON.parse(files["rules/type/rule.json"]!), acceptedBy: "someone-else" }, null, 2)}\n`;
+  Object.assign(files, await yesesFor(...["area", "has-proof", "priority"].map((id) => text(`rules/${id}/rule.json`))));
+  gitHub = standInGitHub(files, { token: TOKEN, owner, repo: "lines" });
+  await signIn(page);
+  await inRules(page);
+  await expect(row(page, "type")).not.toContainText("Accepted");
+  await expect(row(page, "type").getByRole("button", { name: "Race", exact: true })).toHaveCount(0);
+  await row(page, "type").getByRole("button", { name: "Convert", exact: true }).click();
+  await expect(row(page, "type")).toContainText("Accepted");
+  const rule = JSON.parse(file("rules/type/rule.json")) as Record<string, unknown>;
+  const before = JSON.parse(text("rules/type/rule.json")) as Record<string, unknown>;
+  expect(rule["acceptedBy"]).toBe(owner);
+  // Its words as they were: only who accepted it, and when, changed.
+  expect({ ...rule, acceptedBy: null, acceptedAt: null }).toEqual({ ...before, acceptedBy: null, acceptedAt: null });
+  expect(JSON.parse(file("rules/yeses.json")).yeses.at(-1)).toMatchObject({ kind: "accept", rule: "type", by: owner });
+  // And now it may be raced.
+  await expect(row(page, "type").getByRole("button", { name: "Race", exact: true })).toBeVisible();
+});
+
 test("off and on are commits, and another admin may look and change nothing", async ({ page }) => {
   await signIn(page);
   await inRules(page);
