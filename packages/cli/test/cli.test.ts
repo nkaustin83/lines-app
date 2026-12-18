@@ -240,6 +240,49 @@ test("a race needs an accepted rule, cases, models, a cap, and a key, and calls 
   assert.equal(existsSync(join(c.root, "cases/race")) && readdirSync(join(c.root, "cases/race")).length > 0, false);
 });
 
+test("an exception: only the owner's typed press, only for a model that keeps, and private cases still refuse it", async () => {
+  const c = owned(draft("size"));
+  await c.lines("accept size", ["size"]);
+  c.put("cases/mine.json", made(300));
+  c.put("cases/theirs.json", made(300, "private"));
+  const send: typeof fetch = async () => Response.json({ data: [{ id: "a/cheap", type: "evaluation", pricing: { input: "0.0000001" }, zdr: "all" }, { id: "a/keeper", type: "evaluation", pricing: { input: "0.0000001" }, zdr: "none" }] });
+  const live = { env: { LINES_DECISION_MODEL: "" }, send };
+  const file = join(c.root, "rules/size/exceptions.json");
+  const race = async (cases: string) => (await c.lines(`race size --cases ${cases} --models a/keeper`, [], live)).said;
+
+  assert.match(await race("mine"), /keeps what it is sent\. It runs only by an exception you make for this rule[^\n]*lines except <rule> --model a\/keeper/);
+  // Planted: an exception written by hand, by someone else, lets nothing race.
+  c.put("rules/size/exceptions.json", json({ kind: "lines-exceptions", version: 1, rule: "size", about: "Made up.", exceptions: [{ model: "a/keeper", by: "someone-else", at: "2026-12-10T12:00:00-08:00" }] }));
+  assert.match(await race("mine"), /keeps what it is sent/);
+  rmSync(file);
+
+  const press = (model: string, typed: (string | null)[], more: { person?: boolean } = {}) => c.lines(`except size --model ${model}`, typed, { ...live, ...more });
+  let r = await c.lines("except size", ["size"], live);
+  assert.match(r.said, /Say which model/);
+  r = await press("a/cheap", ["size"]);
+  assert.equal(r.code, 1);
+  assert.match(r.said, /keeps nothing it is sent, so it needs no exception/);
+  assert.match((await press("a/nope", ["size"])).said, /lists no decision model a\/nope/);
+  r = await press("a/keeper", ["size"], { person: false });
+  assert.match(r.said, /nothing piped in gives one/);
+  for (const typed of [[], [null], ["yes"], ["siz"]]) assert.equal((await press("a/keeper", typed)).code, 1);
+  assert.equal(existsSync(file), false, "nothing was written without the owner's typed name");
+
+  r = await press("a/keeper", ["size"]);
+  assert.equal(r.code, 0, r.said);
+  assert.match(r.said, /a\/keeper keeps what it is sent\./, "it says so plainly, before the name is typed");
+  assert.match(r.said, /Never private ones/);
+  assert.match(r.said, /It signs nothing/);
+  const kept = JSON.parse(c.read("rules/size/exceptions.json")).exceptions;
+  assert.deepEqual(kept.map((e: { model: string; by: string }) => [e.model, e.by]), [["a/keeper", "made-up-owner"]]);
+  assert.match(kept[0].at, /^2026-12-1\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$/);
+  assert.equal(existsSync(join(c.root, "rules/size/lines.json")), false, "no line was made");
+  assert.match((await press("a/keeper", ["size"])).said, /has an exception for a\/keeper already/);
+
+  assert.match(await race("mine"), /About 0\.\d+ cents in all\.\nNothing was called/);
+  assert.match(await race("theirs"), /may read only public or made-up cases, and these are private/);
+});
+
 test("cases: a repo's closed issues, and the owner's taps, each kept in cases/, and never a word of one said", async () => {
   const c = owned(draft("size"));
   const send: typeof fetch = async (input, init) => {
@@ -395,7 +438,7 @@ test("what it cannot do, it says in one line, and exits 1; help names every comm
     assert.match(r.said, why, command);
   }
   const help = (await c.lines("")).said;
-  for (const command of ["init", "status", "accept", "sign", "off", "on", "reopen", "delete", "brief", "cases", "race", "setup", "undo", "models", "new"]) assert.match(help, new RegExp(`lines .*${command}`), command);
+  for (const command of ["init", "status", "accept", "sign", "except", "off", "on", "reopen", "delete", "brief", "cases", "race", "setup", "undo", "models", "new"]) assert.match(help, new RegExp(`lines .*${command}`), command);
   assert.doesNotMatch(help, /\bjob/i);
 });
 

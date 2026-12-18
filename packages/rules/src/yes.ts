@@ -76,7 +76,7 @@ async function done(files: Files, change: NewFiles, message: string): Promise<Re
 }
 
 /** Why this line may not be signed, or null. */
-function notSignable(state: RuleState, line: UnsignedLine, given: Given): Result | null {
+function notSignable(state: RuleState, line: UnsignedLine, given: Given, owners: readonly string[]): Result | null {
   const { id, rule, words } = state;
   if (given.typed?.trim().toLowerCase() !== id) return no(`To sign, type the rule's name, ${id}.`);
   if (line.rule !== id) return no(`These lines are ${line.rule}'s, not ${id}'s.`);
@@ -90,7 +90,8 @@ function notSignable(state: RuleState, line: UnsignedLine, given: Given): Result
     const above = line.evidence.aboveFile?.cases ?? 0;
     if (above < MIN_CASES.file) return no(`${above} cases sit above the file line, and it needs ${MIN_CASES.file}.`);
   }
-  if (!line.zeroDataRetention && !isOwner(line.exemptionSignedBy ?? null, given.by)) return no(`${line.model} keeps what it is sent. It runs only by an exception the owner signs.`);
+  // The exception is the owner's in any form they are known by: one made as their Lines account counts when they sign by GitHub.
+  if (!line.zeroDataRetention && !isOwner(line.exemptionSignedBy ?? null, owners)) return no(`${line.model} keeps what it is sent. It runs only by an exception the owner makes: lines except ${line.rule} --model ${line.model}.`);
   // A yes may be timed to the second, and a race to the thousandth, so one given in the second a race ended came after it.
   const at = Math.floor(Date.parse(given.at) / 1000) * 1000 + 999;
   if (Date.parse(line.evidence.measuredAt) > at) return no("These lines were measured after this yes was given.");
@@ -137,7 +138,7 @@ export async function giveYes(files: Files, ask: Ask, given: Given): Promise<Res
       }
       case "sign": {
         if (draft) return no(`${id} is a draft. Accept it before you sign its lines.`);
-        const why = notSignable(state, ask.line, given);
+        const why = notSignable(state, ask.line, given, set.ownerSigners);
         if (why) return why;
         if (state.line && sameLine(state.line, ask.line)) return no(`${id}'s lines are signed already, these ones.`);
         const line: SignedLine = { ...ask.line, signedBy: by, signedAt: new Date(given.at).toISOString() };

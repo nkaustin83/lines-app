@@ -18,10 +18,18 @@ type Plan = { cases: readonly { id: string }[]; byOption: Readonly<Record<string
 type Raced = { models: readonly { id: string }[]; spentUsd: number; stopped: string | null; rows: unknown[] };
 /** One call back, as runRace's onRow tells it: which model, what it picked, the truth, what it cost, and any error. */
 type Row = { model: string; pick: string | null; truth: string; usd?: number | undefined; error?: unknown };
-/** A race as it goes, counted from its rows, for the page to draw. Numbers only: never a case. A failed call is back and never right. */
-type Progress = { calls: number; back: number; spentUsd: number; capUsd: number; models: { id: string; calls: number; back: number; right: number; failed: number; spentUsd: number; dropped: boolean }[] };
-/** How often a race writes its progress while it runs. */
-const PROGRESS_MS = 1000;
+/**
+ * A race as it goes, counted from its rows, for the page to draw. Numbers only: never a case. A failed call is back and never right.
+ * Each write is numbered from 0 (`seq`) and timed by the server's clock (`at`, ms), so the page measures each car's pace between two
+ * reads, and the Work pane, shell Part 3, reads each write as one progress event of the race's run. `from` is when the first was
+ * written, with nothing back: the grid, so a page that came in after it still starts its cars there.
+ */
+type Progress = { calls: number; back: number; spentUsd: number; capUsd: number; seq?: number; at?: number; from?: number; models: { id: string; calls: number; back: number; right: number; failed: number; spentUsd: number; dropped: boolean }[] };
+/**
+ * How often, at most, a race writes its progress while it runs: as calls come back, the first at once. Nate's "now" order of Dec 17,
+ * part 3: "the server writes progress as calls come back, at most every 250 ms".
+ */
+export const PROGRESS_MS = 250;
 type State = { id: string; rule: unknown; state: "draft" | "accepted" | "signed" };
 type Said = { why: string };
 
@@ -214,9 +222,26 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
     // Its progress, written as calls come back, at most once a second, so a page can draw the race and one that left can come back.
     const progress: Progress = { calls: planned.plan.calls, back: 0, spentUsd: 0, capUsd, models: planned.plan.models.map((m) => ({ id: m.id, calls: m.calls, back: 0, right: 0, failed: 0, spentUsd: 0, dropped: false })) };
     let writing: Promise<unknown> = Promise.resolve();
-    let waiting = false;
+    let seq = 0;
+    let wrote = 0;
+    const from = now();
+    let later: ReturnType<typeof setTimeout> | null = null;
+    /** The progress as it is now, numbered and timed: what one write keeps. */
+    const stamped = () => JSON.stringify({ ...progress, seq: seq++, at: seq === 1 ? from : now(), from });
     const write = () => {
-      writing = writing.then(() => query("update lines_races set progress = $2 where id = $1 and ended_at is null", [id, JSON.stringify(progress)])).catch(() => undefined);
+      wrote = now();
+      const kept = stamped();
+      writing = writing.then(() => query("update lines_races set progress = $2 where id = $1 and ended_at is null", [id, kept])).catch(() => undefined);
+    };
+    /** A call came back: write now, or as soon as PROGRESS_MS has passed since the last write. */
+    const soon = () => {
+      if (later) return;
+      const wait = wrote + PROGRESS_MS - now();
+      if (wait <= 0) return write();
+      later = setTimeout(() => {
+        later = null;
+        write();
+      }, wait);
     };
     write();
     const onRow = (row: Row) => {
@@ -232,12 +257,7 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
       const usd = typeof row.usd === "number" && Number.isFinite(row.usd) ? row.usd : 0;
       m.spentUsd += usd;
       progress.spentUsd += usd;
-      if (waiting) return;
-      waiting = true;
-      setTimeout(() => {
-        waiting = false;
-        write();
-      }, PROGRESS_MS);
+      soon();
     };
     let run: Raced | null = null;
     let why: string | null = null;
@@ -248,8 +268,10 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
     } catch {
       why = "It stopped, and Lines does not know why.";
     }
+    if (later) clearTimeout(later);
+    later = null;
     await writing;
-    const [row] = await query("update lines_races set ended_at = now(), why = $2, run = $3, progress = $4 where id = $1 returning *", [id, why, run ? JSON.stringify(run) : null, JSON.stringify(progress)]);
+    const [row] = await query("update lines_races set ended_at = now(), why = $2, run = $3, progress = $4 where id = $1 returning *", [id, why, run ? JSON.stringify(run) : null, stamped()]);
     return row ? answer(200, asRead(row)) : no(503, NO_DATABASE);
   };
 

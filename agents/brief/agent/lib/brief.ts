@@ -41,6 +41,8 @@ export interface BriefOptions {
   readonly shut?: readonly string[];
   /** True when no rule is accepted, so the Brief reads no issue for any. */
   readonly noRules?: boolean;
+  /** What a model call the Gateway refused says, from refused.ts. Its rules asked on their floor. Null or unset when none was. */
+  readonly refused?: string | null;
 }
 
 /**
@@ -273,6 +275,7 @@ export function briefBlocks(repo: string, all: readonly BriefItem[], options: Br
   const head = items.length > 0 ? `${plural(issues, "issue", "issues")}.${put}${needs}` : options.noRules ? NO_RULES : "No new issues.";
 
   const blocks: Block[] = [section(`*Brief for ${escape(repo)}.* ${head}`)];
+  if (options.refused) blocks.push(context(escape(options.refused)));
   const shut = options.shut ?? [];
   if (shut.length > 0) {
     const names = shut.map((rule) => `*${spoken(rule)}*`).join(", ");

@@ -3,12 +3,12 @@
 import { execFileSync } from "node:child_process";
 
 import { lineToSign, MOCK_MODEL, pickModel } from "@eve-lines/race";
-import { briefRuleIds, briefRulesSource, GENERATED, giveYes, ownerChange, readRuleset, saveDraft, type Ask, type Files, type Ruleset, type RuleState } from "@eve-lines/rules";
+import { briefRuleIds, briefRulesSource, GENERATED, giveException, giveYes, ownerChange, readRuleset, saveDraft, type Ask, type Files, type Ruleset, type RuleState } from "@eve-lines/rules";
 import { diskRepo } from "@eve-lines/rules/disk";
 import { parseOwner } from "@eve-lines/shapes";
 
 import { Stop, type Flags, type Io } from "./cli.ts";
-import { latestRun } from "./race.ts";
+import { latestRun, modelList } from "./race.ts";
 
 /** A time with this machine's offset, as a yes is kept. */
 export function localTime(d: Date): string {
@@ -228,6 +228,33 @@ export async function sign(io: Io, flags: Flags, id: string): Promise<number> {
   if (!line.zeroDataRetention) io.say(`  ${model} keeps what it is sent. Every issue it reads stays with whoever runs it.`);
   if (state.off) io.say(`  ${id} is off, so nothing runs it until you turn it on.`);
   const done = await give(await typed(io, id, "sign these lines"));
+  if (!done.ok) throw new Stop(done.why);
+  await put(io, flags, id, done.files, done.message, at);
+  return 0;
+}
+
+/**
+ * The owner lets a model that keeps what it is sent race this rule, on cases marked public or made up. It runs nothing and
+ * signs nothing: it is kept in rules/<id>/exceptions.json, and a race reads it there. The orchestrator's call
+ * dec17-f1-exception, Dec 17. The web press comes later.
+ */
+export async function except(io: Io, flags: Flags, id: string): Promise<number> {
+  const { files, at, set, owner } = await owned(io);
+  const state = ruleOf(set, id);
+  const wanted = flags.model?.trim();
+  if (!wanted) throw new Stop(`Say which model: lines except ${id} --model <id>. lines models says which keep what they are sent.`);
+  const list = io.env.LINES_DECISION_MODEL === "mock" ? [MOCK_MODEL] : await modelList(io);
+  const model = list.find((m) => m.id === wanted);
+  if (!model) throw new Stop(`The gateway lists no decision model ${wanted}. lines models says what it does.`);
+  const give = (name: string) => giveException(files, { rule: id, model: model.id, keeps: model.zeroDataRetention === "none" }, { by: owner, at: localTime(io.now()), typed: name });
+  // Said before the owner types anything, so no one types an exception that cannot be made.
+  const could = await give(id);
+  if (!could.ok) throw new Stop(could.why);
+  io.say(`${model.id} keeps what it is sent. Every case a race sends it stays with whoever runs it.`);
+  io.say(`With this exception, a race of ${id} may send it cases marked public or made up. Never private ones: a race on private cases still refuses it.`);
+  io.say(`It signs nothing. A line it proposes is yours to sign, as any other: lines sign ${id}.`);
+  if (state.state === "draft") io.say(`${id} is a draft, so nothing races it until you accept it.`);
+  const done = await give(await typed(io, id, `let ${model.id} race it`));
   if (!done.ok) throw new Stop(done.why);
   await put(io, flags, id, done.files, done.message, at);
   return 0;

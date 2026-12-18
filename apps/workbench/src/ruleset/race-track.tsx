@@ -3,21 +3,27 @@
 // cars/F1 type of thing that fits Lines aesthetic)." Planning's leans, 1A and 2A: a thin line with a sweep while the cost is read,
 // and, for the race, lights out, a lane for each model with its car, and a timing tower.
 //
-// A car moves only when its calls have come back: until the first count, the cars sit on the grid. With reduced motion, the line
-// and the cars hold still, and only the words and the numbers change. Black, white, and grey; red only on the lights.
-import { useCallback, useEffect, useState } from "react";
+// A car moves only when its calls have come back: until the first count, the cars sit on the grid. Between two reads of the race,
+// each car moves toward its real count at the pace those reads measured, and never past it, and the tower counts the same way:
+// race-motion.ts, by Nate's "now" order of Dec 17, part 3. With reduced motion, the line and the cars hold still, and only the words
+// and the numbers change. Black, white, and grey; red only on the lights.
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { money } from "./race.ts";
+import { advance, CATCH_UP_MS, countOf, type Motion, onRead, placeOf } from "./race-motion.ts";
 
-/** A race as it goes, as the server keeps it on the race's row. */
-export type RaceProgress = { calls: number; back: number; spentUsd: number; capUsd: number; models: readonly { id: string; calls: number; back: number; right: number; failed: number; spentUsd: number; dropped: boolean }[] };
+/**
+ * A race as it goes, as the server keeps it on the race's row. `seq` numbers each write from 0, `at` is when it was written, and
+ * `from` when the first was, at the grid: by the server's clock, in ms. A row written before they were kept has none of the three.
+ */
+export type RaceProgress = { calls: number; back: number; spentUsd: number; capUsd: number; seq?: number; at?: number; from?: number; models: readonly { id: string; calls: number; back: number; right: number; failed: number; spentUsd: number; dropped: boolean }[] };
 
 /** The race surface's own motion, and its stillness when a person asks for less. */
 export const RACE_CSS = `
 @keyframes lines-sweep { from { transform: translateX(-100%); } to { transform: translateX(500%); } }
 .lines-sweep { animation: lines-sweep 1.6s linear infinite; }
-.lines-car { transition: left 0.8s ease; }
-@media (prefers-reduced-motion: reduce) { .lines-sweep { animation: none; } .lines-car { transition: none; } }
+.lines-car { will-change: left; }
+@media (prefers-reduced-motion: reduce) { .lines-sweep { animation: none; } }
 `;
 
 const NUM = { fontFamily: "var(--wx-font-num)" };
@@ -94,6 +100,48 @@ function Car({ filled }: { filled: boolean }) {
 
 const CHEQUER = "repeating-conic-gradient(var(--wx-text) 0 25%, var(--wx-bg) 0 50%) 0 0 / 4px 4px";
 
+/**
+ * Each car's shown count, moved frame by frame between reads: race-motion.ts. A track that began on the grid starts its cars there;
+ * one first drawn in the middle of a race, as on a page come back to, shows them where they are. Still, the real counts, as they are.
+ */
+function useShown(progress: RaceProgress | null, still: boolean): ReadonlyMap<string, number> {
+  const fromGrid = useRef(progress === null);
+  const motions = useRef(new Map<string, Motion>());
+  const [shown, setShown] = useState<ReadonlyMap<string, number>>(() => new Map(progress?.models.map((m) => [m.id, m.back]) ?? []));
+  const draw = () => setShown(new Map([...motions.current].map(([id, m]) => [id, m.shown])));
+  useLayoutEffect(() => {
+    if (!progress) return;
+    const at = progress.at ?? Date.now();
+    for (const m of progress.models) {
+      let was = motions.current.get(m.id);
+      if (!was && fromGrid.current) was = onRead(undefined, { at: progress.from ?? at - CATCH_UP_MS, back: 0 });
+      const now = onRead(was, { at, back: m.back });
+      motions.current.set(m.id, still ? { ...now, shown: now.real } : now);
+    }
+    draw();
+  }, [progress, still]);
+  useEffect(() => {
+    if (!progress || still || typeof requestAnimationFrame !== "function") return;
+    let last: number | null = null;
+    let frame = 0;
+    const tick = (t: number) => {
+      const ms = last === null ? 0 : t - last;
+      last = t;
+      let moving = false;
+      for (const [id, m] of motions.current) {
+        const next = advance(m, ms);
+        motions.current.set(id, next);
+        if (next.shown < next.real) moving = true;
+      }
+      draw();
+      if (moving) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [progress, still]);
+  return shown;
+}
+
 /** P1, P2, by right so far, then by calls back. A model out of the race comes last. */
 const order = (models: RaceProgress["models"]) => [...models].sort((a, b) => Number(a.dropped) - Number(b.dropped) || b.right - a.right || b.back - a.back);
 
@@ -104,6 +152,8 @@ export function RaceTrack({ progress, planned, lights, finished, stopped }: { pr
   const [ran, setRan] = useState<number | null>(null);
   const lightsOut = useCallback((lit: number) => (setRan(lit), setOut(true)), []);
   const now = progress ?? planned;
+  const shown = useShown(progress, finished || stillWanted());
+  const seen = (m: RaceProgress["models"][number]) => (finished ? m.back : Math.min(m.back, shown.get(m.id) ?? m.back));
   const ranked = order(now.models);
   const leader = ranked[0] && ranked[0].back > 0 && !ranked[0].dropped ? ranked[0].id : null;
   return (
@@ -111,7 +161,7 @@ export function RaceTrack({ progress, planned, lights, finished, stopped }: { pr
       {out ? null : <Lights onOut={lightsOut} />}
       <div className="grid gap-2">
         {now.models.map((m) => {
-          const at = m.calls > 0 ? Math.min(1, m.back / m.calls) : 0;
+          const at = placeOf(seen(m), m.calls);
           return (
             <div key={m.id} className="grid gap-0.5">
               <span className="text-xs text-text-2 wrap-anywhere">{m.id}</span>
@@ -141,15 +191,16 @@ export function RaceTrack({ progress, planned, lights, finished, stopped }: { pr
             <tr key={m.id} data-tower-row={m.id} className="border-t" style={{ borderColor: "var(--wx-border)" }}>
               <td className="py-1 pr-2">{m.dropped ? "Out" : `P${i + 1}`}</td>
               <td className="py-1 pr-2 wrap-anywhere" style={{ fontFamily: "var(--wx-font-ui)" }}>{m.id}</td>
-              <td className="py-1 pr-2 text-right">{`${m.back} of ${m.calls}`}</td>
-              <td className="py-1 pr-2 text-right">{m.back - m.failed > 0 ? `${Math.floor((m.right / m.back) * 100)}%` : "none yet"}</td>
+              <td className="py-1 pr-2 text-right">{`${countOf(seen(m))} of ${m.calls}`}</td>
+              {/* Right waits for the count beside it: never a percent beside "0 of 75". */}
+              <td className="py-1 pr-2 text-right">{countOf(seen(m)) > 0 && m.back - m.failed > 0 ? `${Math.floor((m.right / m.back) * 100)}%` : "none yet"}</td>
               <td className="py-1 text-right">{money(m.spentUsd)}</td>
             </tr>
           ))}
         </tbody>
       </table>
       <p role="status" data-race-status="" className="m-0 text-sm">
-        {finished ? `Finished: ${now.back} of ${now.calls} calls came back.${stopped ? ` It stopped before the end: ${stopped}` : ""}` : `Racing: ${now.back} of ${now.calls} calls back. You can leave this page; the race goes on.`}
+        {finished ? `Finished: ${now.back} of ${now.calls} calls came back.${stopped ? ` It stopped before the end: ${stopped}` : ""}` : `Racing: ${now.models.reduce((n, m) => n + countOf(seen(m)), 0)} of ${now.calls} calls back. You can leave this page; the race goes on.`}
       </p>
     </div>
   );

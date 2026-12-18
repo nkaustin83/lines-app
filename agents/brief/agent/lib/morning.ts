@@ -1,6 +1,6 @@
 // The morning's work, with no generative model and no agent turn: read the issues, ask each rule, file what is sure,
 // and draw the Brief.
-import { apply, appMayApply, decide, type BriefCard, type BriefRecord, type Job, type Ticket } from "@eve-lines/lane";
+import { apply, appMayApply, decide, type BriefCard, type BriefRecord, type CallLogEntry, type Job, type Ticket } from "@eve-lines/lane";
 
 import { issuesThatFit, type BriefItem } from "./brief";
 import { dayStarts, underCap } from "./cap";
@@ -9,6 +9,7 @@ import { shutRules, undosCounted } from "./act";
 import { addsLabel, askingFor, jobs, signedLineOf } from "./lane";
 import { labelIssue } from "./label";
 import { gitHubIsOpen } from "./outside";
+import { watching } from "./refused";
 import { spikeIssues, SPIKE_REPO } from "./spike";
 import { theStore } from "./store";
 
@@ -31,9 +32,12 @@ function isLabeled(issue: Issue, job: Job): boolean {
 /** Who files what is sure. */
 const APP = "lines:morning-brief";
 
-/** Reads, asks, and files, and returns the Brief to post. Whoever posts it saves it. */
-export async function morningBrief(now = new Date()): Promise<BriefRecord> {
-  const store = await theStore();
+/**
+ * Reads, asks, and files, and returns the Brief to post. Whoever posts it saves it. `seen` is handed each model call's
+ * log entry, so the Brief can say a call the Gateway refused.
+ */
+export async function morningBrief(now = new Date(), seen: (entry: CallLogEntry) => void = () => {}): Promise<BriefRecord> {
+  const store = watching(await theStore(), seen);
   const source = issuesSource();
 
   // New: no posted Brief has asked some rule about it, and no person has labeled it for that rule.

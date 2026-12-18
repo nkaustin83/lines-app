@@ -333,15 +333,18 @@ export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
           // The owner's Slack identity, by a claim the runs lane's Brief reads, agreed Dec 16: a 6-digit code, kept as the base64url
           // SHA-256 of its digits, for 30 minutes. The owner types @Lines and the code in the Brief's channel, and the Brief keeps
           // who typed it as LINES_OWNER. Three wrong tries end it, and the page makes a new one. With no channel kept yet, the channel
-          // it is typed in becomes the Brief's, C12, breaks 1 and 2: so it needs Slack connected, and no channel first.
+          // it is typed in becomes the Brief's, C12, breaks 1 and 2: so it needs Slack connected, and no channel first. Each press
+          // makes a fresh code and ends the one before, since only the newest hash is kept; the page says when it ends, by `until`,
+          // in the owner's own clock, and offers New code: Nate's order of Dec 17, part 2.
           const e = env();
           if (e["LINES_OWNER"]) return no(409, "The Brief knows its owner in Slack already. Nothing changed.");
           if (!e["SLACK_BOT_TOKEN"] || !e["SLACK_SIGNING_SECRET"]) return no(409, "Keep the Slack app's bot token and signing secret first.");
           const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
           const hash = createHash("sha256").update(code, "ascii").digest("base64url");
-          await saveSetting(pool(), base, "LINES_OWNER_CLAIM", JSON.stringify({ hash, until: new Date(now() + 30 * 60_000).toISOString() }));
+          const until = new Date(now() + 30 * 60_000).toISOString();
+          await saveSetting(pool(), base, "LINES_OWNER_CLAIM", JSON.stringify({ hash, until }));
           const where = channelIdOf(env()["LINES_BRIEF_CHANNEL"]) ? "In your Brief's channel" : "In the channel where the Brief should post";
-          return answer(200, { code, say: `${where}, type @Lines and then this code. It works for 30 minutes.` });
+          return answer(200, { code, until, say: `${where}, type @Lines and then this code.` });
         }
         return no(400, WORDS.notAPress);
       } catch {

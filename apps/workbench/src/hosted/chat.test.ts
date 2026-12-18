@@ -7,6 +7,7 @@ import { EVE_DRAFTED_BY } from "../agent/eve-draft.ts";
 import { emptyRule } from "../drafts/rule-draft.ts";
 import type { RulesDoor } from "../ruleset/rules-door.ts";
 import { noLabels, type RulesetItem } from "../ruleset/ruleset.ts";
+import { ZDR_REFUSED } from "../refused.ts";
 import { CHAT, chatThink, shownInPane, type Turn, turnsToSend } from "./chat.ts";
 
 const none = new AbortController().signal;
@@ -119,6 +120,14 @@ test("a refusal is said as the server says it, a failure says so, and neither is
   for (const bad of [new TypeError("offline"), new Response("<html>", { status: 502 }), Response.json({}, { status: 500 })]) await assert.rejects(ask("hello", bad), /did not answer/);
   await ask("hello", { says: "Hi." });
   assert.deepEqual([sent.at(-1)!.turns.length, did], [1, []]);
+});
+
+test("a model call the Gateway refused is said in words a stranger can act on, never by the error's name: dec17-refused-words", async () => {
+  const { ask } = setUp();
+  const label = ["Gateway", "InternalServerError"].join("") + " 403";
+  const got = await ask("hello", Response.json({ why: `The chat's model did not answer: ${label}.` }, { status: 502 })).catch((e: Error) => e.message);
+  assert.equal(got, `The chat's model did not answer. ${ZDR_REFUSED}`);
+  assert.doesNotMatch(String(got), /Error/);
 });
 
 test("Stop stops it", async () => {

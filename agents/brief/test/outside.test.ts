@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { answerTo, briefChannel, briefRepo, callGitHub, gitHubIsOpen, issueAt, OutsideRefusedError, rulesFetch, slackFetch, whyNotReal, type Env } from "../agent/lib/outside.ts";
+import { ZDR_REFUSED } from "../agent/lib/refused.ts";
 import { answerClaim, codeHash, keepClaim, SAY_OWNER_HERE, SAY_WRONG } from "../agent/lib/slack-in.ts";
 
 const BRIEF_CHANNEL = "C0MADEUP01";
@@ -179,7 +180,9 @@ test("no one's own workspace, person, or repo is named in the code a stranger ru
   // The mount's package names the public copy, lines-app, as its repository and its issues, A5, and export.test holds them: those
   // two links alone, word for word, in those two files.
   const LINES_APP = ["git+https://github.com/nkaustin83/lines-app.git", "https://github.com/nkaustin83/lines-app/issues"];
-  const PUBLIC_LINKS: Record<string, readonly string[]> = { "mount/package.json": LINES_APP, "test/export.test.ts": LINES_APP };
+  // The words for a refused model call send a stranger to the public copy's Money section, dec17-refused-words, and
+  // refused.test holds them: that one sentence alone, whole, in those two files.
+  const PUBLIC_LINKS: Record<string, readonly string[]> = { "mount/package.json": LINES_APP, "test/export.test.ts": LINES_APP, "agent/lib/refused.ts": [ZDR_REFUSED], "test/refused.test.ts": [ZDR_REFUSED] };
   for (const file of files) {
     const text = (PUBLIC_LINKS[file] ?? []).reduce((left, link) => left.split(`"${link}"`).join('""'), readFileSync(new URL(file, brief), "utf8"));
     assert.doesNotMatch(text, /\b[CUT]0[A-Z0-9]{9}\b|lines-sandbox|nkaustin83|builtbyape|timeZone: "/, file);

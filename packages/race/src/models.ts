@@ -40,7 +40,7 @@ export async function listModels(send: typeof fetch = fetch): Promise<RaceModel[
  */
 export function mayRace(model: RaceModel, from: CaseFile["from"], exceptions: readonly string[]): string | null {
   if (model.zeroDataRetention !== "none") return null;
-  if (!exceptions.includes(model.id)) return `${model.id} keeps what it is sent. It runs only by an exception you sign, kept with the rule's lines.`;
+  if (!exceptions.includes(model.id)) return `${model.id} keeps what it is sent. It runs only by an exception you make for this rule, kept with its lines, and only on public or made-up cases. From a terminal: lines except <rule> --model ${model.id}.`;
   if (from === "private") return `${model.id} keeps what it is sent, so it may read only public or made-up cases, and these are private.`;
   return null;
 }

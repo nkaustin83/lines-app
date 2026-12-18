@@ -25,6 +25,17 @@ const SECRET = "a made-up Secret 4 the tests, long enough";
 /** A stranger's copy: no GitHub, no Slack, no LINES_ADMINS; a setup code, and Resend from the Marketplace. */
 const BASE: Env = { BETTER_AUTH_URL: ADDRESS, BETTER_AUTH_SECRET: SECRET, LINES_SETUP_CODE: "made-up setup code", RESEND_API_KEY: "re_madeUpKeyNobodyShouldEverSee", LINES_EMAIL_FROM: "Lines <sign-in@lines.example>" };
 const KEY = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+/**
+ * Whether text holds anything of a PEM key: its header, its kind, or any whole line of its own body. Never a bare run of three letters:
+ * "MII" turns up by chance in sealed text about once in 100 runs, as the ship of 723226a found.
+ */
+const holdsKey = (text: string, key: string): boolean =>
+  text.includes("-----BEGIN") ||
+  text.includes("PRIVATE KEY") ||
+  key
+    .split("\n")
+    .filter((line) => line.length >= 40 && !line.startsWith("-----"))
+    .some((line) => text.includes(line));
 const SQL = readFileSync(new URL("../tables.sql", import.meta.url), "utf8");
 /** A made-up bot token, made at run time: no file of Lines holds a token's shape, so the public cut's scan stays strict. */
 const BOT = ["xoxb", "1234567890", "madeup"].join("-");
@@ -214,7 +225,11 @@ test("the App, by manifest from the page: back to the page's own address, its ke
   assert.deepEqual([back.status, back.location], [302, "/setup.html"]);
   assert.deepEqual([env["LINES_GITHUB_CLIENT_ID"], env["LINES_GITHUB_CLIENT_SECRET"]], ["Iv23setup", "made-up-setup-secret"]);
   const kept = JSON.stringify((await made.db.query(`select * from "lines_settings"`)).rows) + JSON.stringify((await made.db.query(`select * from "lines_app"`)).rows);
-  assert.doesNotMatch(kept, /made-up-setup-secret|Iv23setup|PRIVATE KEY|MII/);
+  assert.doesNotMatch(kept, /made-up-setup-secret|Iv23setup/);
+  assert.equal(holdsKey(kept, KEY), false);
+  // The check itself still catches a key: a real PEM header, and a line of this key's own body.
+  assert.equal(holdsKey(kept + KEY.split("\n")[0], KEY), true);
+  assert.equal(holdsKey(kept + KEY.split("\n")[1], KEY), true);
   const [app] = (await made.db.query(`select "sealed" from "lines_app"`)).rows as { sealed: string }[];
   assert.equal(unseal(SECRET, app!.sealed), KEY.trim());
   assert.deepEqual((await b.state()).json["app"], { slug: "lines-lines-example-k3f9", installUrl: "https://github.com/apps/lines-lines-example-k3f9/installations/new" });
@@ -339,7 +354,9 @@ test("Slack: the prefilled link, the bot token checked and both sealed, no chann
   const claim = await b.press({ do: "slack-owner" });
   assert.equal(claim.status, 200);
   assert.match(String(claim.json["code"]), /^\d{6}$/);
-  assert.equal(claim.json["say"], "In the channel where the Brief should post, type @Lines and then this code. It works for 30 minutes.");
+  assert.equal(claim.json["say"], "In the channel where the Brief should post, type @Lines and then this code.");
+  // When it ends, for the page to say in the owner's own clock: Nate's order of Dec 17, part 2.
+  assert.equal(claim.json["until"], (JSON.parse(env["LINES_OWNER_CLAIM"] ?? "{}") as { until: string }).until);
   assert.ok(!sent.some((s) => s.url.includes("conversations.")), "nothing calls Slack's conversations");
   // A name the old picker kept reads as no channel, and the claim is asked for again; the id the Brief keeps from the claim is the channel.
   await saveSetting(made.pool as never, BASE, "LINES_BRIEF_CHANNEL", "brief");
@@ -352,6 +369,28 @@ test("Slack: the prefilled link, the bot token checked and both sealed, no chann
   const kept = JSON.parse(env["LINES_OWNER_CLAIM"] ?? "{}") as { hash: string; until: string };
   assert.equal(kept.hash, createHash("sha256").update(String(again.json["code"]), "ascii").digest("base64url"));
   assert.ok(Date.parse(kept.until) > Date.now() + 29 * 60_000);
+  assert.equal(again.json["until"], kept.until);
+});
+
+test("New code: a fresh code, good for 30 minutes from the press, ends the one before, and starts its wrong tries again", async () => {
+  const b = await anOwner();
+  assert.equal((await b.press({ do: "slack", token: BOT, secret: "a".repeat(32) })).status, 200);
+  const hashOf = (code: unknown) => createHash("sha256").update(String(code), "ascii").digest("base64url");
+  const first = await b.press({ do: "slack-owner" });
+  // Two wrong tries in Slack, kept by the Brief as it keeps them.
+  const tried = JSON.parse(env["LINES_OWNER_CLAIM"] ?? "{}") as { hash: string; until: string };
+  await saveSetting(made.pool as never, BASE, "LINES_OWNER_CLAIM", JSON.stringify({ ...tried, tries: 2 }));
+  let fresh = await b.press({ do: "slack-owner" });
+  for (let i = 0; i < 5 && fresh.json["code"] === first.json["code"]; i++) fresh = await b.press({ do: "slack-owner" });
+  assert.equal(fresh.status, 200);
+  assert.notEqual(fresh.json["code"], first.json["code"]);
+  const kept = JSON.parse(env["LINES_OWNER_CLAIM"] ?? "{}") as { hash: string; until: string; tries?: number };
+  // Only the newest is kept, so the old code matches nothing, and the new one has all its tries.
+  assert.equal(kept.hash, hashOf(fresh.json["code"]));
+  assert.notEqual(kept.hash, hashOf(first.json["code"]));
+  assert.equal(kept.tries, undefined);
+  assert.equal(fresh.json["until"], kept.until);
+  assert.ok(Date.parse(kept.until) >= Date.parse(String(first.json["until"])));
   // The morning Brief, on and off, from the page.
   assert.deepEqual((await b.state()).json["morning"], { on: false, zone: "UTC" });
   assert.equal((await b.press({ do: "morning", on: "yes" })).status, 400);

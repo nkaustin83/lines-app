@@ -44,7 +44,7 @@ It runs on your own Vercel project, Slack, GitHub repo, and database, with your 
 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fnkaustin83%2Flines-app&root-directory=agents%2Fbrief&project-name=lines&repository-name=lines&env=LINES_SETUP_CODE&envDescription=Make%20up%20a%20code.%20You%20type%20it%20once%20on%20your%20app%27s%20setup%20page.&stores=%5B%7B%22type%22%3A%22integration%22%2C%22integrationSlug%22%3A%22neon%22%2C%22productSlug%22%3A%22neon%22%2C%22protocol%22%3A%22storage%22%7D%5D)
 
-Vercel copies Lines into a new repo of yours, makes its project and a Neon database, and asks for one thing: `LINES_SETUP_CODE`. Make up a code. You type it once, on your app's setup page. If the form shows no root directory, type `agents/brief` there. Lines makes its own tables the first time it runs.
+Vercel copies Lines into a new repo of yours, makes its project and a Neon database, and asks for one thing: `LINES_SETUP_CODE`. Make up a code. You type it once, on your app's setup page. The button sets the project's root directory to `agents/brief`, even when the form does not show it. To check it after the deploy, open your project in Vercel, then Settings, then Build and Deployment, and find Root Directory: it reads `agents/brief`. Lines makes its own tables the first time it runs.
 
 ### 2. Set it up
 
@@ -58,7 +58,11 @@ Open `<your app's address>/setup.html` and type your code. The page goes in five
 
 Every key the page takes is kept sealed in your own database, and never shown again. Lines makes the secret it seals them with the first time it runs, and keeps it in the same database. So a copy of one table gives nothing away, but a copy of the whole database does. To keep the secret apart, set `BETTER_AUTH_SECRET` in Vercel, to 32 or more random characters, before you open the page. One set there always wins. If it ever changes, what was sealed can no longer be read, and you paste those keys again.
 
-**Money.** Every model call goes through your own project's AI Gateway, and Lines asks each one for zero data retention. Vercel allows that only on a paid Pro or Enterprise plan, or on a team that has bought AI Gateway credit. Free credit does not count, and a call that asks without it is refused. So, before your first race or chat, buy AI Gateway credit, any amount, and set a budget on your project, in AI Gateway, under Budgets. A Brief whose rules have no signed lines calls no model.
+#### Money
+
+Every model call goes through your own project's AI Gateway, and Lines asks each one for zero data retention. Vercel allows that only on a paid Pro or Enterprise plan, or on a team that has bought AI Gateway credit. Free credit does not count, and a call that asks without it is refused. So, before your first race or chat, buy AI Gateway credit, any amount, and set a budget on your project, in AI Gateway, under Budgets. A Brief whose rules have no signed lines calls no model.
+
+If your team has bought no AI Gateway credit, you can still race a model that keeps what it is sent, on public or made-up cases only. From your own machine, type `pnpm lines except <rule> --model <id>`, and then the rule's name when it asks. `pnpm lines models` says which models keep what they are sent. The press on the workbench comes later.
 
 #### Or from your own machine
 

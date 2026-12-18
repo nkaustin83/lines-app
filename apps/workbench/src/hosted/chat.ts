@@ -9,6 +9,7 @@ import type { Think } from "@wxbase/seam";
 import { EVE_DRAFTED_BY } from "../agent/eve-draft.ts";
 import { acceptSays } from "../ruleset/dock.ts";
 import { formOf } from "../ruleset/drafts.ts";
+import { inWords } from "../refused.ts";
 import { money } from "../ruleset/race.ts";
 import type { RulesDoor } from "../ruleset/rules-door.ts";
 import { isBlank, type RulesetItem } from "../ruleset/ruleset.ts";
@@ -91,7 +92,8 @@ export function chatThink({ fetch: get, door, mine, shown }: Given): Think {
       if (signal.aborted) throw e;
       return fail(NO_ANSWER);
     }
-    if (!res.ok) return fail(typeof got.why === "string" ? got.why : NO_ANSWER);
+    // A refused model call is said in words, never by the error's name: dec17-refused-words. The Brief says it so; this holds it here too.
+    if (!res.ok) return fail(typeof got.why === "string" ? inWords(got.why) : NO_ANSWER);
     if (typeof got.says !== "string") return null;
 
     const did: string[] = [];

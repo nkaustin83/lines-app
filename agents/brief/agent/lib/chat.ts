@@ -13,6 +13,7 @@ import { parseRule, type Rule } from "@eve-lines/shapes";
 import { z } from "zod";
 
 import { adviceFromAgent, RULE_DRAFT_OUTPUT, ruleFromAgent } from "../../../../apps/workbench/src/agent/eve-draft.ts";
+import { failedWords } from "./refused.ts";
 import { zone, type Env } from "./where.ts";
 
 export const CHAT = "/eve/v1/lines/chat";
@@ -228,7 +229,9 @@ export function chatRoutes<W extends Who>(kit: ChatKit<W>, guard: Guard<W>): Rou
     const says = wordsOf(got.value);
     if (got.error !== null || (says === "" && draft === null)) {
       console.error(`The chat's model did not answer: ${got.error ?? "nothing in its answer"}`);
-      return no(502, FAILED);
+      // A call the Gateway refused, or that no model answered, said in words a person can act on, by the lane's label.
+      // The chat always asks for zero data retention. An answer with nothing in it has no label, and says what it did.
+      return no(502, got.error === null ? FAILED : failedWords(got.error, true));
     }
     const inHand = asked.draft !== null && draft !== null;
     const changes = inHand && (asked.draft!["id"] === draft.id || (got.value as { changes?: unknown }).changes === true);

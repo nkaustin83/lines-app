@@ -2,7 +2,7 @@
 // skips it.
 import { parseArgs } from "node:util";
 
-import { brief, init, newRule, sign, status, yes } from "./rules.ts";
+import { brief, except, init, newRule, sign, status, yes } from "./rules.ts";
 import { cases, models, race } from "./race.ts";
 import { setup } from "./setup.ts";
 
@@ -47,6 +47,8 @@ Its lines
   lines models                    The decision models, what each costs, and which keep what they are sent.
   lines race <rule> --cases <file> --models <id,id>
                                   What a race would cost. Add --go --cap <dollars> to run it.
+  lines except <rule> --model <id>
+                                  Let a model that keeps what it is sent race it, on public or made-up cases only.
   lines sign <rule> [--model <id>]
                                   Sign the lines its last race proposes. Then it files and suggests.
   lines reopen <rule>             Open a file line that shut when you took back too many.
@@ -113,6 +115,8 @@ export async function runCli(argv: readonly string[], io: Io): Promise<number> {
         return await yes(io, flags, command, one());
       case "sign":
         return await sign(io, flags, one());
+      case "except":
+        return await except(io, flags, one());
       case "cases":
         return await cases(io, flags, rest);
       case "models":

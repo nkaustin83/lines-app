@@ -5,9 +5,9 @@ import { basename, isAbsolute, join, relative } from "node:path";
 
 import { PostgresStore, TicketStore, type LabeledCase } from "@eve-lines/lane";
 import { caseFileOf, casesFor, closedIssues, fromTaps, gatewayAsk, gitHubIssue, listModels, MOCK_MODEL, mockAsk, parseRaceRun, planRace, runRace, type CaseFile, type RaceModel, type RaceRun } from "@eve-lines/race";
-import { isOwner, readRuleset, type RuleState, type Ruleset } from "@eve-lines/rules";
+import { exceptionsOf, readRuleset, type RuleState, type Ruleset } from "@eve-lines/rules";
 import { diskRepo } from "@eve-lines/rules/disk";
-import { parseCaseLabels, parseLines } from "@eve-lines/shapes";
+import { parseCaseLabels } from "@eve-lines/shapes";
 
 import { Stop, type Flags, type Io } from "./cli.ts";
 
@@ -118,20 +118,12 @@ export async function models(io: Io): Promise<number> {
   return 0;
 }
 
-async function modelList(io: Io): Promise<RaceModel[]> {
+export async function modelList(io: Io): Promise<RaceModel[]> {
   try {
     return await listModels(io.send);
   } catch (error) {
     throw new Stop((error as Error).message);
   }
-}
-
-/** The models a rule's lines carry the owner's signed exception for: each keeps what it is sent. */
-function exceptionsOf(set: Ruleset, files: Readonly<Record<string, string>>, id: string): Record<string, string> {
-  const text = files[`rules/${id}/lines.json`];
-  if (text === undefined) return {};
-  const { lines, madeUp } = parseLines(JSON.parse(text));
-  return madeUp ? {} : Object.fromEntries(lines.flatMap((l) => (l.rule === id && l.exemptionSignedBy !== undefined && isOwner(l.exemptionSignedBy, set.ownerSigners) ? [[l.model, l.exemptionSignedBy]] : [])));
 }
 
 const RACES = "cases/race";

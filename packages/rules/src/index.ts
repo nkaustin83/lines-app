@@ -4,3 +4,4 @@ export { isRulesetFile, Moved, RepoError, type Repo } from "./repo.ts";
 export { ownerChange, type NewOwner, type OwnerChange } from "./owner.ts";
 export { isOwner, ownersFormOf, readRuleset, type RuleState, type Ruleset } from "./ruleset.ts";
 export { convert, giveYes, saveDraft, type Ask, type Given, type Result, type UnsignedLine } from "./yes.ts";
+export { exceptionsOf, giveException, type ExceptionAsk, type ExceptionGiven } from "./exception.ts";

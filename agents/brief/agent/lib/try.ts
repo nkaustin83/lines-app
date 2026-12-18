@@ -6,6 +6,7 @@ import { createGateway, type Experimental_DecisionModel as DecisionModel } from 
 import { z } from "zod";
 
 import { askingFor, signedRules, type Asking } from "./lane";
+import { refusalOf, watching } from "./refused";
 import { theStore, theTries } from "./store";
 import { hourOf, TRIES_AN_HOUR, visitorOf } from "./tries";
 import type { Env } from "./where";
@@ -145,7 +146,9 @@ async function answer(request: Request, env: Env, options: TryOptions): Promise<
       const wait = 3600 - (now.getUTCMinutes() * 60 + now.getUTCSeconds());
       return say(429, { error: `That is ${TRIES_AN_HOUR} tries this hour. Try again when the hour is up.` }, { "retry-after": String(wait) });
     }
-    const store = logOnly(await theStore());
+    // Each call's outcome is seen, so a call the Gateway refused is said in words a visitor can act on.
+    const calls: CallLogEntry[] = [];
+    const store = watching(logOnly(await theStore()), (entry) => calls.push(entry));
     const state = { title: typed.title, body: typed.body };
     const rules = await Promise.all(
       signedRules().map(async (rule): Promise<Tried> => {
@@ -156,6 +159,8 @@ async function answer(request: Request, env: Env, options: TryOptions): Promise<
         return { rule: rule.id, pick: reading.pick, score: reading.probability, does: DIAL[result.band] };
       }),
     );
+    const refused = refusalOf(calls);
+    if (refused !== null) return say(502, { error: refused });
     return say(200, { rules });
   } catch (error) {
     // The error's name alone. A message could quote what was typed.

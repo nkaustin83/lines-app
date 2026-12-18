@@ -14,6 +14,7 @@ import { getMigrations } from "better-auth/db/migration";
 import { emailOTP } from "better-auth/plugins";
 
 import { build } from "./build.ts";
+import { clockOf } from "../src/setup/claim-time.ts";
 import { hostedRoutes, type Rules } from "../server/hosted.ts";
 import { madeUpAuth } from "../server/made-up-auth.mjs";
 import { forgetSettings, saveSetting, settingsEnv, settingsVersion } from "../server/settings.ts";
@@ -192,6 +193,8 @@ test("an email-only owner sets up the whole Lines from the page: the App, the re
       redeploy();
     }
     const page = await fresh(browser, scheme);
+    // The page's own clock, so the claim's code can be seen to run out: Nate's order of Dec 17, part 2.
+    await page.clock.install();
     await page.goto(`${address}/setup.html`);
     await giveSetupCode(page);
     await expect(page.locator('[data-step="1"]')).toHaveAttribute("data-done", "");
@@ -237,8 +240,33 @@ test("an email-only owner sets up the whole Lines from the page: the App, the re
     await shot(page, `setup-2-slack-steps-${scheme}`);
     await button(page, "Tell the Brief it is you").click();
     const claim = page.getByRole("status");
-    await expect(claim).toContainText("In the channel where the Brief should post, type @Lines and then this code. It works for 30 minutes.");
-    const code = (await claim.locator("[data-tag], span").last().textContent())?.match(/\d{6}/)?.[0] ?? "";
+    await expect(claim).toContainText("In the channel where the Brief should post, type @Lines and then this code.");
+    // The time it ends, in the visitor's own clock, and New code beside it.
+    const until = (JSON.parse(env["LINES_OWNER_CLAIM"] ?? "{}") as { until: string }).until;
+    const at = clockOf(until, { locale: await page.evaluate(() => navigator.language), timeZone: await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone) });
+    expect(at).toMatch(/^\d{1,2}:\d{2}( [ap]\.m\.)?$/);
+    await expect(claim).toContainText(`Good until ${at}.`);
+    await expect(claim.getByRole("button", { name: "New code" })).toBeVisible();
+    await shot(page, `setup-2-claim-${scheme}`);
+    const codeOf = async () => (await claim.textContent())?.match(/\b\d{6}\b/)?.[0] ?? "";
+    const first = await codeOf();
+    expect(JSON.parse(env["LINES_OWNER_CLAIM"] ?? "{}").hash).toBe(createHash("sha256").update(first, "ascii").digest("base64url"));
+    // Half an hour on, as while Nate took his son to school: the page says it ran out, and offers New code.
+    await page.clock.fastForward("31:00");
+    await expect(page.locator('[data-claim="ended"]')).toContainText(`That code ran out at ${at}. Make a new one, then type it in Slack.`);
+    await expect(page.locator('[data-claim="ended"]')).not.toContainText(first);
+    await shot(page, `setup-2-claim-ended-${scheme}`);
+    // Back to the real time, so the fresh code's half hour is the server's; New code makes a fresh one and ends the old.
+    await page.clock.setSystemTime(Date.now());
+    await page.locator('[data-claim="ended"]').getByRole("button", { name: "New code" }).click();
+    await expect(page.locator('[data-claim="open"]')).toContainText("Good until");
+    let code = await codeOf();
+    for (let i = 0; i < 3 && code === first; i++) {
+      await claim.getByRole("button", { name: "New code" }).click();
+      await expect.poll(codeOf).toMatch(/^\d{6}$/);
+      code = await codeOf();
+    }
+    expect(code).not.toBe(first);
     expect(JSON.parse(env["LINES_OWNER_CLAIM"] ?? "{}").hash).toBe(createHash("sha256").update(code, "ascii").digest("base64url"));
     // The Brief keeps the channel's id, then the owner, from the claim typed in Slack: the runs lane's half, stood in for here.
     await saveSetting(made.pool as never, base as Env, "LINES_BRIEF_CHANNEL", "C0BRIEF123");

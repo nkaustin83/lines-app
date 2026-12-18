@@ -6,6 +6,7 @@ import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useState
 
 import { Alone, Buttons, Words } from "../hosted/alone.tsx";
 import type { CodeDoor } from "../hosted/code-door.ts";
+import { clockOf, ended } from "./claim-time.ts";
 import { type Full, isFull, postManifest, type SetupDoor, type SetupState } from "./setup-door.ts";
 
 const FIELD = "w-full rounded-sm border border-border-2 bg-bg px-2 py-1.5 text-sm text-text";
@@ -232,12 +233,54 @@ function ReposStep({ s, door, again }: { s: Full; door: SetupDoor; again: () => 
   );
 }
 
+/**
+ * The time now, again every few seconds, and at once whenever `fresh` changes, as when a new code comes: so a code that ends says so,
+ * even after a laptop sleeps, and a new one is never judged by the time the old one was.
+ */
+function useNow(fresh: unknown): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 5_000);
+    return () => clearInterval(t);
+  }, [fresh]);
+  return now;
+}
+
+type Claim = { code: string; say: string; until: string };
+
+/**
+ * The claim's code while it lasts, with the time it ends and New code beside it; once it ends, that it ran out, and New code. Nate's
+ * order of Dec 17, part 2: "My copy 2 code ran out while I took my son to school." New code makes a fresh one and ends the old.
+ */
+function ClaimCode({ claim, busy, fresh }: { claim: Claim; busy: boolean; fresh: () => void }) {
+  const now = useNow(claim.until);
+  const at = clockOf(claim.until);
+  const newCode = (
+    <Button disabled={busy} onClick={fresh}>
+      New code
+    </Button>
+  );
+  return ended(claim.until, now) ? (
+    <div role="status" data-claim="ended" className="flex flex-wrap items-center gap-2 text-sm text-text">
+      <span>That code ran out at {at}. Make a new one, then type it in Slack.</span>
+      {newCode}
+    </div>
+  ) : (
+    <div role="status" data-claim="open" className="flex flex-wrap items-center gap-2 text-sm text-text">
+      <span>{claim.say}</span> <Tag>{claim.code}</Tag> <span className="text-text-2">Good until {at}.</span>
+      {newCode}
+    </div>
+  );
+}
+
 function SlackStep({ s, door, again }: { s: Full; door: SetupDoor; again: () => void }) {
   const [token, setToken] = useState("");
   const [secret, setSecret] = useState("");
-  const [claim, setClaim] = useState<{ code: string; say: string } | null>(null);
+  const [claim, setClaim] = useState<Claim | null>(null);
   const { busy, why, run } = usePress(door, again);
   const connected = s.slack.token && s.slack.secret;
+  const makeCode = () => void run({ do: "slack-owner" }, (b) => setClaim({ code: String(b["code"]), say: String(b["say"]), until: String(b["until"]) }));
   return (
     <Step n={5} title="Slack, and the Brief's channel" done={connected && Boolean(s.slack.channel) && s.slackOwner}>
       {!connected ? (
@@ -282,12 +325,10 @@ function SlackStep({ s, door, again }: { s: Full; door: SetupDoor; again: () => 
           ) : null}
           {!s.slackOwner ? (
             claim ? (
-              <p role="status" className="m-0 flex flex-wrap items-center gap-2 text-sm text-text">
-                {claim.say} <Tag>{claim.code}</Tag>
-              </p>
+              <ClaimCode claim={claim} busy={busy} fresh={makeCode} />
             ) : (
               <div>
-                <Button disabled={busy} onClick={() => void run({ do: "slack-owner" }, (b) => setClaim({ code: String(b["code"]), say: String(b["say"]) }))}>
+                <Button disabled={busy} onClick={makeCode}>
                   Tell the Brief it is you
                 </Button>
               </div>

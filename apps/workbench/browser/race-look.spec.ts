@@ -23,6 +23,7 @@ import { hostedRoutes } from "../server/hosted.ts";
 import { madeUpAuth, madeUpGitHub, TOKEN, CLIENT_SECRET } from "../server/made-up-auth.mjs";
 import type { PeoplePool } from "../server/people.ts";
 import type { RaceKit } from "../server/race.ts";
+import { ZDR_REFUSED } from "../src/refused.ts";
 import { type Auth, signInOptions } from "../server/sign-in.ts";
 
 const ROOT = new URL("../../../", import.meta.url);
@@ -44,14 +45,24 @@ const signsIn = madeUpGitHub();
 const realFetch = globalThis.fetch;
 const env: Record<string, string> = {};
 /** How many calls may come back so far, and how long the cases take to read. */
-const gate = { allowed: 0, readMs: 0 };
+const gate = { allowed: 0, readMs: 0, refuse: false };
 let models = [{ id: "made-up/swift-1", usdPerInputToken: 1e-7, usdPerCall: 0, zeroDataRetention: "all" as const }];
 const OPTIONS = ["bug", "enhancement", "registry-request"];
 /** Forty closed issues, each labeled, each saying its label in its words, so the stand-in is right on most. */
-const ISSUES = Array.from({ length: 40 }, (_, i) => {
-  const label = OPTIONS[i % 3]!;
-  return { id: `public-org/history#${i + 1}`, title: i % 5 === 4 ? `Issue ${i + 1}` : `A ${label.replace("-", " ")}, ${i + 1}`, body: "Words.", labels: [label] };
-});
+const issuesOf = (n: number) =>
+  Array.from({ length: n }, (_, i) => {
+    const label = OPTIONS[i % 3]!;
+    return { id: `public-org/history#${i + 1}`, title: i % 5 === 4 ? `Issue ${i + 1}` : `A ${label.replace("-", " ")}, ${i + 1}`, body: "Words.", labels: [label] };
+  });
+const ISSUES = issuesOf(40);
+let issues = ISSUES;
+/**
+ * A race that runs on a clock of its own, as Nate's race of Dec 16 did: `calls` back, evenly, over `ms`, from the first ask.
+ * Nate's "now" order of Dec 17, part 3: "a stand-in race of 150 calls that finishes in about 4 s".
+ */
+let paced: { calls: number; ms: number; start: number; served: number; last: number } | null = null;
+/** Where the frames of the race's motion go for Nate's look, when set: .lines/review/race-motion in the main checkout. */
+const MOTION = process.env["LINES_RACE_MOTION"];
 
 test.beforeAll(async () => {
   test.setTimeout(180_000);
@@ -60,7 +71,7 @@ test.beforeAll(async () => {
   build(`pnpm exec vite build --mode admin --outDir "${dir}" --emptyOutDir=false`);
   const kit = {
     listModels: async () => models,
-    closedIssues: async () => (await new Promise((r) => setTimeout(r, gate.readMs)), { kind: "lines-cases", from: "public", about: "", cases: ISSUES }),
+    closedIssues: async () => (await new Promise((r) => setTimeout(r, gate.readMs)), { kind: "lines-cases", from: "public", about: "", cases: issues }),
     casesFor: race["casesFor"],
     planRace: race["planRace"],
     runRace: race["runRace"],
@@ -68,8 +79,19 @@ test.beforeAll(async () => {
     parseRaceRun: race["parseRaceRun"],
     readRuleset,
     ask: async (...a: unknown[]) => {
+      if (paced) {
+        const p = paced;
+        if (!p.start) p.start = Date.now();
+        const mine = p.served++;
+        // This call comes back when its share of the race's time has passed.
+        await new Promise((r) => setTimeout(r, Math.max(0, p.start + ((mine + 1) * p.ms) / p.calls - Date.now())));
+        p.last = Date.now();
+        return race["mockAsk"]!(...a).then((r: object) => ({ ...r, costUsd: 0.00003 }));
+      }
       while (gate.allowed <= 0) await new Promise((r) => setTimeout(r, 20));
       gate.allowed--;
+      // A Gateway that refuses, as copy 2's did on a Hobby team: the lane hands back only the error's name and status.
+      if (gate.refuse) return race["mockAsk"]!(...a).then((r: object) => ({ ...r, costUsd: null, error: ["Gateway", "InternalServerError"].join("") + " 403" }));
       return race["mockAsk"]!(...a).then((r: object) => ({ ...r, costUsd: 0.00003 }));
     },
     pool: () => made.pool,
@@ -116,6 +138,9 @@ test.beforeEach(async () => {
   signsIn.says = { login: owner, id: 7, name: owner, email: `${owner}@example.com`, verified: true, expires: 28800 };
   gate.allowed = 0;
   gate.readMs = 0;
+  gate.refuse = false;
+  issues = ISSUES;
+  paced = null;
   models = [{ id: "made-up/swift-1", usdPerInputToken: 1e-7, usdPerCall: 0, zeroDataRetention: "all" }];
   await made.db.query(`delete from "lines_races"`);
   const files: Record<string, string> = { "rules/lists.json": text("rules/lists.json"), "config/owner.json": text("config/owner.json") };
@@ -128,8 +153,13 @@ const typeRow = (page: Page) => page.locator('[data-rule-row="type"]');
 const panel = (page: Page) => typeRow(page).locator("[data-race-panel]");
 const openRace = async (page: Page) => {
   await page.goto(`${address}/admin.html`);
-  await page.getByRole("button", { name: "Sign in with GitHub", exact: true }).click();
-  await expect(page.locator("[data-rules-bar]")).toBeVisible();
+  // Signed in once for each browser: a page signed in already goes straight on, so a check never meets the sign-in limit.
+  const signIn = page.getByRole("button", { name: "Sign in with GitHub", exact: true });
+  await expect(signIn.or(page.getByRole("navigation", { name: "Workspace" }))).toBeVisible();
+  if (await signIn.isVisible()) {
+    await signIn.click();
+    await expect(page.locator("[data-rules-bar]")).toBeVisible();
+  }
   await page.goto(`${address}/admin.html?layout=canvas`);
   await expect(page.locator("[data-rules-bar]")).toBeVisible();
   await typeRow(page).getByRole("button", { name: "Race", exact: true }).click();
@@ -225,6 +255,102 @@ test("2A: a page left and come back to shows where the race is, and its result w
   await shot(page, "race-2a-come-back");
   gate.allowed = 20;
   await expect(status(page)).toHaveText("Finished: 40 of 40 calls came back.", { timeout: 15_000 });
+});
+
+test("a model call the Gateway refuses is said in words a stranger can act on, never by the error's name; light and dark", async ({ page }) => {
+  test.setTimeout(90_000);
+  gate.refuse = true;
+  for (const scheme of ["light", "dark"] as const) {
+    // One browser, signed in once, in each scheme.
+    await page.emulateMedia({ colorScheme: scheme });
+    await made.db.query(`delete from "lines_races"`);
+    gate.allowed = 0;
+    await openRace(page);
+    await pickAndCost(page);
+    await go(page);
+    gate.allowed = 40;
+    await expect(panel(page)).toContainText(ZDR_REFUSED, { timeout: 15_000 });
+    await expect(panel(page)).not.toContainText(/[A-Za-z]+Error \d{3}/);
+    await shot(page, `race-refused-${scheme}`);
+  }
+});
+
+// Nate's words, Dec 16: the cars had only "a start and finish position - nothing happens during the actual racing". His "now" order
+// of Dec 17, part 3: 150 calls in about 4 s, at least 8 positions for each car, light and dark. No model call: the Gateway is a stand-in.
+test("150 calls in about 4 s: each car is seen in at least 8 places on the way, always forward, and the tower counts with it; light and dark", async ({ page }) => {
+  test.setTimeout(120_000);
+  models = [
+    { id: "made-up/swift-1", usdPerInputToken: 1e-7, usdPerCall: 0, zeroDataRetention: "all" },
+    { id: "made-up/steady-2", usdPerInputToken: 2e-7, usdPerCall: 0, zeroDataRetention: "all" },
+  ];
+  issues = issuesOf(75);
+  for (const scheme of ["light", "dark"] as const) {
+    // One browser, signed in once, in each scheme.
+    await page.setViewportSize({ width: 1100, height: 900 });
+    await page.emulateMedia({ colorScheme: scheme });
+    await made.db.query(`delete from "lines_races"`);
+    paced = { calls: 150, ms: 4000, start: 0, served: 0, last: 0 };
+    await openRace(page);
+    await pickAndCost(page);
+    await expect(panel(page).locator("[data-race-cost]")).toBeVisible({ timeout: 15_000 });
+    // Every place each car is drawn, and the tower's count beside it, as the page draws them: read in the page, never between. From
+    // the panel itself, since the shell draws it in a shadow root the document's own search does not reach.
+    await panel(page).evaluate((el) => {
+      const doc = el;
+      const win = el.ownerDocument.defaultView!;
+      const seen: Record<string, { at: number; t: number }[]> = {};
+      const tower: Record<string, number[]> = {};
+      (win as unknown as { seen: typeof seen; tower: typeof tower }).seen = seen;
+      (win as unknown as { seen: typeof seen; tower: typeof tower }).tower = tower;
+      const look = () => {
+        for (const car of doc.querySelectorAll<HTMLElement>("[data-car]")) {
+          const id = car.dataset["car"]!;
+          const at = Number(car.dataset["at"]);
+          const list = (seen[id] ??= []);
+          if (list.at(-1)?.at !== at) list.push({ at, t: performance.now() });
+        }
+        for (const row of doc.querySelectorAll<HTMLElement>("[data-tower-row]")) {
+          const n = Number(/(\d+) of \d+/.exec(row.textContent ?? "")?.[1] ?? NaN);
+          const list = (tower[row.dataset["towerRow"]!] ??= []);
+          if (list.at(-1) !== n) list.push(n);
+        }
+        win.requestAnimationFrame(look);
+      };
+      win.requestAnimationFrame(look);
+    });
+    await panel(page).getByRole("button", { name: "Race", exact: true }).click();
+    const track = panel(page).locator("[data-race-track]");
+    await expect(track.locator("[data-car]")).toHaveCount(2);
+    // Frames of the race, for Nate's look.
+    // From the lights to the finish, about every 400 ms, while the race runs on its own clock.
+    if (MOTION) {
+      for (let i = 1; i <= 10 && !(await status(page).textContent())?.startsWith("Finished"); i++) {
+        await panel(page).screenshot({ path: join(MOTION, `race-motion-${scheme}-${String(i).padStart(2, "0")}.png`) });
+        await page.waitForTimeout(250);
+      }
+    }
+    await expect(status(page)).toHaveText("Finished: 150 of 150 calls came back.", { timeout: 20_000 });
+    // The race's own time, from its first call to its last back: the frames above are taken while it runs, and take time of their own.
+    const took = paced.last - paced.start;
+    expect(took).toBeGreaterThan(3500);
+    expect(took).toBeLessThan(6000);
+    const { seen, tower } = await panel(page).evaluate((el) => {
+      const win = el.ownerDocument.defaultView as unknown as { seen: Record<string, { at: number }[]>; tower: Record<string, number[]> };
+      return { seen: win.seen, tower: win.tower };
+    });
+    for (const id of ["made-up/swift-1", "made-up/steady-2"]) {
+      const places = (seen[id] ?? []).map((s) => s.at);
+      // Between the grid and the finish: at least 8 places, each further on than the one before.
+      const between = places.filter((a) => a > 0 && a < 1);
+      expect(between.length, `${id} was seen at ${places.join(", ")}`).toBeGreaterThanOrEqual(8);
+      expect(places.every((a, i) => i === 0 || a >= places[i - 1]!), `${id} went back: ${places.join(", ")}`).toBe(true);
+      expect(places.at(-1)).toBe(1);
+      const counts = tower[id] ?? [];
+      expect(counts.filter((n) => n > 0 && n < 75).length, `${id}'s tower said ${counts.join(", ")}`).toBeGreaterThanOrEqual(8);
+      expect(counts.every((n, i) => i === 0 || n >= counts[i - 1]!)).toBe(true);
+    }
+    if (MOTION) await panel(page).screenshot({ path: join(MOTION, `race-motion-${scheme}-finish.png`) });
+  }
 });
 
 test("with reduced motion, nothing moves: no lights, a still line, and cars that jump", async ({ page }) => {

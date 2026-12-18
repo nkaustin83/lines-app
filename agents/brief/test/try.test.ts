@@ -16,6 +16,7 @@ const { answerPreflight, answerTry } = await import("../agent/lib/try.ts");
 const { PostgresTries, TRIES_AN_HOUR, TRIES_TABLE, visitorOf } = await import("../agent/lib/tries.ts");
 const { underCap, DAY_CAP } = await import("../agent/lib/cap.ts");
 const { mockDecisionModel } = await import("../agent/lib/spike.ts");
+const { ZDR_REFUSED } = await import("../agent/lib/refused.ts");
 
 const ON = { LINES_TRY: "1", LINES_TRY_SALT: "made-up-salt", LINES_SPIKE: "1", LINES_DECISION_MODEL: "mock" };
 const NOW = new Date("2026-12-10T19:20:00Z");
@@ -239,9 +240,19 @@ test("with its key, it asks the model each signed line names, through the Gatewa
     assert.ok(models.some((model) => `${call.model} ${JSON.stringify(call.body)}`.includes(model)));
     assert.deepEqual(call.body.providerOptions.gateway, { zeroDataRetention: true, disallowPromptTraining: true });
   }
-  // Past the budget, every rule falls to its floor: it asks, with no pick.
-  assert.equal(response.status, 200);
-  assert.deepEqual(((await response.json()) as any).rules.map((r: any) => [r.pick, r.score, r.does]), [[null, null, "ask"], [null, null, "ask"], [null, null, "ask"]]);
+  // Past the budget, every rule falls to its floor, and the visitor is told the call was refused, in words, by the lane's label: its name and status, never the Gateway's message.
+  assert.deepEqual([response.status, await response.json()], [502, { error: "The model call was refused (GatewayInternalServerError 402). Nothing was spent." }]);
+});
+
+test("a 403 to its zero retention ask says what to do, the orchestrator's dec17-refused-words, and nothing of the Gateway's", async (t) => {
+  delete process.env.LINES_DECISION_MODEL;
+  t.after(() => {
+    process.env.LINES_DECISION_MODEL = "mock";
+  });
+  // What a Hobby team with no bought credit is answered.
+  t.mock.method(globalThis, "fetch", async () => Response.json({ error: { message: "Zero data retention needs a paid plan.", type: "forbidden" } }, { status: 403 }));
+  const response = await ask(ISSUE, {}, { env: { LINES_TRY: "1", LINES_TRY_SALT: "s", LINES_TRY_KEY: "made-up-try-key" } });
+  assert.deepEqual([response.status, await response.json()], [502, { error: ZDR_REFUSED }]);
 });
 
 test("a store that fails answers no one, and calls no model", async (t) => {

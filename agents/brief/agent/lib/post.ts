@@ -1,7 +1,10 @@
 // Posts one Brief, however it was started: by the owner's mention, or by the morning schedule.
+import type { CallLogEntry } from "@eve-lines/lane";
+
 import { briefBlocks, briefCounts, type Block, type BriefCounts } from "./brief";
 import { jobs } from "./jobs";
 import { itemsOf, morningBrief, shutNow } from "./morning";
+import { refusalOf } from "./refused";
 import { theStore } from "./store";
 
 export type Send = (message: { readonly text: string; readonly blocks: Block[] }) => Promise<{ readonly ok?: boolean; readonly error?: unknown }>;
@@ -16,13 +19,15 @@ export class BriefError extends Error {
  * accepted, its head says so, and where to accept one.
  */
 export async function postBrief(send: Send, rules: readonly unknown[] = jobs): Promise<BriefCounts> {
-  const brief = await morningBrief();
+  const calls: CallLogEntry[] = [];
+  const brief = await morningBrief(new Date(), (entry) => calls.push(entry));
+  const modelRefused = refusalOf(calls);
   const items = await itemsOf(brief);
   const shut = await shutNow();
   let refused: unknown;
   // A Slack that refuses the folding block still gets its Brief.
   for (const fold of [true, false]) {
-    const response = await send(briefBlocks(brief.repo, items, { waiting: brief.waiting, shut, fold, noRules: rules.length === 0 }));
+    const response = await send(briefBlocks(brief.repo, items, { waiting: brief.waiting, shut, fold, noRules: rules.length === 0, refused: modelRefused }));
     if (response.ok) {
       // Saved only once it is posted. An issue counts as asked when a saved Brief holds it, so a Brief that never
       // reached Slack loses nothing: the next one asks again.

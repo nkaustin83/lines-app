@@ -52,3 +52,4 @@ export {
 export { MIN_CASES, rightRateLowerBound } from "./thresholds.ts";
 export { orderFor, orderJsonSchema, OrderSchema, parseOrder, type Order } from "./order.ts";
 export { EMAIL, GITHUB_HANDLE, LINES_ACCOUNT, LINES_PREFIX, linesSigner, parseSigner, sameSigner, signer, SIGNER, signerKey, type Signer } from "./signer.ts";
+export { EXCEPTIONS_ABOUT, ExceptionSchema, ExceptionsSchema, parseExceptions, type Exception, type Exceptions } from "./exceptions.ts";

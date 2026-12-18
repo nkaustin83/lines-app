@@ -9,6 +9,7 @@ import pg from "pg";
 import { member } from "../../../apps/workbench/server/sign-in.ts";
 import { ASK_CAP_USD, CHAT, CHAT_MODEL, chatRoutes, mostUsd, type AskOf, type ChatKit } from "../agent/lib/chat.ts";
 import { CHAT_INSTRUCTIONS } from "../agent/lib/chat-instructions.generated.ts";
+import { ZDR_REFUSED } from "../agent/lib/refused.ts";
 // @ts-expect-error A script, with no types of its own.
 const { postgresHere } = await import("../scripts/postgres-here.mjs");
 // @ts-expect-error A script, with no types of its own.
@@ -188,11 +189,27 @@ test("it keeps what an ask cost, and no word of it", async () => {
   assert.deepEqual(Object.keys(kept[0]).sort(), ["at", "cost_usd", "most_usd", "seq"]);
 });
 
-test("no answer is cached, and a model that fails says nothing of why", async () => {
+test("no answer is cached, and a model that fails says nothing of why but its label, its name and status", async () => {
   const good = await lines().post(ASK);
   assert.equal(good.headers.get("cache-control"), "no-store");
   const bad = await lines({ says: { value: null, costUsd: 0, inputTokens: null, outputTokens: null, error: "AI_APICallError 500" } }).post(ASK);
-  assert.deepEqual([bad.status, await bad.json()], [502, { why: "The agent did not answer. Try again in a minute." }]);
+  assert.deepEqual([bad.status, await bad.json()], [502, { why: "The model did not answer (AI_APICallError 500). Try again in a minute." }]);
+});
+
+test("a call the Gateway refused is said in words a person can act on, the orchestrator's dec17-refused-words", async () => {
+  const refused = (error: string) => lines({ says: { value: null, costUsd: null, inputTokens: null, outputTokens: null, error } }).post(ASK);
+  const zdr = await refused("GatewayInternalServerError 403");
+  assert.deepEqual([zdr.status, await zdr.json()], [502, { why: ZDR_REFUSED }]);
+  const other = await refused("GatewayRateLimitError 429");
+  assert.deepEqual([other.status, await other.json()], [502, { why: "The model call was refused (GatewayRateLimitError 429). Nothing was spent." }]);
+  // A failure that is no refusal, a timeout or the Gateway's own fault, says the model did not answer, by its label.
+  for (const error of ["AbortError", "AI_APICallError 500"]) {
+    const none = await refused(error);
+    assert.deepEqual([none.status, await none.json()], [502, { why: `The model did not answer (${error}). Try again in a minute.` }], error);
+  }
+  // An answer with nothing in it has no label.
+  const empty = await lines({ says: { value: { says: "" }, costUsd: 0.001, inputTokens: 1, outputTokens: 1, error: null } }).post(ASK);
+  assert.deepEqual([empty.status, await empty.json()], [502, { why: "The agent did not answer. Try again in a minute." }]);
 });
 
 test("the instructions it carries are the drafting agent's own", () => {
@@ -204,8 +221,9 @@ test("it asks the drafting agent's own model", () => {
 });
 
 test("nothing the chat can reach acts: no tool, no Slack, no label, no yes", () => {
-  for (const file of ["chat.ts", "chat-state.ts"]) {
+  // refused.ts, its words for a refused call, imports types alone.
+  for (const file of ["chat.ts", "chat-state.ts", "refused.ts"]) {
     const imports = [...readFileSync(new URL(`../agent/lib/${file}`, import.meta.url), "utf8").matchAll(/^import (type )?.* from "([^"]+)";$/gm)].filter((m) => !m[1]).map((m) => m[2]);
-    assert.deepEqual(imports, file === "chat.ts" ? ["@eve-lines/lane", "@eve-lines/shapes", "zod", "../../../../apps/workbench/src/agent/eve-draft.ts", "./where.ts"] : []);
+    assert.deepEqual(imports, file === "chat.ts" ? ["@eve-lines/lane", "@eve-lines/shapes", "zod", "../../../../apps/workbench/src/agent/eve-draft.ts", "./refused.ts", "./where.ts"] : []);
   }
 });

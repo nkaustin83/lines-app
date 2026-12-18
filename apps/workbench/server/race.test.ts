@@ -469,6 +469,42 @@ test("a race keeps its progress on its row as calls come back, numbers only, and
   assert.ok(!JSON.stringify(p).includes(SECRET_WORDS) && !JSON.stringify(p).includes("ana/shop#"));
 });
 
+// Nate's "now" order of Dec 17, part 3: "the server writes progress as calls come back, at most every 250 ms".
+test("progress is written as calls come back, the first at once, then at most every 250 ms, each numbered and timed", async () => {
+  const writes: { seq: number; at: number; back: number; last: boolean }[] = [];
+  const pool = poolOver(db) as { query(sql: string, values?: unknown[]): Promise<unknown> };
+  const spy = {
+    query: async (sql: string, values: unknown[] = []) => {
+      if (/set progress = \$2 /.test(sql)) writes.push({ ...JSON.parse(String(values[1])), last: false });
+      if (/progress = \$4 /.test(sql)) writes.push({ ...JSON.parse(String(values[3])), last: true });
+      return pool.query(sql, values);
+    },
+  };
+  const started = Date.now();
+  // 200 calls back over about 1.2 s, steadily.
+  const { ask } = setUp({
+    ask: async (...a: any[]) => {
+      await new Promise((r) => setTimeout(r, 6 + Math.random() * 6));
+      return mockAsk!(...a).then((r: object) => ({ ...r, costUsd: 0.00002 }));
+    },
+    kit: { pool: () => spy as never },
+  });
+  const done = await race(ask);
+  assert.equal(done.status, 200);
+  const ran = Date.now() - started;
+  // Numbered from 0 with no gap, so the Work pane can read them as one run's events.
+  assert.deepEqual(writes.map((w) => w.seq), writes.map((_, i) => i));
+  assert.deepEqual([writes[0]!.back, writes.at(-1)!.last, writes.at(-1)!.back], [0, true, 200]);
+  // Each names when the first was written, at the grid.
+  assert.ok(writes.every((w) => (w as { from?: number }).from === writes[0]!.at));
+  // While it runs, never two writes closer than 250 ms; and about one for each 250 ms the race ran.
+  const going = writes.filter((w) => !w.last);
+  for (const [i, w] of going.entries()) if (i > 0) assert.ok(w.at - going[i - 1]!.at >= 250, `writes ${i - 1} and ${i} were ${w.at - going[i - 1]!.at} ms apart`);
+  assert.ok(going.length >= Math.floor(ran / 250) - 1, `${going.length} writes in ${ran} ms`);
+  assert.ok(going.every((w, i) => i === 0 || w.back >= going[i - 1]!.back));
+  assert.equal(done.body.progress.seq, writes.length - 1);
+});
+
 test("a model whose first call fails is out of the race, and a failed call is back and never right", async () => {
   const { ask } = setUp({ ask: async (_m: unknown, ...a: any[]) => ({ reading: { pick: null, probability: null, modelId: null }, costUsd: 0, ms: 1, error: "made up" }) as never });
   const planned = await ask("POST", { do: "plan", ...WANT });

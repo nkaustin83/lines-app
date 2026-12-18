@@ -6,7 +6,7 @@ Run decision models on your own labeled cases, and see how often each is right a
 pnpm lines race type --cases mine --models typesafe-ai/jev-1.14.0
 ```
 
-That says what it would cost and calls nothing. Add `--go --cap 0.25` to run it, and it stops before it spends more than 25 cents. A race's models keep nothing they are sent. A model that does is refused, unless you signed an exception for it.
+That says what it would cost and calls nothing. Add `--go --cap 0.25` to run it, and it stops before it spends more than 25 cents. A race's models keep nothing they are sent. A model that does is refused, unless you made an exception for it, for that rule: `lines except <rule> --model <id>`, typed by you, kept in `rules/<rule>/exceptions.json`. Even then it is refused on private cases, and races only cases marked public or made up.
 
 ## Where cases come from
 

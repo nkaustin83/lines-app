@@ -19,6 +19,17 @@ const SECRET = "a made-up Secret 4 the tests, long enough";
 const ENV: Env = { BETTER_AUTH_URL: ADDRESS, BETTER_AUTH_SECRET: SECRET, LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: "ana,bo", LINES_RULES_REPO: "ana/lines", LINES_RULES_BRANCH: "main" };
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const KEY = privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+/**
+ * Whether text holds anything of a PEM key: its header, its kind, or any whole line of its own body. Never a bare run of three letters:
+ * "MII" turns up by chance in sealed text about once in 100 runs, as the ship of 723226a found.
+ */
+const holdsKey = (text: string, key: string): boolean =>
+  text.includes("-----BEGIN") ||
+  text.includes("PRIVATE KEY") ||
+  key
+    .split("\n")
+    .filter((line) => line.length >= 40 && !line.startsWith("-----"))
+    .some((line) => text.includes(line));
 const PUBLIC = createPublicKey(privateKey);
 /** A PEM's first or last line, made at run time: no file of Lines holds one, so the secrets scan of the public copy stays strict. */
 const pemLine = (end: "BEGIN" | "END", kind = "") => `-----${end} ${kind ? `${kind} ` : ""}PRIVATE KEY-----`;
@@ -57,9 +68,16 @@ const appGitHub = (installed = true) => {
 };
 const keep = async (key = KEY, ownTokensOnly = false) => made.db.query(`insert into "lines_app" ("id", "sealed", "kept_at", "own_tokens_only") values ('app', $1, now(), $2)`, [seal(SECRET, key), ownTokensOnly]);
 
+test("the check for a key catches a real PEM header and any line of the key's body, and nothing else", () => {
+  const [header, body] = KEY.split("\n");
+  assert.equal(holdsKey(`stored: ${header}`, KEY), true);
+  assert.equal(holdsKey(`stored: ${body}`, KEY), true);
+  assert.equal(holdsKey("v1.Iej4MIIK6Clg", KEY), false);
+});
+
 test("the key is sealed: the database alone has nothing of it, and another secret, or a changed seal, opens nothing", () => {
   const sealed = seal(SECRET, KEY);
-  assert.doesNotMatch(sealed, /PRIVATE KEY|MII/);
+  assert.equal(holdsKey(sealed, KEY), false);
   assert.equal(unseal(SECRET, sealed), KEY);
   assert.equal(unseal("another made-up secret, also long enough", sealed), null);
   const parts = sealed.split(".");
@@ -139,7 +157,10 @@ test("the owner keeps the key by a press; nothing ever gives it back, not even t
   assert.equal(kept.status, 200);
   const look = (await call("GET")).text;
   assert.equal(JSON.parse(look).kept, true);
-  for (const said of [kept.text, look]) assert.doesNotMatch(said, /PRIVATE KEY|MII|sealed|v1\./);
+  for (const said of [kept.text, look]) {
+    assert.equal(holdsKey(said, KEY), false);
+    assert.doesNotMatch(said, /sealed|v1\./);
+  }
   const [row] = (await made.db.query(`select "sealed" from "lines_app"`)).rows as { sealed: string }[];
   assert.equal(unseal(SECRET, row!.sealed), KEY.trim());
   assert.deepEqual(JSON.parse((await call("POST", { do: "own-tokens-only", on: true })).text).ownTokensOnly, true);

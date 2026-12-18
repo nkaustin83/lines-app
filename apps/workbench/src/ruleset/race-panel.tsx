@@ -4,6 +4,7 @@
 import { Button, cx, Notice } from "@wxbase/ui";
 import { useEffect, useId, useState } from "react";
 
+import { inWords } from "../refused.ts";
 import { Pick } from "./pick.tsx";
 import { CostWait, gridOf, type RaceProgress, RaceTrack, trackOf } from "./race-track.tsx";
 import { capToBegin, dollars, lastOf, linesInWords, money, percent, type Race, type RaceDoor, type RaceLook, type RacePlan, type RaceWant, type RacedModel } from "./race.ts";
@@ -20,8 +21,8 @@ type Step =
   | { at: "racing"; grid: RaceProgress; progress: RaceProgress | null; lights: boolean; cameBack: boolean }
   /** Its result, and, for one that was watched, the track at the finish above it. */
   | { at: "found"; race: Race; track?: RaceProgress | undefined };
-/** How often a page reads a race as it goes. */
-const EVERY_MS = 2500;
+/** How often a page reads a race as it goes: Nate's "now" order of Dec 17, part 3, "the page reads it every 500 ms". */
+export const EVERY_MS = 500;
 const running = (races: readonly Race[], rule: string) => races.find((r) => r.rule === rule && r.endedAt === null) ?? null;
 type Props = { rule: string; race: RaceDoor; onDone: () => void; onSaid: (words: string) => void };
 
@@ -89,7 +90,7 @@ export function RacePanel({ rule, race, onDone, onSaid }: Props) {
   return (
     <div ref={reveal} data-race-panel="" className="grid max-w-[46rem] gap-3 rounded-sm border border-border-2 bg-bg-2 p-3">
       <h4 className="m-0 text-sm font-label">Race models on {rule}</h4>
-      {told ? <Notice kind="warning">{told}</Notice> : null}
+      {told ? <Notice kind="warning">{inWords(told)}</Notice> : null}
       {step.at === "pick" && look ? <PickRace rule={rule} look={look} onCost={seeCost} onDone={onDone} /> : null}
       {step.at === "cost" ? <Cost plan={step.plan} onGo={(cap, typed) => void go(step.want, step.plan, cap, typed)} onBack={() => setStep({ at: "pick" })} /> : null}
       {step.at === "racing" ? <RaceTrack planned={step.grid} progress={step.progress} lights={step.lights} finished={false} /> : null}
@@ -242,8 +243,8 @@ function FoundModel({ may, model, race, door, signing, onSign, onSaid }: { may: 
         <span className="text-text-2">surely {percent(model.lowestRate)} or more</span>
         <span className="text-text-2">{model.asked} cases</span>
       </div>
-      <p className="m-0 text-sm text-text-2">{line ? linesInWords(line) : (model.why ?? "It proposes no lines.")}</p>
-      {told ? <Notice kind="warning">{told}</Notice> : null}
+      <p className="m-0 text-sm text-text-2">{line ? linesInWords(line) : (inWords(model.why) ?? "It proposes no lines.")}</p>
+      {told ? <Notice kind="warning">{inWords(told)}</Notice> : null}
       {line && may && !signing ? (
         <div>
           <Button tone="primary" onClick={() => onSign(true)}>
