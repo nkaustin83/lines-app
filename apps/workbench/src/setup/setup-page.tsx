@@ -62,7 +62,7 @@ function CodeStep({ door, again }: { door: SetupDoor; again: () => void }) {
     <form className="grid w-full max-w-[22rem] gap-2 text-left" onSubmit={(e) => (e.preventDefault(), void run({ do: "code", code }))}>
       <Field label="Setup code">{(id) => <input id={id} className={FIELD} type="password" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" required />}</Field>
       <Button type="submit" tone="primary" disabled={busy || !code}>
-        {busy ? "Checking..." : "Go on"}
+        {busy ? "Checking…" : "Go on"}
       </Button>
       {why ? <p role="alert" className="m-0 text-sm text-text">{why}</p> : null}
     </form>
@@ -351,7 +351,7 @@ export function SetupPage({ door, go, trouble }: { door: SetupDoor; go: SetupGo;
   }, [door]);
   useEffect(() => void look(), [look]);
   const again = () => void look();
-  if (!s) return <Alone title="Set up Lines">{why ? <Notice kind="warning">{why}</Notice> : <Words>Looking...</Words>}</Alone>;
+  if (!s) return <Alone title="Set up Lines">{why ? <Notice kind="warning">{why}</Notice> : <Words>Looking…</Words>}</Alone>;
   if (!isFull(s)) {
     if (s.locked)
       return (

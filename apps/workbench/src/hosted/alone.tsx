@@ -71,7 +71,7 @@ function ByCode({ codes, create, done }: { codes: CodeDoor; create: boolean; don
             <input id={`${id}-email`} className={FIELD} type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" inputMode="email" maxLength={254} required />
           </label>
           <Button type="submit" disabled={busy || !email.trim() || (create && !name.trim())}>
-            {busy ? "Sending..." : "Email me a code"}
+            {busy ? "Sending…" : "Email me a code"}
           </Button>
         </form>
       ) : (
@@ -84,7 +84,7 @@ function ByCode({ codes, create, done }: { codes: CodeDoor; create: boolean; don
             <input id={`${id}-code`} className={`${FIELD} font-mono tracking-[0.3em]`} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} autoComplete="one-time-code" inputMode="numeric" pattern="\d{6}" required />
           </label>
           <Button type="submit" tone="primary" disabled={busy || code.length !== 6}>
-            {busy ? "Checking..." : create ? "Create my account" : "Sign in"}
+            {busy ? "Checking…" : create ? "Create my account" : "Sign in"}
           </Button>
           <div className="flex flex-wrap gap-2">
             <Button disabled={busy} onClick={() => void send()}>

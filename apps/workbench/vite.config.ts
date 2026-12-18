@@ -27,7 +27,10 @@ export default defineConfig(({ mode }) => ({
     // A page for his eye is one file, so everything in it is inside it.
     ...(["flow", "variants"].includes(mode) ? { assetsInlineLimit: 100_000_000, cssCodeSplit: false, modulePreload: false } : {}),
   },
-  resolve: mode === "flow" ? { alias: { "node:crypto": fileURLToPath(new URL("review/node-crypto.ts", import.meta.url)) } } : {},
+  // One zod in every page. packages/shapes and the workbench each depend on zod, and each resolved its own copy, so every page held
+  // two: the shapes' copy, from the root's node_modules, and the workbench's own. dedupe makes every import of zod resolve from here.
+  // scripts/check-hosted.mjs fails a build with a second copy, or with the two asking for different versions.
+  resolve: { dedupe: ["zod"], ...(mode === "flow" ? { alias: { "node:crypto": fileURLToPath(new URL("review/node-crypto.ts", import.meta.url)) } } : {}) },
   server: { port: 4327, strictPort: true, proxy: { "/eve": { target: `http://127.0.0.1:${EVE_PORT}` } }, fs: { allow: [searchForWorkspaceRoot(process.cwd()), ...outside] } },
   preview: { port: 4327, strictPort: true },
 }));

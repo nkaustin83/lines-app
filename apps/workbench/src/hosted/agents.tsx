@@ -5,7 +5,7 @@
 import { Button, Notice } from "@wxbase/ui";
 import { useEffect, useState } from "react";
 
-import { claudeCommand, mcpAddress } from "./agent-words.ts";
+import { claudeCommand, mcpAddress, OTHER_AGENT } from "./agent-words.ts";
 import { AT } from "./hosted-place.ts";
 
 export type Agent = { clientId: string; name: string; from: string | null; sentTo: readonly string[]; elsewhere: boolean; since: string | null };
@@ -87,7 +87,7 @@ export function AgentsPanel({ door, origin, copy = clipboard }: { door: AgentsDo
         </Button>
       </div>
       <p className="m-0 text-sm text-text-2">
-        Any other agent: add this address as an MCP server, and it signs in the same way. <code data-agent-address="" className="wrap-anywhere select-all">{mcpAddress(origin)}</code>
+        {OTHER_AGENT} <code data-agent-address="" className="wrap-anywhere select-all">{mcpAddress(origin)}</code>
       </p>
       <p className="m-0 text-sm text-text-2">Every rule it asks spends the owner's AI Gateway, and each answer says what it cost.</p>
       {agents === null ? null : agents.length ? (

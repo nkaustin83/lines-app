@@ -48,7 +48,19 @@ for (const f of files(dist)) {
     const at = mark.exec(text);
     if (at) found.push(`${name} holds ${what}: ${at[0]}`);
   }
+  // One zod in a page: each copy names its own classes once, ZodString and ZodError among them. vite.config.ts's dedupe keeps it one.
+  if (name.endsWith(".js")) {
+    for (const cls of ["ZodString", "ZodError"]) {
+      const copies = text.match(new RegExp(`[\`"']${cls}[\`"'],`, "g"))?.length ?? 0;
+      if (copies > 1) found.push(`${name} holds ${copies} copies of zod (${cls} is made ${copies} times)`);
+    }
+  }
 }
+// The dedupe gives packages/shapes the workbench's zod. Asking for different versions would run the shapes on one they were not
+// written for, with no error until a page parses with it, so the two must ask for the same.
+const zodOf = (path) => JSON.parse(readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8")).dependencies?.zod ?? null;
+const zods = { workbench: zodOf("../package.json"), shapes: zodOf("../../../packages/shapes/package.json") };
+if (!zods.workbench || zods.workbench !== zods.shapes) found.push(`the workbench asks for zod ${zods.workbench} and packages/shapes for ${zods.shapes}: one copy is kept, so they must ask for the same`);
 // Both pages are there, each with its own code, or nothing above says much.
 const front = seen.includes("index.html") ? readFileSync(join(dist, "index.html"), "utf8") : "";
 if (!front || !seen.some((n) => /^assets\/index-/.test(n)) || /admin-/.test(front)) found.push("the page anyone may read is not there by itself");
@@ -58,4 +70,4 @@ if (found.length) {
   console.log(`A built page holds what it may not:\n${found.join("\n")}`);
   process.exit(1);
 }
-console.log("The page anyone may read holds no way to a model, no lab, no route, and no way to write a rule. The one a person signs in to holds only this Lines' own routes, and the chat alone may start a model call.");
+console.log("The page anyone may read holds no way to a model, no lab, no route, and no way to write a rule. The one a person signs in to holds only this Lines' own routes, and the chat alone may start a model call. Each page holds one zod.");

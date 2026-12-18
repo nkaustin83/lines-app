@@ -14,6 +14,7 @@ export const RULE_SURFACE_CSS = `
 .rule-draft .row label { display: flex; gap: 6px; align-items: center; }
 .rule-draft input[type=checkbox] { accent-color: var(--wx-accent); }
 .rule-draft button { font: inherit; font-size: 14px; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--wx-border-2); background: var(--wx-surface); color: var(--wx-text); }
+.rule-draft button:hover:not(:disabled) { border-color: var(--wx-text); }
 .rule-draft .note { margin: 0; font-size: 13px; color: var(--wx-text-2); }
 @media (max-width: 560px) { .rule-draft .option { grid-template-columns: minmax(0, 1fr); } }
 `;
