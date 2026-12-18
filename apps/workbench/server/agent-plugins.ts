@@ -35,6 +35,10 @@ export const JWKS_TABLE = "lines_jwks";
 export const ALLOW_PAGE = "/admin.html";
 /** What an agent may ask for: Lines' one scope, and a refresh, so a connection lasts past the hour of one token. */
 export const ASKED_SCOPES = ["lines.ask", "offline_access"] as const;
+/** How an agent gets a token here, and no other way: a code from the sign-in flow, and its refresh. */
+export const GRANTS = ["authorization_code", "refresh_token"] as const;
+/** How an agent proves it is itself at the token and revoke routes: by nothing but its address. Lines keeps no secret and fetches no key set. */
+export const CLIENT_AUTH = ["none"] as const;
 
 /** Who the authorize request was let through for, by the step in front of it: read by the fetch rule for that request alone. */
 let made: AsyncLocalStorage<{ role: string | null }> | null = null;
@@ -60,6 +64,8 @@ export function agentPlugins<P>(env: Env, kit: AgentKit<P> | undefined, pool: ()
       loginPage: "/admin.html",
       consentPage: ALLOW_PAGE,
       scopes: [...ASKED_SCOPES],
+      // The token route refuses any other grant, client_credentials among them, whatever a client's metadata says.
+      grantTypes: [...GRANTS],
       // Open registration stays off: the orchestrator's call, Dec 18.
       allowDynamicClientRegistration: false,
       allowUnauthenticatedClientRegistration: false,

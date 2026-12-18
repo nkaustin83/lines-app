@@ -58,12 +58,17 @@ export function priceBook(read: () => Promise<Prices> = readPrices, clock: () =>
 /** The one this Lines uses. */
 export const prices = priceBook();
 
-/** An issue of about 300 words, which is what "about" means in a price said before the issue is known. */
+/**
+ * The issue a price is said for, its title and body together, since the price is said before the issue is known. The middle one of
+ * vercel/eve's public issues is about 2,400 characters, and this counts a few more tokens than a model bills, so what it says is
+ * near what that one costs. A long issue costs more, and the words say so: Dec 18, one of 5,039 characters cost $0.000074.
+ */
 const ISSUE_CHARACTERS = 2000;
 
 /**
  * About what one call of this rule costs, in words. Tokens are counted as a race counts them: a third of the characters sent,
- * and 200 besides. Null where the model's price is not known, or is nothing the list says.
+ * and 200 besides. It says the length it stands for, unless the model charges the same for any. Null where the model's price is
+ * not known, or is nothing the list says.
  */
 export function aboutACall(job: Pick<Job, "instructions" | "options">, model: string, prices: Prices): string | null {
   const price = prices.get(model);
@@ -72,5 +77,7 @@ export function aboutACall(job: Pick<Job, "instructions" | "options">, model: st
   const usd = tokens * price.usdPerInputToken + price.usdPerCall;
   // Two figures, in plain digits: never 4.3e-5.
   const places = Math.max(2, 1 - Math.floor(Math.log10(usd)));
-  return `About $${usd.toFixed(Math.min(places, 12))} a call.`;
+  const about = `About $${usd.toFixed(Math.min(places, 12))} a call`;
+  if (!(price.usdPerInputToken > 0)) return `${about}, whatever the issue's length.`;
+  return `${about} for an issue of ${ISSUE_CHARACTERS.toLocaleString("en-US")} characters, title and body together. A longer issue costs more.`;
 }

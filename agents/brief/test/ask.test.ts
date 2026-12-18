@@ -297,7 +297,7 @@ test("eve's own MCP channel lists ask with the price that came after Lines start
   assert.match(said(before, "ask"), /The rules signed and on: type\./);
   now = await readPrices({ VERCEL_ENV: "production" }, gateway);
   const after = await list("good");
-  assert.match(said(after, "ask"), /About \$0\.0000\d+ a call\./);
+  assert.match(said(after, "ask"), /About \$0\.0000\d+ a call for an issue of 2,000 characters, title and body together\. A longer issue costs more\./);
   for (const name of ["apply", "decide_issue"]) assert.equal(said(after, name), `${name}, as it loaded`);
   assert.equal((await list("bad")).status, 401, "no one let in sees no list");
 });
@@ -369,11 +369,11 @@ test("where eve's shape is not the one known, or anything throws, eve's own argu
   assert.deepEqual([listed(atLoad), /About \$/.test(atLoad)], [["type"], false]);
 });
 
-test("each rule says about what a call costs at its own signed model, in plain digits, or nothing it does not know", async () => {
+test("each rule says about what a call costs at its own signed model, for what length of issue, in plain digits, or nothing it does not know", async () => {
   const prices = await readPrices({ VERCEL_ENV: "production" }, gateway);
   const type = jobs.find((j) => j.id === "type")!;
-  assert.match(aboutACall(type, "made-up/model-1", prices)!, /^About \$0\.0000\d{1,2} a call\.$/);
-  assert.match(aboutACall(type, "made-up/by-the-call", prices)!, /^About \$0\.0010 a call\.$/);
+  assert.match(aboutACall(type, "made-up/model-1", prices)!, /^About \$0\.0000\d{1,2} a call for an issue of 2,000 characters, title and body together\. A longer issue costs more\.$/);
+  assert.match(aboutACall(type, "made-up/by-the-call", prices)!, /^About \$0\.0010 a call, whatever the issue's length\.$/);
   for (const unknown of ["made-up/free", "made-up/not-listed"]) assert.equal(aboutACall(type, unknown, prices), null, unknown);
   const said = askDescription([{ job: type, model: "made-up/model-1" }, { job: jobs[1]!, model: "made-up/not-listed" }], prices);
   assert.equal(said.match(/About \$/g)?.length, 1);
@@ -387,6 +387,6 @@ test("the names and how to ask come before any client's cut, and this copy's own
   const out = execFileSync(process.execPath, ["--no-warnings", fileURLToPath(here("test/load-agent.mjs")), fileURLToPath(here("agent/lib/brief-rules.generated.ts"))], { env, encoding: "utf8" });
   const { description } = JSON.parse(out.trim().split("\n").at(-1)!) as { description: string };
   assert.ok(description.indexOf("\n\n") < 1000, "the head is short");
-  assert.ok(description.length < 4096 - 3 * 40, `${description.length} characters, with room for each rule's price`);
+  assert.ok(description.length < 4096 - 3 * 120, `${description.length} characters, with room for each rule's price`);
   assert.doesNotMatch(readFileSync(here("agent/lib/mcp.ts"), "utf8"), /\u2014/);
 });

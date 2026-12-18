@@ -3,7 +3,7 @@
 // metadata address, presses Allow, and the agent gets a token for this copy's /eve/v1/mcp alone; agentCaller knows them; a refresh
 // works until Disconnect, and fails after it. The agent's metadata comes from a stand-in transport that records each fetch.
 import assert from "node:assert/strict";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { after, before, beforeEach, test } from "node:test";
 
@@ -136,6 +136,7 @@ test("a member connects an agent by its address, presses Allow, and it gets a to
   assert.deepEqual(fetched, [AGENT], "the metadata, fetched once, for a member who may connect");
   assert.equal(`${back.origin}${back.pathname}`, BACK);
   assert.equal(back.searchParams.get("state"), "s1");
+  assert.equal(back.searchParams.get("iss"), AUTH, "the issuer comes back with the code, as the metadata says");
   assert.ok(tokens.access_token, JSON.stringify(tokens));
   assert.ok(tokens.refresh_token, JSON.stringify(tokens));
   const deps = agentCallerDeps(outside, verify)!;
@@ -256,8 +257,62 @@ test("the server's metadata is where RFC 8414 puts it for this issuer, and offer
   const mounted = new Set(routes.map((r) => r.path));
   const named = Object.entries(meta).filter(([k, v]) => typeof v === "string" && (k.endsWith("_endpoint") || k === "jwks_uri")).map(([k, v]) => [k, new URL(v as string).pathname]);
   assert.ok(named.length >= 4, JSON.stringify(named));
+  // The four Claude Code used on Dec 18 are all there: authorize, token, revoke, and the key set.
+  for (const k of ["authorization_endpoint", "token_endpoint", "revocation_endpoint", "jwks_uri"]) assert.equal(typeof meta[k], "string", k);
   for (const [k, path] of named) assert.ok(mounted.has(path as string), `${k}: ${path} is not served here`);
   for (const k of ["introspection_endpoint", "userinfo_endpoint", "end_session_endpoint"]) assert.equal(meta[k], undefined, k);
+  // It names only the grants and ways in that work here at the token route: a code and its refresh, with no secret and no key of the
+  // client's own, as Claude Code's own client metadata document declares them.
+  assert.deepEqual(meta["grant_types_supported"], ["authorization_code", "refresh_token"]);
+  assert.deepEqual(meta["token_endpoint_auth_methods_supported"], ["none"]);
+  assert.deepEqual(meta["response_types_supported"], ["code"]);
+  assert.deepEqual(meta["code_challenge_methods_supported"], ["S256"]);
+  assert.equal(meta["token_endpoint_auth_signing_alg_values_supported"], undefined);
+  const { revocation_endpoint_auth_methods_supported: revokeWays, revocation_endpoint_auth_signing_alg_values_supported: revokeAlgs, ...rest } = meta;
+  const said = JSON.stringify(rest);
+  for (const word of ["client_credentials", "client_secret_basic", "client_secret_post", "private_key_jwt"]) assert.ok(!said.includes(word), word);
+  // The revoke route's lists stay as the plugin writes them, until what Claude Code does with "none" there is known.
+  assert.deepEqual(revokeWays, ["client_secret_basic", "client_secret_post", "private_key_jwt"]);
+  assert.ok(Array.isArray(revokeAlgs) && revokeAlgs.length > 0);
+  // No client here can name a back-channel logout address: a metadata document that names one is refused, and nothing else makes a client.
+  for (const k of ["backchannel_logout_supported", "backchannel_logout_session_supported"]) assert.equal(meta[k], undefined, k);
+  // What it keeps, it does: DPoP (the next test), and the issuer on the way back (the connect test).
+  assert.equal(meta["authorization_response_iss_parameter_supported"], true);
+  assert.ok(Array.isArray(meta["dpop_signing_alg_values_supported"]));
+});
+
+test("what the metadata says is what the server does: Claude Code's way, with no secret, connects, refreshes and revokes; the rest is refused", async () => {
+  const post = (path: string, form: Record<string, string>, headers: Record<string, string> = {}) =>
+    route("POST", path)(new Request(`${ADDRESS}${path}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", ...headers }, body: new URLSearchParams(form) }));
+  const REVOKE = "/eve/v1/lines/auth/oauth2/revoke";
+  const m = await someone("mallory", 99, "member");
+  const { tokens } = await connect(m);
+  assert.ok(tokens.access_token && tokens.refresh_token, JSON.stringify(tokens));
+  // client_credentials: refused, for an agent someone allowed, as for any other.
+  const cc = await post(TOKEN, { grant_type: "client_credentials", client_id: AGENT, scope: "lines.ask" });
+  assert.equal(cc.status, 400);
+  assert.equal(((await cc.json()) as { error: string }).error, "unsupported_grant_type");
+  // A secret, sent either way: refused, even with a good refresh token.
+  const basic = await post(TOKEN, { grant_type: "refresh_token", refresh_token: tokens.refresh_token!, resource: RESOURCE }, { authorization: `Basic ${Buffer.from(`${encodeURIComponent(AGENT)}:a-made-up-secret`).toString("base64")}` });
+  assert.equal(basic.status, 401, await basic.clone().text());
+  const inBody = await post(TOKEN, { grant_type: "refresh_token", refresh_token: tokens.refresh_token!, client_id: AGENT, client_secret: "a-made-up-secret", resource: RESOURCE });
+  assert.equal(((await inBody.json()) as { error?: string }).error, "invalid_client");
+  // Claude Code's own refresh, with no secret, works.
+  const again = await refresh(tokens.refresh_token!);
+  assert.ok(again.access_token && again.refresh_token, JSON.stringify(again));
+  // Another agent's address cannot revoke it, and causes no fetch: the revoke is refused, and the token still refreshes. The plugin
+  // answers invalid_client, or temporarily_unavailable when its own fetch budget speaks first; either way it is refused.
+  const before = fetched.length;
+  const stranger = await post(REVOKE, { token: again.refresh_token!, token_type_hint: "refresh_token", client_id: "https://stranger.example/client.json" });
+  assert.ok(stranger.status >= 400, String(stranger.status));
+  assert.ok(["invalid_client", "temporarily_unavailable"].includes(String(((await stranger.json()) as { error?: string }).error)));
+  assert.equal(fetched.length, before, "nothing fetched for a stranger's revoke");
+  const third = await refresh(again.refresh_token!);
+  assert.ok(third.access_token && third.refresh_token, JSON.stringify(third));
+  // Its own revoke, with no secret: the refresh token is revoked, and refreshing with it then fails.
+  const revoked = await post(REVOKE, { token: third.refresh_token!, token_type_hint: "refresh_token", client_id: AGENT });
+  assert.equal(revoked.status, 200, await revoked.clone().text());
+  assert.equal((await refresh(third.refresh_token!)).error, "invalid_grant");
 });
 
 // Dec 18, in production: an agent's sign-in showed {"redirect":true,"url":"/admin.html?..."} as text, in place of the Allow page. The
@@ -397,4 +452,36 @@ test("authorize takes the Brief's server's own kind of request, GET and POST, wi
     );
     assert.equal(movesTo(posted, `POST ${JSON.stringify(more)}`).pathname, "/admin.html");
   }
+});
+
+test("DPoP, as the metadata says: an agent that proves a key gets a token bound to it, and that token works only with a proof by that key", async () => {
+  const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const { kty, crv, x, y } = publicKey.export({ format: "jwk" }) as Record<string, string>;
+  const part = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const proof = (htu: string, more: object = {}) => {
+    const signed = `${part({ typ: "dpop+jwt", alg: "ES256", jwk: { kty, crv, x, y } })}.${part({ jti: randomUUID(), htm: "POST", htu, iat: Math.floor(Date.now() / 1000), ...more })}`;
+    return `${signed}.${sign("sha256", Buffer.from(signed), { key: privateKey, dsaEncoding: "ieee-p1363" }).toString("base64url")}`;
+  };
+  const m = await someone("mallory", 99, "member");
+  const { verifier, challenge } = pkce();
+  const toAllow = new URL((await m.call("GET", AUTHORIZE, { query: authorizeQuery(challenge) })).headers.get("location") ?? "", ADDRESS);
+  const allowed = await m.call("POST", CONSENT, { json: { accept: true, oauth_query: toAllow.search.slice(1) } });
+  const allowBody = (await allowed.clone().json().catch(() => ({}))) as { url?: string; redirect_uri?: string };
+  const code = new URL(allowBody.url ?? allowBody.redirect_uri ?? allowed.headers.get("location") ?? "", ADDRESS).searchParams.get("code") ?? "";
+  const exchange = (dpop: string | null, form: Record<string, string>) =>
+    route("POST", TOKEN)(new Request(`${ADDRESS}${TOKEN}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", ...(dpop ? { dpop } : {}) }, body: new URLSearchParams({ client_id: AGENT, resource: RESOURCE, ...form }) }));
+  const t = (await (await exchange(proof(`${ADDRESS}${TOKEN}`), { grant_type: "authorization_code", code, redirect_uri: BACK, code_verifier: verifier })).json()) as Record<string, string>;
+  assert.equal(t["token_type"], "DPoP", JSON.stringify(t));
+  const bound = JSON.parse(Buffer.from(t["access_token"]!.split(".")[1]!, "base64url").toString()) as { cnf?: { jkt?: string } };
+  assert.ok(bound.cnf?.jkt, "the token names the agent's key");
+  const deps = agentCallerDeps(outside, verify)!;
+  const ath = createHash("sha256").update(t["access_token"]!).digest("base64url");
+  const as = (headers: Record<string, string>) => agentCaller(new Request(RESOURCE, { method: "POST", headers }), outside, deps);
+  assert.equal((await as({ authorization: `DPoP ${t["access_token"]}`, dpop: proof(RESOURCE, { ath }) }))?.handle, "mallory");
+  // Without the proof it is nothing: sent as a plain bearer token, or as DPoP with no proof.
+  assert.equal(await as({ authorization: `Bearer ${t["access_token"]}` }), null);
+  assert.equal(await as({ authorization: `DPoP ${t["access_token"]}` }), null);
+  // Its refresh asks for the proof too.
+  const unproved = (await (await exchange(null, { grant_type: "refresh_token", refresh_token: t["refresh_token"]! })).json()) as { error?: string };
+  assert.equal(unproved.error, "invalid_dpop_proof");
 });

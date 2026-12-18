@@ -7,16 +7,41 @@
 // server is reachable but the routes listed here: register, the client routes, userinfo, introspect and the rest are never mounted.
 import { agentSignIn, AUTH_PATH, mayConnect } from "./agent-access.ts";
 import { AUTHORIZE_PATH, signInFirst } from "./agent-gate.ts";
-import { asking } from "./agent-plugins.ts";
+import { asking, CLIENT_AUTH, GRANTS } from "./agent-plugins.ts";
 import type { CallerDeps } from "./agent-caller.ts";
 import type { Route } from "./hosted.ts";
 import type { PeoplePool } from "./people.ts";
 
-export { type AgentKit, agentPlugins, AGENT_TABLES, ALLOW_PAGE, ASKED_SCOPES, JWKS_TABLE } from "./agent-plugins.ts";
+export { type AgentKit, agentPlugins, AGENT_TABLES, ALLOW_PAGE, ASKED_SCOPES, CLIENT_AUTH, GRANTS, JWKS_TABLE } from "./agent-plugins.ts";
 import { account, authOf, type Outside } from "./sign-in.ts";
 
-/** What the plugin's metadata names that Lines never mounts, and the ways in that go with them. */
-export const UNSERVED = ["introspection_endpoint", "introspection_endpoint_auth_methods_supported", "introspection_endpoint_auth_signing_alg_values_supported", "userinfo_endpoint", "end_session_endpoint", "registration_endpoint"] as const;
+/**
+ * What the plugin's metadata names that Lines never mounts, and the ways in that go with them; the token route's signing list for a
+ * client's own key, which Lines never takes (the token route refuses a client_assertion); and back-channel logout, which no client here
+ * can use. DPoP stays: the token route binds a token to the agent's key, and agentCaller takes it only with that key's proof. The
+ * revoke route's two lists stay as the plugin writes them: Claude Code 2.1.352 reads revocation_endpoint_auth_methods_supported, and
+ * the plugin's list has no "none", so naming "none" there could change what Claude Code does when it revokes. Kept until that is known.
+ */
+export const UNSERVED = [
+  "introspection_endpoint",
+  "introspection_endpoint_auth_methods_supported",
+  "introspection_endpoint_auth_signing_alg_values_supported",
+  "userinfo_endpoint",
+  "end_session_endpoint",
+  "registration_endpoint",
+  "token_endpoint_auth_signing_alg_values_supported",
+  // No client here can have a back-channel logout address: the CIMD plugin refuses a metadata document that names one, open
+  // registration is off, and the routes that make or change a client are never mounted.
+  "backchannel_logout_supported",
+  "backchannel_logout_session_supported",
+] as const;
+/**
+ * What the metadata says works here, in place of the plugin's own lists, which name client_credentials and three ways in with a secret
+ * or a key: the two grants, and no secret at the token route. They are what Claude Code's own client metadata document declares:
+ * grant_types authorization_code and refresh_token, token_endpoint_auth_method none. The real plugin refuses the rest:
+ * agent-sign-in.test.ts.
+ */
+export const SERVED = { grant_types_supported: GRANTS, token_endpoint_auth_methods_supported: CLIENT_AUTH } as const;
 
 /** Better Auth, as sign-in.ts keeps it, with the plugins' own server calls. */
 type AgentAuth = { handler(request: Request): Promise<Response>; api: { getJwks?: (a?: object) => Promise<unknown> } };
@@ -100,7 +125,7 @@ export function agentAuthRoutes(outside: Outside): Route[] {
     return sent(request);
   };
   // The server's metadata names only what Lines mounts: the plugin's own document also names introspection, userinfo and the rest,
-  // which are never served here.
+  // which are never served here; and it names only the grants and ways in that work here (SERVED).
   // An answer that is not the document, an error, an empty body, or anything not a JSON object, is a plain 502, never passed through
   // untrimmed, and it never throws: only agents' sign-in stops. A copy with no sign-in server for agents answers 404, as before.
   const metadata = async (request: Request) => {
@@ -121,6 +146,7 @@ export function agentAuthRoutes(outside: Outside): Route[] {
     if (!doc || typeof doc !== "object" || Array.isArray(doc)) return Response.json({ error: "server_error", error_description: "The sign-in server gave no metadata." }, { status: 502 });
     const named = { ...(doc as Record<string, unknown>) };
     for (const name of UNSERVED) delete named[name];
+    for (const [name, list] of Object.entries(SERVED)) named[name] = [...list];
     return Response.json(named, { headers: { "cache-control": got.headers.get("cache-control") ?? "no-store" } });
   };
   return [

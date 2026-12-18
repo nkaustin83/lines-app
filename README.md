@@ -116,6 +116,7 @@ The account then waits. In **People**, you give it a yes, as an admin or a membe
 | Read the rules, the Brief, and the races | Yes | Yes | Yes |
 | Chat, and draft rules with the agent | Yes | Yes | Yes |
 | Start a race, which spends your money | Yes | Yes | No |
+| Connect a coding agent, whose calls spend your money | Yes | Yes | Yes |
 | Accept a rule, and sign its lines | Yes | No | No |
 | Say yes or no to people, and remove them | Yes | No | No |
 
@@ -160,6 +161,23 @@ Commit, push, and let Vercel deploy. Then, in your channel, mention Lines with t
 
 **The Try box** lets a visitor try your rules. It is off unless you set `LINES_TRY` to `1` and give it a key of your own, in `LINES_TRY_KEY`. Every visitor's try spends that key, so put a budget on it.
 
+### 7. Use your rules in your coding agent
+
+Your signed rules can answer your coding agent too. On Windows, put your app's own address in this, and paste it in PowerShell:
+
+```sh
+claude mcp add --transport http --scope user lines https://<your app's address>/eve/v1/mcp; claude mcp login lines
+```
+
+Your account, at `<your app's address>/admin`, shows the same command with your address already in it, and a Copy button. No secret is in it. Claude Code opens Lines in your browser: sign in as you always do, then press **Allow**. The same line is written for Terminal on a Mac or Linux, but it has not been tried there yet.
+
+Then ask, in Claude Code, by the rule's name: "Ask Lines for the type of owner/name issue 123." It answers with a pick, a score, and what the call cost, or says a person should decide. It files nothing.
+
+- **Who can connect one:** you, an admin, or a member. Never an account that waits.
+- **Every call spends your AI Gateway.** Lines puts no cap on it by day or by person, so put a budget on the Gateway.
+- **To stop one,** press **Disconnect** on your account.
+- **Another agent** takes the address alone: `https://<your app's address>/eve/v1/mcp`. Lines lets no agent register itself, so it must be able to sign in with a client ID metadata document, as Claude Code does. No other agent has been tried yet.
+
 `pnpm lines help` lists every command. [`agents/brief/.env.example`](agents/brief/.env.example) names every variable. [`SECURITY.md`](SECURITY.md) says what Lines can and cannot reach.
 
 ## How it sits beside EVE's `auto()`
@@ -197,6 +215,7 @@ Your agent gets one tool. A person gets the question, and your function gets the
 | The workbench, on the web: a race | Works. The 150-issue race above ran there |
 | The workbench, on the web: a yes becomes a commit | Proven live on a real repo: an owner signed in by email accepts, and a member's draft the owner accepted, each a commit naming the owner |
 | The workbench, on the web: sign-in by email | Proven live: sign-up by a code, a wrong or spent code refused, the limit on codes, and an unknown address answered like a known one |
+| Your rules in your coding agent | Works on a live Lines: Claude Code, on Windows, signed in and asked a signed rule, and a real model answered. Not yet tried on a Mac, on Linux, or on a new copy |
 | Deploy it, on a new copy | Proven live: by the button and the setup page, in about 19 minutes |
 | On a new copy: a member's chat, an admin's race, and the owner's sign | Proven with stand-ins only. Live model calls on a Vercel Hobby team need bought AI Gateway credit, and the page has no exception press yet |
 
