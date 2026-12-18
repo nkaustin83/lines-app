@@ -7,7 +7,7 @@
 // each car moves toward its real count at the pace those reads measured, and never past it, and the tower counts the same way:
 // race-motion.ts, by Nate's "now" order of Dec 17, part 3. With reduced motion, the line and the cars hold still, and only the words
 // and the numbers change. Black, white, and grey; red only on the lights.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { money } from "./race.ts";
 import { advance, CATCH_UP_MS, countOf, type Motion, onRead, placeOf } from "./race-motion.ts";
@@ -59,15 +59,12 @@ export function CostWait({ from, since }: { from: string; since: number }) {
   );
 }
 
-/** The five lights, once per race: they fill red, 0.4 seconds apart, then all go out together. Each step waits for the one
- *  before it to be drawn, so all five are always seen, even on a busy machine: two timers set ahead of time could fire
- *  in one turn, and five would never be drawn. onOut is held steady by the track, so a new render never starts them over. */
-function Lights({ onOut }: { onOut: (lit: number) => void }) {
-  const [lit, setLit] = useState(0);
-  useEffect(() => {
-    const t = setTimeout(() => (lit < 5 ? setLit(lit + 1) : onOut(lit)), 400);
-    return () => clearTimeout(t);
-  }, [lit, onOut]);
+/**
+ * The five lights, once per race. They follow the real race, by the orchestrator's call dec17-start-lights, Dec 17, Nate's to change
+ * on his look: they fill red, 0.4 seconds apart, while the race is set up, hold at five, and all go out the moment the first call
+ * comes back. So a car never moves under a lit light, and the cars still show the real count. The track keeps the count lit.
+ */
+function Lights({ lit }: { lit: number }) {
   return (
     <div data-lights={lit} aria-hidden="true" className="flex gap-2">
       {[1, 2, 3, 4, 5].map((n) => (
@@ -148,9 +145,23 @@ const order = (models: RaceProgress["models"]) => [...models].sort((a, b) => Num
 /** 2A: the race, from the lights to the finish. `progress` is null until the server has counted the first calls back. */
 export function RaceTrack({ progress, planned, lights, finished, stopped }: { progress: RaceProgress | null; planned: RaceProgress; lights: boolean; finished: boolean; stopped?: string | null }) {
   const [out, setOut] = useState(() => !lights || stillWanted());
+  const [lit, setLit] = useState(0);
   // How many lights were drawn before they went out here, held, so a check waits on it, never on the lights' passing moments.
   const [ran, setRan] = useState<number | null>(null);
-  const lightsOut = useCallback((lit: number) => (setRan(lit), setOut(true)), []);
+  const first = (progress?.back ?? 0) > 0;
+  // One more light each 0.4 seconds, up to five, each waiting for the one before it to be drawn, so none is skipped on a busy machine.
+  useEffect(() => {
+    if (out || first || lit >= 5) return;
+    const t = setTimeout(() => setLit(lit + 1), 400);
+    return () => clearTimeout(t);
+  }, [out, first, lit]);
+  // The first call back puts them all out: in the same frame its car first moves, never after.
+  useEffect(() => {
+    if (out || !first) return;
+    setRan(lit);
+    setOut(true);
+  }, [out, first, lit]);
+  const lightsOn = !out && !first;
   const now = progress ?? planned;
   const shown = useShown(progress, finished || stillWanted());
   const seen = (m: RaceProgress["models"][number]) => (finished ? m.back : Math.min(m.back, shown.get(m.id) ?? m.back));
@@ -158,7 +169,7 @@ export function RaceTrack({ progress, planned, lights, finished, stopped }: { pr
   const leader = ranked[0] && ranked[0].back > 0 && !ranked[0].dropped ? ranked[0].id : null;
   return (
     <div data-race-track="" data-finished={finished ? "" : undefined} data-lights-out={ran ?? undefined} className="grid gap-3">
-      {out ? null : <Lights onOut={lightsOut} />}
+      {lightsOn ? <Lights lit={lit} /> : null}
       <div className="grid gap-2">
         {now.models.map((m) => {
           const at = placeOf(seen(m), m.calls);

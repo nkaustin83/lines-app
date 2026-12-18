@@ -142,7 +142,8 @@ test.beforeEach(async () => {
   issues = ISSUES;
   paced = null;
   models = [{ id: "made-up/swift-1", usdPerInputToken: 1e-7, usdPerCall: 0, zeroDataRetention: "all" }];
-  await made.db.query(`delete from "lines_races"`);
+  // Each check signs in afresh, as hosted.spec.ts's do: the sign-in limit starts again for each, so ten checks never meet it.
+  for (const t of ["lines_races", "lines_rate_limit"]) await made.db.query(`delete from "${t}"`);
   const files: Record<string, string> = { "rules/lists.json": text("rules/lists.json"), "config/owner.json": text("config/owner.json") };
   for (const id of ["area", "has-proof", "priority", "type"]) for (const f of ["rule.json", "labels.json"]) files[`rules/${id}/${f}`] = text(`rules/${id}/${f}`);
   Object.assign(files, await yesesFor(...["area", "has-proof", "priority", "type"].map((id) => text(`rules/${id}/rule.json`))));
@@ -190,23 +191,23 @@ test("1A: while the cost is read, a line sweeps, a clock counts, and it says not
   await expect(wait).toHaveCount(0);
 });
 
-test("2A: lights out, then a time trial: the car sits on the grid, moves only as calls come back, and finishes", async ({ page }) => {
+test("2A: lights out at the first call back, then a time trial: the car sits on the grid, moves only as calls come back, and finishes", async ({ page }) => {
   await openRace(page);
   await pickAndCost(page);
   await go(page);
   const track = panel(page).locator("[data-race-track]");
-  // Wait on what the track holds once all five lights were drawn and went out, never on the lights' passing moments: Dec 16,
-  // under the queue's load, five was a moment the check missed. The picture of the lights is for the review alone: taken
-  // when they are still up, and nothing rests on it.
-  if (await track.locator("[data-lights]").isVisible()) await shot(page, "race-2a-lights");
-  await expect(track).toHaveAttribute("data-lights-out", "5");
-  await expect(track.locator("[data-lights]")).toHaveCount(0);
+  // dec17-start-lights: with nothing back, all five light and hold; the car waits on the grid under them.
+  await expect(track.locator("[data-lights]")).toHaveAttribute("data-lights", "5");
+  await shot(page, "race-2a-lights");
   // One model: one car, one row. On the grid until the first count.
   await expect(track.locator("[data-car]")).toHaveCount(1);
   await expect(track.locator("[data-tower-row]")).toHaveCount(1);
   await expect(track.locator("[data-car]")).toHaveAttribute("data-at", "0.000");
   await expect(status(page)).toHaveText("Racing: 0 of 40 calls back. You can leave this page; the race goes on.");
   gate.allowed = 20;
+  // The first call back puts all five out, at once.
+  await expect(track).toHaveAttribute("data-lights-out", "5", { timeout: 10_000 });
+  await expect(track.locator("[data-lights]")).toHaveCount(0);
   await expect(status(page)).toHaveText("Racing: 20 of 40 calls back. You can leave this page; the race goes on.", { timeout: 10_000 });
   await expect(track.locator("[data-car]")).toHaveAttribute("data-at", "0.500");
   await expect(track.locator('[data-tower-row="made-up/swift-1"]')).toContainText("P1");
@@ -353,6 +354,87 @@ test("150 calls in about 4 s: each car is seen in at least 8 places on the way, 
   }
 });
 
+// The orchestrator's call dec17-start-lights, Nate's to change on his look: the lights follow the real race. They light one by one
+// while it is set up, and all go out the moment the first call comes back, so a car never moves under a lit light.
+test("the lights follow the real race: lit while nothing is back, all out at the first call, and no car moves under a lit light; light and dark", async ({ page }) => {
+  test.setTimeout(90_000);
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await made.db.query(`delete from "lines_races"`);
+    gate.allowed = 0;
+    await openRace(page);
+    await pickAndCost(page);
+    await expect(panel(page).locator("[data-race-cost]")).toBeVisible({ timeout: 15_000 });
+    // Every frame: a car past the grid while any light is lit is a fault.
+    await panel(page).evaluate((el) => {
+      const win = el.ownerDocument.defaultView as unknown as { faults: string[] };
+      win.faults = [];
+      const look = () => {
+        const lit = el.querySelector<HTMLElement>("[data-lights]");
+        if (lit && Number(lit.dataset["lights"]) > 0) for (const car of el.querySelectorAll<HTMLElement>("[data-car]")) if (Number(car.dataset["at"]) > 0) win.faults.push(`${car.dataset["car"]} at ${car.dataset["at"]} under ${lit.dataset["lights"]} lights`);
+        el.ownerDocument.defaultView!.requestAnimationFrame(look);
+      };
+      el.ownerDocument.defaultView!.requestAnimationFrame(look);
+    });
+    await panel(page).getByRole("button", { name: "Race", exact: true }).click();
+    const track = panel(page).locator("[data-race-track]");
+    await expect(track.locator("[data-lights]")).toHaveAttribute("data-lights", "5");
+    await expect(track.locator("[data-car]")).toHaveAttribute("data-at", "0.000");
+    // They hold at five while nothing is back.
+    await page.waitForTimeout(800);
+    await expect(track.locator("[data-lights]")).toHaveAttribute("data-lights", "5");
+    if (MOTION) await panel(page).screenshot({ path: join(MOTION, `race-lights-${scheme}-1-lit.png`) });
+    gate.allowed = 12;
+    await expect(track.locator("[data-lights]")).toHaveCount(0, { timeout: 10_000 });
+    await expect(track).toHaveAttribute("data-lights-out", "5");
+    await expect(status(page)).toContainText("Racing: 12 of 40", { timeout: 10_000 });
+    if (MOTION) await panel(page).screenshot({ path: join(MOTION, `race-lights-${scheme}-2-out.png`) });
+    expect(await panel(page).evaluate((el) => (el.ownerDocument.defaultView as unknown as { faults: string[] }).faults)).toEqual([]);
+    gate.allowed = 28;
+    await expect(status(page)).toContainText("Finished", { timeout: 10_000 });
+  }
+});
+
+// Planning's shell order, Part 3: "a race (each batch of calls back is a progress event, so the pane shows it live; the proposed
+// lines are its proposal; Sign stays the typed press in Rules, never a pane yes) ... Current work in the rail lists runs going."
+test("a race going is in Current work, and the Work pane follows it live to its proposed lines, with no yes of its own; light and dark", async ({ page }) => {
+  test.setTimeout(90_000);
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await made.db.query(`delete from "lines_races"`);
+    gate.allowed = 0;
+    await openRace(page);
+    await pickAndCost(page);
+    await go(page);
+    gate.allowed = 10;
+    await expect(status(page)).toContainText("Racing: 10 of 40", { timeout: 10_000 });
+    // Current work lists it while it goes; it opens Runs.
+    const current = page.getByRole("region", { name: "Current work" });
+    await expect(current.getByRole("button", { name: "Racing models on type" })).toBeVisible({ timeout: 10_000 });
+    await current.getByRole("button", { name: "Racing models on type" }).click();
+    const card = page.locator("[data-frame-layout='run'] [data-run]").filter({ hasText: "Racing models on type." });
+    await card.getByRole("button", { name: "Show it in the pane" }).click();
+    const pane = page.locator("[data-work-pane]");
+    const events = pane.locator("[data-events] li");
+    await expect(events.last()).toContainText("10 of 40 calls back", { timeout: 10_000 });
+    const before = await events.count();
+    // Each batch back is one more event, live.
+    gate.allowed = 15;
+    await expect(events.last()).toContainText("25 of 40 calls back", { timeout: 10_000 });
+    expect(await events.count()).toBeGreaterThan(before);
+    await shot(page, `shell-3-race-live-${scheme}`);
+    gate.allowed = 15;
+    await expect(events.last()).toContainText("The race of type finished: 40 of 40 calls came back.", { timeout: 10_000 });
+    // Each model's output: its proposed lines, or why it proposes none. Forty made-up cases may be too few for lines.
+    await expect(pane.getByRole("region", { name: "Outputs" })).toContainText(/made-up\/swift-1('s proposed lines| proposes no lines) for type/, { timeout: 10_000 });
+    // Its lines are an output, never a yes in the pane: no proposal, no Yes button. Signing stays the typed press in Rules.
+    await expect(pane.locator("[data-proposal]")).toHaveCount(0);
+    await expect(pane.getByRole("button", { name: /^Yes/ })).toHaveCount(0);
+    await expect(current.getByRole("button", { name: "Racing models on type" })).toHaveCount(0, { timeout: 10_000 });
+    await shot(page, `shell-3-race-done-${scheme}`);
+  }
+});
+
 test("with reduced motion, nothing moves: no lights, a still line, and cars that jump", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await openRace(page);
@@ -376,8 +458,8 @@ test("light and dark: the same race, in each", async ({ browser }) => {
     await openRace(page);
     await pickAndCost(page);
     await go(page);
-    await expect(panel(page).locator("[data-lights]")).toHaveCount(0, { timeout: 4000 });
     gate.allowed = 25;
+    await expect(panel(page).locator("[data-lights]")).toHaveCount(0, { timeout: 10_000 });
     await expect(status(page)).toContainText("Racing: 25 of 40", { timeout: 10_000 });
     await shot(page, `race-2a-${scheme}`);
     gate.allowed = 15;

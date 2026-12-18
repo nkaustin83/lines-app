@@ -576,6 +576,57 @@ test("Needs you shows what waits on the owner: a person waiting and a draft sent
 });
 
 // Part 2: At a glance. Each figure is read from what Lines keeps and opens what it counts; one with nothing says so in words.
+// Planning's shell order, Part 3, in Nate's "now" order of Dec 17: "Lines' runs become seam runs, with events and outputs".
+test("Runs: the morning Brief, an eve draft, and a yes as a pull request each open in the Work pane with what they made; light, dark, and a phone", async ({ page }) => {
+  test.setTimeout(90_000);
+  via = "pr";
+  await signIn(page);
+  await inRules(page);
+  // An eve draft, by the chat.
+  says = { body: { says: "Here is one.", draft: DRAFT, changes: false, advice: [], note: null, ...COSTS } };
+  await ask(page, "Draft a rule for issues with no steps");
+  await expect(row(page, "has-steps")).toContainText("Draft");
+  // A yes, as a pull request.
+  await write(page);
+  await button(page, "Convert").click();
+  await expect(page.getByText("It counts once that is merged, and not squashed.").first()).toBeVisible();
+  // Runs, from the rail: this page's own two, and the morning Brief the server keeps. Newest first.
+  await page.getByRole("region", { name: "Places" }).getByRole("button", { name: "Runs", exact: true }).click();
+  const cards = page.locator("[data-frame-layout='run'] [data-run]");
+  await expect(cards).toHaveCount(3, { timeout: 15_000 });
+  await expect(cards).toContainText(["Your yes on stale, as a pull request.", "eve drafted has-steps.", "The morning Brief."]);
+  const pane = page.locator("[data-work-pane]");
+  const show = async (title: string) => {
+    await cards.filter({ hasText: title }).getByRole("button", { name: "Show it in the pane" }).click();
+    await expect(pane.getByRole("region", { name: "Progress" })).toContainText(title);
+  };
+  // The yes: its output is the pull request, with its address.
+  await show("Your yes on stale, as a pull request.");
+  await expect(pane.locator("[data-events]")).toContainText("Your press for stale is in a pull request");
+  await pane.getByRole("button", { name: "Open The pull request, its start and its finish" }).click();
+  await expect(page.locator("[data-output-float]")).toContainText(`The pull request on GitHub: https://github.com/${owner}/lines/pull/1`);
+  await page.keyboard.press("Escape");
+  // eve's draft: the rule as eve wrote it, a draft until the owner converts it.
+  await show("eve drafted has-steps.");
+  await expect(pane.locator("[data-events]")).toContainText("nothing changes until you press Convert");
+  await expect(pane.getByRole("region", { name: "Outputs" })).toContainText("has-steps, as eve wrote it");
+  // The morning Brief: what it filed and asked, and each card.
+  await show("The morning Brief.");
+  await expect(pane.locator("[data-events]")).toContainText("The morning Brief filed 3 cards and asked 2 questions.");
+  await expect(pane.getByRole("region", { name: "Outputs" })).toContainText("public-org/history#12");
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await shot(page, `shell-3-runs-${scheme}`);
+  }
+  // A phone: every run is there, and none is wider than the screen.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(cards).toHaveCount(3);
+  for (const card of await cards.all()) expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await shot(page, "shell-3-runs-phone");
+  // Nothing was signed or accepted by any of it: the yes waits for its merge, and has-steps is a draft.
+  expect(gitHub.messages().length).toBe(1);
+});
+
 test("At a glance: waiting, rules signed, the last race, and the last Brief, each opening what it counts", async ({ page }) => {
   await signIn(page);
   await page.goto(`${address}/admin.html`);

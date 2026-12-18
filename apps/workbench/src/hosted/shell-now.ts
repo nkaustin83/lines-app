@@ -24,8 +24,8 @@ export type ShellParts = {
 
 const ruleIdOf = (rule: unknown): string => (rule && typeof rule === "object" && typeof (rule as { id?: unknown }).id === "string" ? (rule as { id: string }).id : "");
 
-/** The last Brief, from the route, or null when it could not be read. */
-async function briefOf(get: typeof fetch): Promise<ShellNow["brief"]> {
+/** The last Brief, from the route, or null when it could not be read. The Work pane's runs read it too: shell Part 3. */
+export async function briefOf(get: typeof fetch): Promise<ShellNow["brief"]> {
   try {
     const res = await get(BRIEF_TODAY, { headers: { accept: "application/json" } });
     if (!res.ok) return null;

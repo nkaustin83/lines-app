@@ -12,6 +12,7 @@ import type { ReadRule } from "../rules/read-rules.ts";
 import { type More, ruleViews } from "../rules/rule-views.ts";
 import type { feedOf, glanceOf, needViews, ShellNow } from "./needs.ts";
 import { mayAccept } from "./only-owner.ts";
+import type { RunBook } from "./runs.ts";
 
 /** The rules on the page, and how the floats read them. None: Rules is empty. */
 export type RulesRead = { rules: readonly ReadRule[]; readAt: string; more?: More; how?: string };
@@ -24,10 +25,15 @@ type Options = {
    * and 2. Handed in by the signed-in page alone, so the page anyone may read holds none of it: scripts/check-hosted.mjs.
    */
   shell?: Shell;
+  /**
+   * Lines' runs, for the Work pane, the Run layout, and Current work: races, the morning Brief, eve's drafts and the owner's yeses.
+   * Planning's shell order, Part 3, in Nate's "now" order of Dec 17. Handed in by the signed-in page alone.
+   */
+  runs?: RunBook;
 };
 export type Shell = { read: () => Promise<ShellNow>; feed: typeof feedOf; glance: typeof glanceOf; views: typeof needViews };
 
-export function linesSeam({ owner, rules, now = () => new Date().toISOString(), shell }: Options): MountSeam {
+export function linesSeam({ owner, rules, now = () => new Date().toISOString(), shell, runs }: Options): MountSeam {
   const none = (what: string) => Promise.reject(new Error(`Lines has no ${what} yet.`));
   const view = (p: Pointer) => {
     const read = rules?.() ?? { rules: [], readAt: now() };
@@ -55,10 +61,12 @@ export function linesSeam({ owner, rules, now = () => new Date().toISOString(), 
       throw new Error(`Lines has no proposal ${proposal} waiting. Nothing changed.`);
     },
 
-    events: () => () => {},
-    run: async (id: string): Promise<Run> => none(`run ${id}`),
-    runs: async (): Promise<Run[]> => [],
-    outputs: async (): Promise<Output[]> => [],
+    // Each run's events from 0, then live; where it is; and what it made. A race's proposed lines are an output, never a proposal here:
+    // signing them stays the owner's typed press on the race panel.
+    events: (id, listen) => (runs ? runs.events(id, listen) : () => {}),
+    run: async (id: string): Promise<Run> => runs?.run(id) ?? none(`run ${id}`),
+    runs: async (): Promise<Run[]> => runs?.runs() ?? [],
+    outputs: async (id: string): Promise<Output[]> => runs?.outputs(id) ?? [],
     // Needs you tells the truth: what waits on the owner. With nothing, no card, and the Brief's own words stay.
     feed: async (): Promise<Feed> => (shell ? shell.feed(await shell.read()) : { app: "lines", asOf: now(), cards: [] }),
     glance: async (): Promise<Glance[]> => (shell ? shell.glance(await shell.read()) : []),

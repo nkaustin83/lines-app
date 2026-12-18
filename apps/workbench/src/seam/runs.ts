@@ -1,0 +1,231 @@
+// Lines' runs, as the base's Work pane and Run layout read them, by planning's shell order, Part 3, in Nate's "now" order of Dec 17:
+// "Lines' runs become seam runs, with events and outputs: a race (each batch of calls back is a progress event, so the pane shows it
+// live; the proposed lines are its proposal; Sign stays the typed press in Rules, never a pane yes), the morning Brief (cards filed,
+// labels, questions), an EVE draft, and a yes that becomes a pull request (its output links the pull request). Current work in the
+// rail lists runs going."
+//
+// A race and the morning Brief are read from what the server keeps, so they come back after a reload. An eve draft and a yes are this
+// page's own: the server keeps no run of them, so a reload starts without them. Nothing here acts, asks, or signs: a race's proposed
+// lines are its output, and signing them stays the owner's typed press on the race panel.
+import type { Output, ProgressEvent, Run, RunStage } from "@wxbase/contracts";
+
+import { type Race, linesInWords } from "../ruleset/race.ts";
+import { raceEvent, raceRunOf } from "../ruleset/race-feed.ts";
+
+/** This morning's Brief, as the route says it: when, how many cards it filed and asked, and each card. */
+export type BriefToday = { at: string | null; filed: number; asked: number; items: readonly { subject: string; rule: string; pick: string | null; filed: boolean }[] };
+
+/** One run as the book keeps it: where it is, its events from 0, and what it made. */
+type Kept = { run: Run; events: ProgressEvent[]; outputs: Output[]; going: boolean; last?: { seq: number | undefined; back: number; ended: boolean } };
+
+const iso = (at: string | number) => new Date(at).toISOString();
+const NONE = { trouble: "none" } as const;
+/** Each with its words: Run titles and event words are sentences, never empty. */
+const ended = (stage: RunStage) => stage === "done" || stage === "failed" || stage === "cancelled";
+
+/** A race's stage: going, or done when calls came back, or failed when none did. */
+function raceStage(r: Race): RunStage {
+  if (r.endedAt === null) return "working";
+  const p = r.progress;
+  const back = p ? p.back - p.models.reduce((n, m) => n + m.failed, 0) : (r.run?.models.reduce((n, m) => n + m.asked - m.failed, 0) ?? 0);
+  return back > 0 ? "done" : "failed";
+}
+
+/** What a finished race made: each model's proposed lines, to sign on the race panel in Rules, or why it proposes none. */
+export function raceOutputs(r: Race): Output[] {
+  if (!r.run || !r.endedAt) return [];
+  return r.run.models.map((m) => ({
+    id: `${raceRunOf(r.id)}:${m.id}`,
+    title: m.line ? `${m.id}'s proposed lines for ${r.rule}` : `${m.id} proposes no lines for ${r.rule}`,
+    at: iso(r.endedAt!),
+    start: { kind: "empty" as const, says: "No lines from this race before it ran." },
+    finish: m.line ? { kind: "text" as const, text: `${linesInWords(m.line)} Nothing is signed. To sign them, open ${r.rule}'s race in Rules and type its name.` } : { kind: "empty" as const, says: m.why?.trim() || "It proposes no lines." },
+  }));
+}
+
+/** A race, as a run, first seen now: its start, where it is, and its end. A reader's own numbering, from 0 with no gap. */
+function raceKept(r: Race): Kept {
+  const id = raceRunOf(r.id);
+  const stage = raceStage(r);
+  const kept: Kept = { run: { id, title: `Racing models on ${r.rule}.`, stage, trouble: NONE }, events: [], outputs: raceOutputs(r), going: r.endedAt === null };
+  const grid = r.progress ? { ...r.progress, back: 0, models: r.progress.models.map((m) => ({ ...m, back: 0, right: 0, failed: 0, spentUsd: 0 })) } : null;
+  if (grid) kept.events.push(raceEvent(r.id, r.rule, grid, null, { seq: 0, at: iso(r.startedAt) })!);
+  else kept.events.push({ run: id, seq: 0, at: iso(r.startedAt), stage: "working", says: `Racing models on ${r.rule}.` });
+  return raceSeen(kept, r);
+}
+
+/** A race read again: an event for each new count back, and one for its end. */
+function raceSeen(kept: Kept, r: Race): Kept {
+  const p = r.progress ?? null;
+  const done = r.endedAt !== null;
+  const next = (e: ProgressEvent | null) => e && kept.events.push(e);
+  const seq = () => kept.events.length;
+  if (p && !done && p.back > 0 && (kept.last?.back ?? 0) !== p.back) next(raceEvent(r.id, r.rule, p, null, { seq: seq(), at: iso(p.at ?? Date.now()) }));
+  if (done && !kept.last?.ended) {
+    const end = p ?? { calls: 0, back: 0, spentUsd: 0, capUsd: 0, models: [] };
+    const e = raceEvent(r.id, r.rule, end, { why: r.why }, { seq: seq(), at: iso(r.endedAt!) });
+    if (e) next({ ...e, stage: raceStage(r) });
+  }
+  kept.run = { ...kept.run, stage: raceStage(r) };
+  kept.outputs = raceOutputs(r);
+  kept.going = !done;
+  kept.last = { seq: p?.seq, back: p?.back ?? 0, ended: done };
+  return kept;
+}
+
+/** This morning's Brief, as a run that is done: what it filed and asked, and each card. Null when it cannot say when it ran. */
+export function briefKept(b: BriefToday): Kept | null {
+  if (!b.at || Number.isNaN(Date.parse(b.at))) return null;
+  const id = `brief:${iso(b.at)}`;
+  const at = iso(b.at);
+  const says = `The morning Brief filed ${b.filed} ${b.filed === 1 ? "card" : "cards"} and asked ${b.asked} ${b.asked === 1 ? "question" : "questions"}.`;
+  return {
+    run: { id, title: "The morning Brief.", stage: "done", trouble: NONE },
+    events: [{ run: id, seq: 0, at, stage: "done", says, partial: { done: b.filed + b.asked, total: b.filed + b.asked, failed: 0 } }],
+    outputs: b.items.map((i, n) => ({
+      id: `${id}:${n}`,
+      title: i.subject,
+      at,
+      start: { kind: "empty" as const, says: "Not sorted yet." },
+      finish: { kind: "text" as const, text: i.filed && i.pick ? `Filed by ${i.rule}: labeled ${i.pick}.` : i.pick ? `${i.rule} suggested ${i.pick}, and asked you.` : `${i.rule} asked you.` },
+    })),
+    going: false,
+  };
+}
+
+/** One step done on this page, as a run: an eve draft, or a yes. */
+export type Step = { id: string; title: string; says: string; at: string; outputs?: readonly Output[] };
+const stepKept = (s: Step): Kept => ({ run: { id: s.id, title: s.title, stage: "done", trouble: NONE }, events: [{ run: s.id, seq: 0, at: s.at, stage: "done", says: s.says }], outputs: [...(s.outputs ?? [])], going: false });
+
+/** An eve draft: the rule eve wrote, in Rules as a draft, that nothing runs until the owner converts it. */
+export function draftStep(n: number, rule: { id: string; question: string; options: readonly { id: string; sentence: string }[] }, changed: boolean, mine: boolean, at = new Date().toISOString()): Step {
+  const name = rule.id || "a rule";
+  const id = `draft:${n}`;
+  const words = [rule.question, ...rule.options.map((o) => `${o.id}: ${o.sentence}`)].filter((w) => w.trim() !== "").join("\n");
+  return {
+    id,
+    title: `eve ${changed ? "changed" : "drafted"} ${name}.`,
+    says: `eve ${changed ? "changed" : "drafted"} ${name}. It is in Rules, a draft, and nothing changes until ${mine ? "you press" : "the owner presses"} Convert.`,
+    at,
+    outputs: [{ id: `${id}:rule`, title: `${name}, as eve wrote it`, at, start: { kind: "empty", says: changed ? "The draft before eve changed it." : "No draft before." }, finish: words ? { kind: "text", text: words } : { kind: "empty", says: "No words yet." } }],
+  };
+}
+
+/** A yes given here, saved by a commit, or in a pull request whose address is its output. */
+export function yesStep(n: number, rule: string, said: string, saved: { url: string | null; via: "commit" | "pr" }, at = new Date().toISOString()): Step {
+  const id = `yes:${n}`;
+  const pr = saved.via === "pr";
+  return {
+    id,
+    title: pr ? `Your yes on ${rule}, as a pull request.` : `Your yes on ${rule}.`,
+    says: said,
+    at,
+    outputs:
+      pr || saved.url
+        ? [{ id: `${id}:${pr ? "pull" : "commit"}`, title: pr ? "The pull request" : "The commit", at, start: { kind: "empty", says: "Not on GitHub before." }, finish: saved.url ? { kind: "text", text: `${pr ? "The pull request" : "The commit"} on GitHub: ${saved.url}${pr ? "\nIt counts once that is merged, and not squashed." : ""}` } : { kind: "empty", says: "GitHub gave no address for it." } }]
+        : [],
+  };
+}
+
+export type RunBook = {
+  /** Every run, oldest first. */
+  runs(): Run[];
+  run(id: string): Run | null;
+  outputs(id: string): Output[];
+  /** A run's events from 0, then each new one as it comes. Returns the way to stop. */
+  events(id: string, listen: (e: ProgressEvent) => void): () => void;
+  /** Runs going now, for the rail's Current work. */
+  going(): Run[];
+  /** One step done on this page. */
+  note(s: Step): void;
+  /** Reads the races and the Brief again; while a race goes, again each `everyMs`. */
+  refresh(): Promise<void>;
+  /** Hears any change. Returns the way to stop. */
+  watch(f: () => void): () => void;
+};
+
+/**
+ * The book of Lines' runs. `races` and `brief` read what the server keeps; null is a read that failed, which changes nothing kept.
+ * While a race goes, races are read every `everyMs`, Nate's "now" order of Dec 17: "the page reads it every 500 ms".
+ */
+export function runBook({ races, brief, everyMs = 500, wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)) }: { races?: () => Promise<readonly Race[] | null>; brief?: () => Promise<BriefToday | null>; everyMs?: number; wait?: (ms: number) => Promise<void> }): RunBook {
+  const kept = new Map<string, Kept>();
+  const order: string[] = [];
+  const listeners = new Map<string, Set<(e: ProgressEvent) => void>>();
+  const watchers = new Set<() => void>();
+  let polling = false;
+
+  const keep = (k: Kept) => {
+    if (!kept.has(k.run.id)) order.push(k.run.id);
+    const before = kept.get(k.run.id)?.events.length ?? 0;
+    kept.set(k.run.id, k);
+    for (const e of k.events.slice(before)) for (const f of listeners.get(k.run.id) ?? []) f(e);
+  };
+  const tell = () => {
+    for (const f of watchers) f();
+  };
+
+  const readRaces = async () => {
+    const got = races ? await races().catch(() => null) : null;
+    if (!got) return false;
+    // Oldest first, as the server lists them newest first.
+    for (const r of [...got].reverse()) {
+      const id = raceRunOf(r.id);
+      const was = kept.get(id);
+      if (!was) keep(raceKept(r));
+      else {
+        const before = was.events.length;
+        raceSeen(was, r);
+        const fresh = was.events.slice(before);
+        for (const e of fresh) for (const f of listeners.get(id) ?? []) f(e);
+      }
+    }
+    return got.some((r) => r.endedAt === null);
+  };
+  const readBrief = async () => {
+    const b = brief ? await brief().catch(() => null) : null;
+    const k = b ? briefKept(b) : null;
+    if (k && !kept.has(k.run.id)) keep(k);
+  };
+
+  const poll = async () => {
+    if (polling) return;
+    polling = true;
+    try {
+      while (await readRaces()) {
+        tell();
+        await wait(everyMs);
+      }
+    } finally {
+      polling = false;
+    }
+    tell();
+  };
+
+  return {
+    runs: () => order.map((id) => kept.get(id)!.run),
+    run: (id) => kept.get(id)?.run ?? null,
+    outputs: (id) => kept.get(id)?.outputs ?? [],
+    events(id, listen) {
+      for (const e of kept.get(id)?.events ?? []) listen(e);
+      const set = listeners.get(id) ?? new Set();
+      set.add(listen);
+      listeners.set(id, set);
+      if (kept.get(id)?.going) void poll();
+      return () => void set.delete(listen);
+    },
+    going: () => order.flatMap((id) => (kept.get(id)!.going && !ended(kept.get(id)!.run.stage) ? [kept.get(id)!.run] : [])),
+    note(s) {
+      keep(stepKept(s));
+      tell();
+    },
+    async refresh() {
+      await readBrief();
+      await poll();
+    },
+    watch(f) {
+      watchers.add(f);
+      return () => void watchers.delete(f);
+    },
+  };
+}

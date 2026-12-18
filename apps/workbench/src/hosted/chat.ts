@@ -55,8 +55,16 @@ export function turnsToSend(before: readonly Turn[], words: string): Turn[] {
 // So there is no day's cap to show, only what was spent.
 const cost = ({ costUsd, todayUsd }: Got): string => `This ask cost ${money(costUsd)}. ${todayUsd === null ? "Today's total could not be read." : `Today: ${money(todayUsd)}.`}`;
 
-type Given = { fetch: typeof fetch; door: Pick<RulesDoor, "now" | "start" | "save" | "left">; /** Whether who asks is the owner. */ mine: boolean; shown: Shown };
-export function chatThink({ fetch: get, door, mine, shown }: Given): Think {
+type Given = {
+  fetch: typeof fetch;
+  door: Pick<RulesDoor, "now" | "start" | "save" | "left">;
+  /** Whether who asks is the owner. */
+  mine: boolean;
+  shown: Shown;
+  /** Hears each draft eve wrote or changed, for the Work pane's runs: shell Part 3. */
+  ran?: (draft: { rule: RulesetItem["rule"]; changed: boolean }) => void;
+};
+export function chatThink({ fetch: get, door, mine, shown, ran }: Given): Think {
   /** What eve said, by the whole line Lines showed for it, so eve hears back its own words and not Lines' around them. */
   const said = new Map<string, string>();
   /** What Lines said when an ask failed or was refused. Neither it nor the ask it answered is talk to send. */
@@ -108,6 +116,7 @@ export function chatThink({ fetch: get, door, mine, shown }: Given): Think {
       if (change) door.save(open.key, rule, still.labels, advice);
       last = change ? open.key : door.start(rule, undefined, advice);
       did.push(`${change && !isBlank(open) ? `I changed ${rule.id || "the draft"}` : `I drafted ${rule.id || "a rule"}`}. It is in Rules, a draft, and nothing changes until ${mine ? "you press" : "the owner presses"} Convert.`);
+      ran?.({ rule, changed: Boolean(change && !isBlank(open)) });
       if (open && got.changes === true && !same) did.push("The draft I was changing moved meanwhile, so this one is beside it.");
       did.push(...advice);
     }

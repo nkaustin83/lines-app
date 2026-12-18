@@ -13,8 +13,9 @@ import { codeDoor } from "./hosted/code-door.ts";
 import { CHAT_UNREAD, chatThink, shownInPane } from "./hosted/chat.ts";
 import { AT, hostedPlace, inbox, outbox, whoIsIn } from "./hosted/hosted-place.ts";
 import { peopleDoor, waitingIn } from "./hosted/people-door.ts";
-import { shellReader } from "./hosted/shell-now.ts";
+import { briefOf, shellReader } from "./hosted/shell-now.ts";
 import { feedOf, glanceOf, needViews } from "./seam/needs.ts";
+import { draftStep, type RunBook, runBook, yesStep } from "./seam/runs.ts";
 import { PeopleList } from "./hosted/people.tsx";
 import { mountWorkbench, seamOver } from "./mount.tsx";
 import { pageOwner } from "./owner-forms.ts";
@@ -57,8 +58,18 @@ if (!handle || !role) {
   const built = await readRuleset(rulesetFiles, null, forms);
   const people = role === "owner" ? peopleDoor(get) : null;
   const more = () => (role === "member" ? [{ about: "What you may do here", words: "member" }] : []);
+  // Lines' runs, for the Work pane, the Run layout and Current work: planning's shell order, Part 3. Each yes saved here is one.
+  let runs: RunBook | null = null;
+  let steps = 0;
   // Races, and the signing of their lines: Nate passed the walk, Dec 11, "2. Done."
-  const host = hostedPlace({ handle, name, fetch: get, go, running: running ?? null, races: true, more, ...(role === "member" ? { built: rulesetFiles } : {}) });
+  const host = hostedPlace({ handle, name, fetch: get, go, running: running ?? null, races: true, more, ran: (y) => runs?.note(yesStep(++steps, y.rule, y.said, y)), ...(role === "member" ? { built: rulesetFiles } : {}) });
+  const races = host.race;
+  runs = runBook({ races: async () => (races ? ((l) => ("why" in l ? null : l.races))(await races.look()) : null), brief: () => briefOf(get) });
+  // A race begun here goes into the book as it starts, so the pane and Current work follow it live.
+  if (races) {
+    const run = races.run.bind(races);
+    races.run = (want, how) => (setTimeout(() => void runs?.refresh(), 300), run(want, how));
+  }
   // A draft goes to the owner by Send to owner, and the owner's Rules shows what was sent: the orchestrator's call, Dec 11, B.
   const sent = role === "owner" ? { inbox: inbox(get) } : { outbox: outbox(get) };
   const door = rulesDoor({ built, me, owner, owners: forms, store: localStorage, host, drafter: `${name}, by hand`, ...sent });
@@ -70,8 +81,8 @@ if (!handle || !role) {
   }
   // Needs you and At a glance, by Nate's shell order, Dec 16: what waits on the owner, and figures read from what Lines keeps.
   const shell = shellReader({ owner: role === "owner", ownerId: me.id, people, inbox: "inbox" in sent ? sent.inbox : null, race: host.race, rules: () => door.now().items, get });
-  const seam = seamOver(door, owner, role === "member" ? "as the page was built" : "on GitHub", { read: shell, feed: feedOf, glance: glanceOf, views: needViews });
+  const seam = seamOver(door, owner, role === "member" ? "as the page was built" : "on GitHub", { read: shell, feed: feedOf, glance: glanceOf, views: needViews }, runs);
   // eve is a generative model, so anything it would do waits for a yes. It drafts, and answers in words.
-  const plug = thinkingPort(seam, chatThink({ fetch: get, door, mine: role === "owner", shown: shownInPane(document) }), { plug: "eve", generated: true, unread: CHAT_UNREAD });
-  mountWorkbench({ door, seam, plug, me, chat: CHAT_WORDS });
+  const plug = thinkingPort(seam, chatThink({ fetch: get, door, mine: role === "owner", shown: shownInPane(document), ran: (d) => runs?.note(draftStep(++steps, d.rule, d.changed, role === "owner")) }), { plug: "eve", generated: true, unread: CHAT_UNREAD });
+  mountWorkbench({ door, seam, plug, me, chat: CHAT_WORDS, runs });
 }

@@ -21,6 +21,8 @@ type Given = {
   races?: boolean;
   /** The rules as the page was built, for a member, whose own GitHub may not open the repo they are in. */
   built?: Record<string, string>;
+  /** Hears each yes saved, by a commit or in a pull request, for the Work pane's runs: shell Part 3. */
+  ran?: (yes: { rule: string; said: string; url: string | null; via: "commit" | "pr" }) => void;
   /** More for the bar to say, after who is signed in. */
   more?(): readonly BarTag[];
   /** Waits, between two looks for the deploy. */
@@ -53,7 +55,7 @@ export async function whoIsIn(get: typeof fetch): Promise<{ setUp: boolean; ways
   }
 }
 
-export function hostedPlace({ handle, name, fetch: get, go, running = null, races = false, built, more, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }: Given): Host {
+export function hostedPlace({ handle, name, fetch: get, go, running = null, races = false, built, more, ran, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }: Given): Host {
   let now: Got | null = null;
   let ended = false;
   let deploy: "waits" | "live" | "slow" | null = null;
@@ -107,9 +109,15 @@ export function hostedPlace({ handle, name, fetch: get, go, running = null, race
   const press = async (id: string, what: keyof typeof DID, body: unknown, path = AT.rules): Promise<string> => {
     const { at, url, via } = await ask<Saved>(body, path);
     const link = url ? `: ${url}` : "";
-    if (via === "pr") return `Your press for ${id} is in a pull request${link} . It counts once that is merged, and not squashed.`;
+    if (via === "pr") {
+      const said = `Your press for ${id} is in a pull request${link} . It counts once that is merged, and not squashed.`;
+      ran?.({ rule: id, said, url: url ?? null, via });
+      return said;
+    }
     void watch(at);
-    return `${DID[what](id, `${now?.repo ?? "your repo"} on GitHub`)}${url ? ` ${url}` : ""}`;
+    const said = `${DID[what](id, `${now?.repo ?? "your repo"} on GitHub`)}${url ? ` ${url}` : ""}`;
+    ran?.({ rule: id, said, url: url ?? null, via: "commit" });
+    return said;
   };
 
   const place: Place = {

@@ -3,7 +3,7 @@
 // floats, the rail, Find, and an error boundary around each region. Lines gives it its app, its owner, its seam, its places,
 // and Rules.
 import { AppMount, type MountPlace, plantFromUrl, ShellPage } from "@wxbase/shell";
-import { type ComponentProps, StrictMode } from "react";
+import { type ComponentProps, StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import { defaults, looks, MARK } from "./page.ts";
@@ -13,6 +13,7 @@ import type { RulesDoor } from "./ruleset/rules-door.ts";
 import { rulesetSurface } from "./ruleset/ruleset-view.tsx";
 import { linesSeam } from "./seam/lines-seam.ts";
 import type { Shell } from "./seam/lines-seam.ts";
+import type { RunBook } from "./seam/runs.ts";
 import type { Looking } from "./who.ts";
 
 /** Lines' look, in the system's light or dark, on a page with no workbench to pick it. */
@@ -22,10 +23,11 @@ export function inLook(): void {
 }
 
 /** The seam over Rules. `where` is what a float says of a rule read live. */
-export const seamOver = (door: RulesDoor, owner: string, where: string, shell?: Shell) =>
+export const seamOver = (door: RulesDoor, owner: string, where: string, shell?: Shell, runs?: RunBook) =>
   linesSeam({
     owner,
     ...(shell ? { shell } : {}),
+    ...(runs ? { runs } : {}),
     rules() {
       const { rules, items, live } = door.rulesNow();
       return { rules, readAt: live ? new Date().toISOString() : builtAt, how: live ? where : "as the page was built", more: inFloat(items) };
@@ -40,12 +42,36 @@ const places: MountPlace[] = [
   { id: "rules", name: "Rules", layout: "canvas", scope: "Every rule", back: "Rules", surface: "rules" },
 ];
 
+/**
+ * Lines' runs, on the signed-in page: the Run layout lists them, and the rail's Current work lists each run going, which opens the Run
+ * layout. Planning's shell order, Part 3: "Current work in the rail lists runs going."
+ */
+const RUNS: MountPlace = { id: "runs", name: "Runs", layout: "run", scope: "Lines' runs", back: "Runs", find: "Runs: races, Briefs, drafts and yeses" };
+export const placesWith = (going: readonly { id: string; title: string | { text: string } }[]): MountPlace[] => [
+  ...places,
+  RUNS,
+  ...going.map((r) => ({ id: `going:${r.id}`, name: (typeof r.title === "string" ? r.title : r.title.text).replace(/\.$/, ""), layout: "run" as const, rail: "current" as const, back: "Runs" })),
+];
+
+/** The mount, with the runs going read from the book as they change. */
+function Mounted({ runs, ...props }: Omit<ComponentProps<typeof AppMount>, "places"> & { runs?: RunBook | undefined }) {
+  const [going, setGoing] = useState(() => runs?.going() ?? []);
+  useEffect(() => {
+    if (!runs) return;
+    const stop = runs.watch(() => setGoing(runs.going()));
+    void runs.refresh();
+    return stop;
+  }, [runs]);
+  return <AppMount {...props} places={runs ? placesWith(going) : places} />;
+}
+
 type Chat = ComponentProps<typeof AppMount>["chat"];
 /** `chat` is the dock's chat: false where no agent answers, or its own words. Door 17, opened at 0.6.6. */
-export function mountWorkbench({ door, seam, plug, me, chat }: { door: RulesDoor; seam: ReturnType<typeof seamOver>; plug: ComponentProps<typeof AppMount>["plug"]; me: Looking; chat?: Chat }): void {
+export function mountWorkbench({ door, seam, plug, me, chat, runs }: { door: RulesDoor; seam: ReturnType<typeof seamOver>; plug: ComponentProps<typeof AppMount>["plug"]; me: Looking; chat?: Chat; runs?: RunBook }): void {
   // What another window or program changed is read when this page is looked at again.
   addEventListener("focus", () => void door.refresh());
   addEventListener("storage", () => door.draftsElsewhere());
+  if (runs) addEventListener("focus", () => void runs.refresh());
 
   const surfaces = { rules: rulesetSurface(door) };
   // The base's door for a planted failure, by 0.5.0's note: ?break=stage, pane, float, dock, or surface makes that region
@@ -56,7 +82,7 @@ export function mountWorkbench({ door, seam, plug, me, chat }: { door: RulesDoor
   createRoot(root).render(
     <StrictMode>
       <ShellPage>
-        <AppMount app={{ id: "lines", name: "Lines", scope: project ? `${project}'s issues` : "Decision rules", mark: { image: MARK } }} me={me} seam={seam} plug={plug} agent="eve" chat={chat} places={places} surfaces={surfaces} looks={looks} defaults={defaults} plant={plant} />
+        <Mounted app={{ id: "lines", name: "Lines", scope: project ? `${project}'s issues` : "Decision rules", mark: { image: MARK } }} me={me} seam={seam} plug={plug} agent="eve" chat={chat} surfaces={surfaces} looks={looks} defaults={defaults} plant={plant} runs={runs} />
       </ShellPage>
     </StrictMode>,
   );

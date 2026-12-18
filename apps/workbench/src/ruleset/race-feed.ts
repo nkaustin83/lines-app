@@ -11,9 +11,12 @@ export const raceRunOf = (raceId: string) => `race:${raceId}`;
 
 /**
  * One write of a race's progress as a progress event, or null for a write kept before writes were numbered. `ended` is the race's
- * end, if it has one: its last write is then done, or failed when no call came back.
+ * end, if it has one: its last write is then done, or failed when no call came back. `as` numbers and times it as a reader's own
+ * stream does, from 0 with no gap, where the reader saw only some of the writes: the page reads every 500 ms, the server writes
+ * every 250 ms.
  */
-export function raceEvent(raceId: string, rule: string, p: RaceProgress, ended: { why: string | null } | null = null): ProgressEvent | null {
+export function raceEvent(raceId: string, rule: string, p: RaceProgress, ended: { why: string | null } | null = null, as?: { seq: number; at: string }): ProgressEvent | null {
+  if (as) return { ...raceEvent(raceId, rule, { ...p, seq: as.seq, at: Date.parse(as.at) }, ended)!, at: as.at };
   if (typeof p.seq !== "number" || typeof p.at !== "number") return null;
   const failed = p.models.reduce((n, m) => n + m.failed, 0);
   const stage: RunStage = !ended ? "working" : p.back > failed ? "done" : "failed";
