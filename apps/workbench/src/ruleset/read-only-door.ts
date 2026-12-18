@@ -27,7 +27,8 @@ export function readOnlyDoor({ built, owner, store, person, signIn }: Given): Ru
     openFolder: async () => signIn?.(),
     left: leftIn(store, `wx.lines.rules-left.${person}`),
     viewKey: `wx.lines.rules-view.${person}`,
-    rulesNow: () => ({ live: false, items, rules: built.rules.filter((r) => ids.has(r.folder)) }),
+    // No yeses: a visitor's page gets no trail and finds no rule by its signer, so it holds nothing it did not hold before Part 4.
+    rulesNow: () => ({ live: false, items, yeses: [], rules: built.rules.filter((r) => ids.has(r.folder)) }),
     refresh: async () => {},
     draftsElsewhere: () => {},
   };

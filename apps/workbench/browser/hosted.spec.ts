@@ -12,6 +12,9 @@ import { expect, type Page, test } from "@playwright/test";
 import { build } from "./build.ts";
 import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
+import { jwt } from "better-auth/plugins";
+import { cimd } from "@better-auth/cimd";
+import { mcp } from "@better-auth/mcp";
 
 import { PGlite } from "@electric-sql/pglite";
 import { convert, giveYes, readRuleset } from "@eve-lines/rules";
@@ -44,6 +47,11 @@ let gitHub: StandIn;
 // The runs lane's chat, made up: what it was asked, and what it answers.
 let chats: { turns: { by: string; text: string }[]; draft: { id: string } | null }[] = [];
 let says: { status?: number; body: unknown } = { body: {} };
+/** A made-up coding agent, named by its own metadata address, and each address the server was made to fetch. */
+const AGENT_ID = "https://agent.example/client.json";
+const AGENT_BACK = "http://localhost:53123/callback";
+const AGENT_DOC = { client_id: AGENT_ID, client_name: "Made-up Agent", redirect_uris: [AGENT_BACK], token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] };
+let agentFetches: string[] = [];
 let made: Awaited<ReturnType<typeof madeUpAuth>>;
 /** The first made-up closed issue, when a check needs one of its own. */
 let firstIssue: { title: string; body: string } | null = null;
@@ -109,10 +117,12 @@ test.beforeAll(async () => {
   const at = server.address();
   address = `http://localhost:${typeof at === "object" && at ? at.port : 0}`;
   Object.assign(env, { BETTER_AUTH_URL: address, BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: `${owner},ana`, LINES_RULES_REPO: `${owner}/lines`, LINES_RULES_BRANCH: "main", LINES_CASES_REPO: "public-org/history" });
-  made = await madeUpAuth({ betterAuth, getMigrations, PGlite, signInOptions }, env);
+  // The sign-in server for agents, G2 redone, with the real plugins; an agent's metadata comes from a stand-in that records each fetch.
+  const agents = { jwt, mcp, cimd, fetchClientMetadataResource: async (input: RequestInfo | URL) => (agentFetches.push(String(input instanceof Request ? input.url : input)), Response.json(AGENT_DOC, { headers: { "cache-control": "max-age=3600" } })) };
+  made = await madeUpAuth({ betterAuth, getMigrations, PGlite, signInOptions }, env, { agents });
   auth = made.auth;
   // tables.sql's own words for the drafts a member sends.
-  for (const table of ["lines_drafts", "lines_labels", "lines_races"]) await made.db.query(new RegExp(`create table if not exists "${table}"[^;]*;`).exec(text("apps/workbench/server/tables.sql"))![0]);
+  for (const table of ["lines_drafts", "lines_labels", "lines_races", "lines_kept", "lines_comments", "lines_comments_seen"]) await made.db.query(new RegExp(`create table if not exists "${table}"[^;]*;`).exec(text("apps/workbench/server/tables.sql"))![0]);
 });
 test.afterAll(() => {
   globalThis.fetch = realFetch;
@@ -125,7 +135,7 @@ test.beforeEach(async () => {
   via = "commit";
   deployed = "old";
   chats = [];
-  for (const t of ["lines_drafts", "lines_labels", "lines_user", "lines_rate_limit"]) await made.db.query(`delete from "${t}"`);
+  for (const t of ["lines_drafts", "lines_labels", "lines_kept", "lines_comments", "lines_comments_seen", "lines_user", "lines_rate_limit"]) await made.db.query(`delete from "${t}"`);
   const files: Record<string, string> = { "rules/lists.json": text("rules/lists.json"), "config/owner.json": text("config/owner.json"), "README.md": "not a rule" };
   for (const id of ["area", "has-proof", "priority", "type"]) for (const f of ["rule.json", "labels.json"]) files[`rules/${id}/${f}`] = text(`rules/${id}/${f}`);
   Object.assign(files, await yesesFor(...["area", "has-proof", "priority", "type"].map((id) => text(`rules/${id}/rule.json`))));
@@ -549,6 +559,224 @@ test("a rule's row is its record: Pin to the rail, Suggested, and a note on its 
   }
 });
 
+// Part 5: notes, pins and Suggested follow the person, in Nate's "now" order of Dec 17, seen by the person alone (dec17-notes-who).
+test("pins, notes and Suggested follow the person to another device, are theirs alone, and Forget what I kept here clears them; light and dark", async ({ browser }) => {
+  test.setTimeout(90_000);
+  const device = async (who = owner, id = 7) => {
+    signsInAs(who, id);
+    const page = await (await browser.newContext()).newPage();
+    await signIn(page);
+    await inRules(page);
+    return page;
+  };
+  const one = await device();
+  await row(one, "type").click({ button: "right" });
+  await one.getByRole("menu").getByRole("menuitem", { name: "Pin to the rail", exact: true }).click();
+  await row(one, "priority").click({ button: "right" });
+  await one.getByRole("menu").getByRole("menuitem", { name: "Add a note", exact: true }).click();
+  await one.getByLabel("The note").fill("A made-up note that follows me.");
+  await one.keyboard.press("Escape");
+  for (let i = 0; i < 3; i++) {
+    await row(one, "area").click({ button: "right" });
+    await one.getByRole("menu").getByRole("menuitem", { name: "Open", exact: true }).click();
+    await one.keyboard.press("Escape");
+  }
+  // Kept on the server under their own account, each kind once it is written.
+  await expect.poll(async () => (await made.db.query(`select "what" from "lines_kept" order by "what"`)).rows.map((r: any) => r.what), { timeout: 10_000 }).toEqual(["notes", "pins", "usage"]);
+  await one.context().close();
+  // Another device, a browser that holds nothing of theirs: the same pin, note and Suggested.
+  const two = await device();
+  await expect(two.getByRole("region", { name: "Pinned" })).toContainText("type");
+  await expect(two.getByRole("region", { name: "Suggested" })).toContainText("area");
+  await expect(row(two, "priority").getByRole("button", { name: "Has a note: A made-up note that follows me." })).toBeVisible();
+  // Theirs alone: another admin, on their own device, sees none of it.
+  const ana = await device("ana", 8);
+  await expect(ana.getByRole("region", { name: "Pinned" })).not.toContainText("type");
+  await expect(row(ana, "priority").getByRole("button", { name: /^Has a note/ })).toHaveCount(0);
+  await ana.context().close();
+  // Forget what I kept here, in Your account: asked once more, then gone, on the server and here.
+  await button(two, "Your account").click();
+  const kept = two.locator("[data-kept-here]");
+  await expect(kept).toContainText("Only you see them.");
+  for (const scheme of ["light", "dark"] as const) {
+    await two.emulateMedia({ colorScheme: scheme });
+    await shot(two, `shell-5-kept-${scheme}`);
+  }
+  await two.emulateMedia({ colorScheme: "light" });
+  await kept.getByRole("button", { name: "Forget what I kept here" }).click();
+  await expect(kept).toContainText("It cannot be undone.");
+  await shot(two, "shell-5-forget-asks");
+  // Forget reloads the page when it is done: wait for that, so nothing else navigates over it.
+  const reloaded = two.waitForEvent("load");
+  await kept.getByRole("button", { name: "Forget it all" }).click();
+  await reloaded;
+  await expect.poll(async () => (await made.db.query(`select count(*)::int as n from "lines_kept"`)).rows[0].n, { timeout: 10_000 }).toBe(0);
+  await inRules(two);
+  await expect(two.getByRole("region", { name: "Pinned" })).not.toContainText("type");
+  await expect(row(two, "priority").getByRole("button", { name: /^Has a note/ })).toHaveCount(0);
+  await two.context().close();
+});
+
+// Part 6: comments, in Nate's "now" order of Dec 17: each rule's channel, read by anyone signed in; a line that names a person in
+// their Needs you; new lines landing live, by polling; and a removed person's lines staying, named as they were.
+test("a rule's comments: the owner names a member, it is in their Needs you, their reply lands live, and a removed member's lines stay; light, dark, and a phone", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const writes = gitHub.messages().length;
+  // mallory makes an account, and is let in as a member.
+  const theirs = await (await browser.newContext()).newPage();
+  signsInAs("mallory", 9);
+  await theirs.goto(`${address}/admin.html`);
+  await button(theirs, "Create an account").click();
+  await expect(theirs.getByRole("heading", { name: "Your account is made" })).toBeVisible();
+  await made.db.query(`update "lines_user" set "role" = 'member' where "login" = 'mallory'`);
+  const channelOf = async (page: Page, id: string) => {
+    // Floats are kept across a reload: a channel already open is the one to use.
+    const open = page.locator("[data-talk-words]").first();
+    if (await open.isVisible()) return open;
+    // A channel with lines has the base's speech mark on its row; one with none opens from its float's foot.
+    const mark = page.getByRole("button", { name: new RegExp(`^Open the channel on ${id}\\b`) }).first();
+    if (await mark.isVisible()) {
+      await mark.click();
+      return page.locator("[data-talk-words]").first();
+    }
+    await row(page, id).click({ button: "right" });
+    await page.getByRole("menu").getByRole("menuitem", { name: "Open", exact: true }).click();
+    await page.getByRole("button", { name: "Open its channel" }).first().click();
+    return page.locator("[data-talk-words]").first();
+  };
+  // The owner says a line on type, naming mallory by @.
+  const page = await (await browser.newContext()).newPage();
+  signsInAs(owner, 7);
+  await signIn(page);
+  await inRules(page);
+  const box = await channelOf(page, "type");
+  await box.fill("Have a look at the bug option, ");
+  await box.pressSequentially("@mall");
+  await page.getByRole("listbox", { name: "People to name" }).getByRole("option").filter({ hasText: "mallory" }).first().click();
+  await box.press("Enter");
+  await expect(page.locator("[data-line]").filter({ hasText: "Have a look at the bug option" })).toBeVisible();
+  // It is in mallory's Needs you.
+  signsInAs("mallory", 9);
+  await theirs.goto(`${address}/admin.html`);
+  await expect(theirs.getByText("Have a look at the bug option").first()).toBeVisible({ timeout: 15_000 });
+  await shot(theirs, "shell-6-needs-you");
+  // mallory answers on type's channel, and it lands live in the owner's open channel, by polling.
+  await inRules(theirs);
+  const theirBox = await channelOf(theirs, "type");
+  await theirBox.fill("On it, made-up reply.");
+  await theirBox.press("Enter");
+  await expect(page.locator("[data-line]").filter({ hasText: "On it, made-up reply." })).toBeVisible({ timeout: 15_000 });
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await shot(page, `shell-6-channel-${scheme}`);
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+  // A phone: the channel is there, and no line is wider than the screen.
+  await theirs.setViewportSize({ width: 390, height: 844 });
+  await expect(theirs.locator("[data-line]")).toHaveCount(2);
+  for (const l of await theirs.locator("[data-line]").all()) expect(await l.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  // The frames are taken once the sheet has settled: one taken as the screen turned narrow caught the base's float still fading in,
+  // and looked see-through. At rest it is solid, light and dark.
+  for (const scheme of ["light", "dark"] as const) {
+    await theirs.emulateMedia({ colorScheme: scheme });
+    await theirs.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running"), null, { timeout: 10_000 });
+    await shot(theirs, scheme === "light" ? "shell-6-channel-phone" : "shell-6-channel-phone-dark");
+  }
+  await theirs.context().close();
+  // The owner removes mallory. Their line stays, named as it was.
+  await made.db.query(`delete from "lines_user" where "login" = 'mallory'`);
+  await page.reload();
+  await inRules(page);
+  await channelOf(page, "type");
+  await expect(page.locator("[data-line]").filter({ hasText: "On it, made-up reply." })).toContainText("mallory");
+  // Nothing went to GitHub: comments are Lines' own.
+  expect(gitHub.messages().length).toBe(writes);
+  await page.context().close();
+});
+
+// G2 redone: an agent asks to connect. Signed out, the person signs in first and comes back to the same request; the Allow page names
+// the agent as it names itself, where it came from, and where its access goes; Allow sends the code to the agent; Your account lists
+// it, and Disconnect ends it.
+test("an agent connects: sign in first and come back, Allow, it is listed in Your account, and Disconnect ends it; light, dark, and a phone", async ({ browser }) => {
+  test.setTimeout(90_000);
+  agentFetches = [];
+  const resource = `${address}/eve/v1/mcp`;
+  const authorize = `${address}/eve/v1/lines/auth/oauth2/authorize?${new URLSearchParams({ response_type: "code", client_id: AGENT_ID, redirect_uri: AGENT_BACK, code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", code_challenge_method: "S256", scope: "lines.ask offline_access", state: "s1", resource, prompt: "consent" })}`;
+  const page = await (await browser.newContext()).newPage();
+  let landed = "";
+  await page.route("http://localhost:53123/**", async (r) => {
+    landed = r.request().url();
+    await r.fulfill({ body: "The made-up agent got its code." });
+  });
+  // Signed out: sent to sign in, and nothing fetched for a stranger.
+  await page.goto(authorize);
+  await expect(page.getByRole("heading", { name: "Sign in to Lines" })).toBeVisible();
+  expect(agentFetches).toEqual([]);
+  signsInAs(owner, 7);
+  await button(page, "Sign in with GitHub").click();
+  // Back to the same request, then the Allow page.
+  const allow = page.locator("[data-allow]");
+  await expect(allow).toContainText("Made-up Agent asks to use your Lines", { timeout: 15_000 });
+  await expect(allow).toContainText("That name is the agent's own word for itself. It came from agent.example.");
+  await expect(allow).toContainText("Allow sends access to this computer");
+  await expect(allow.locator("[data-allow-who]")).toHaveText(`Signed in as ${owner}.`);
+  expect(agentFetches).toEqual([AGENT_ID]);
+  // A page on its own reads light or dark as it loads, so each is loaded in its own.
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.reload();
+    await expect(allow).toContainText("Made-up Agent asks to use your Lines");
+    await shot(page, `g2-allow-${scheme}`);
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.reload();
+  await expect(allow).toContainText("Made-up Agent asks to use your Lines");
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await allow.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await shot(page, "g2-allow-phone");
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await allow.getByRole("button", { name: "Allow", exact: true }).click();
+  await expect.poll(() => landed, { timeout: 15_000 }).toContain("code=");
+  expect(new URL(landed).searchParams.get("state")).toBe("s1");
+  // Your account lists it, with the Copy command; Disconnect asks once more, then ends it.
+  await page.goto(`${address}/admin.html?layout=canvas`);
+  await expect(bar(page)).toBeVisible();
+  await button(page, "Your account").click();
+  const panel = page.locator("[data-agents]");
+  await expect(panel.locator("[data-agent-command]")).toHaveText(`claude mcp add --transport http --scope user lines ${resource}; claude mcp login lines`);
+  await expect(panel.locator(`[data-agent="${AGENT_ID}"]`)).toContainText("Made-up Agent");
+  await panel.scrollIntoViewIfNeeded();
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await shot(page, `g2-agents-${scheme}`);
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+  await panel.getByRole("button", { name: "Disconnect", exact: true }).click();
+  await panel.getByRole("button", { name: "Disconnect it" }).click();
+  await expect(panel).toContainText("No agent is connected.");
+  expect((await made.db.query(`select * from "lines_oauth_consent"`)).rows).toEqual([]);
+  await page.context().close();
+  // Dec 18, in production: authorize showed {"redirect":true,"url":...} as text, where a request said it was a script's (sec-fetch-mode
+  // cors, or accept naming JSON). Here a hop on the way adds both to every authorize request, and the Allow page still comes, and Allow
+  // still sends the code.
+  const odd = await (await browser.newContext()).newPage();
+  let oddLanded = "";
+  await odd.route("http://localhost:53123/**", async (r) => {
+    oddLanded = r.request().url();
+    await r.fulfill({ body: "The made-up agent got its code." });
+  });
+  await odd.route("**/eve/v1/lines/auth/oauth2/authorize**", (r) => r.continue({ headers: { ...r.request().headers(), accept: "application/json", "sec-fetch-mode": "cors" } }));
+  signsInAs(owner, 7);
+  await signIn(odd);
+  await odd.goto(authorize);
+  const oddAllow = odd.locator("[data-allow]");
+  await expect(oddAllow).toContainText("Made-up Agent asks to use your Lines", { timeout: 15_000 });
+  await expect(odd.locator("body")).not.toContainText('"redirect"');
+  await oddAllow.getByRole("button", { name: "Allow", exact: true }).click();
+  await expect.poll(() => oddLanded, { timeout: 15_000 }).toContain("code=");
+  await odd.context().close();
+});
+
 // Part 0: Needs you tells the truth. A person waiting, and a draft sent to the owner, each wait on the owner as a card, each opening
 // a float that says where to act. With nothing waiting, the words stay as they were: needs-you.spec.ts.
 test("Needs you shows what waits on the owner: a person waiting and a draft sent, each opening where to act", async ({ browser }) => {
@@ -625,6 +853,70 @@ test("Runs: the morning Brief, an eve draft, and a yes as a pull request each op
   await shot(page, "shell-3-runs-phone");
   // Nothing was signed or accepted by any of it: the yes waits for its merge, and has-steps is a draft.
   expect(gitHub.messages().length).toBe(1);
+});
+
+// Part 4: Find and the trail, in Nate's "now" order of Dec 17: "search() finds rules by name, question and signer. history(about) gives
+// a rule's history from its commits: drafted, accepted, signed, turned off, undone, each with its time and who. Undo stays where Rules
+// has it." A rule's commits are the owner's yeses in rules/yeses.json, each written by the commit that gave it.
+test("Find finds a rule by name, question and signer, and its record's history is its commits, with no Undo but Rules'; light, dark, and a phone", async ({ page }) => {
+  test.setTimeout(90_000);
+  // A signature of the owner's on priority, as packages/rules would have written it: made up, so it signs nothing real.
+  const kept = JSON.parse(file("rules/yeses.json")) as { yeses: { kind: string; rule: string; words?: string }[] };
+  const words = kept.yeses.find((y) => y.rule === "priority")?.words;
+  kept.yeses.push({ kind: "sign", rule: "priority", by: owner, at: "2026-12-16T10:00:00-06:00", line: { model: "made-up/model-1", call: 0.7, file: null, words } } as never);
+  gitHub = standInGitHub({ ...gitHub.files(), "rules/yeses.json": JSON.stringify(kept) }, { token: TOKEN, owner, repo: "lines" });
+  await signIn(page);
+  await inRules(page);
+  // One commit to see in the trail: type, turned off.
+  await row(page, "type").getByRole("button", { name: /Turn off/ }).first().click();
+  await page.waitForTimeout(600);
+  await button(page, "Turn it off").click();
+  await expect(row(page, "type")).toContainText(/\bOff\b/);
+  const writes = gitHub.messages().length;
+  const found = page.getByRole("listbox", { name: "What Find found" }).locator("section[aria-label='Rules']");
+  const find = async (words: string) => {
+    if (!(await page.locator("[data-find-box]").isVisible())) await page.locator("[data-find-open]").first().click();
+    await page.locator("[data-find-box]").fill(words);
+  };
+  // By name.
+  await find("has-proof");
+  await expect(found.getByRole("option").first()).toContainText("has-proof");
+  // By question: words from type's own question.
+  const question = (JSON.parse(text("rules/type/rule.json")) as { question: string }).question;
+  await find(question.split(/\s+/).slice(-3).join(" "));
+  await expect(found.getByRole("option").filter({ hasText: question }).first()).toBeVisible();
+  // By signer: priority, which the owner signed, says so in its line.
+  await find(owner);
+  await expect(found.getByRole("option").filter({ hasText: `Signed by ${owner}` })).toContainText("priority");
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await shot(page, `shell-4-find-${scheme}`);
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+  // Open type from Find, then its full record: its history is its commits, newest first, each with who and when.
+  await find("type");
+  await found.getByRole("option").filter({ hasText: "type" }).first().click();
+  await page.getByRole("button", { name: "Open the full record" }).first().click();
+  const history = page.locator("[data-record-panel='history']");
+  await expect(history.locator("[data-history-line]")).toHaveCount(2, { timeout: 15_000 });
+  await expect(history.locator("[data-history-line]").nth(0)).toContainText("Turned type off.");
+  await expect(history.locator("[data-history-line]").nth(1)).toContainText("Accepted type.");
+  await expect(history.locator("[data-history-line]").nth(1)).toContainText(owner);
+  // Undo stays in Rules: the history has no button at all.
+  await expect(history.getByRole("button")).toHaveCount(0);
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await shot(page, `shell-4-trail-${scheme}`);
+  }
+  // A phone: the history is there, and no line is wider than the screen.
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Its history" }).click();
+  await expect(history.locator("[data-history-line]")).toHaveCount(2);
+  for (const line of await history.locator("[data-history-line]").all()) expect(await line.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await shot(page, "shell-4-trail-phone");
+  // Finding and reading wrote nothing.
+  expect(gitHub.messages().length).toBe(writes);
 });
 
 test("At a glance: waiting, rules signed, the last race, and the last Brief, each opening what it counts", async ({ page }) => {

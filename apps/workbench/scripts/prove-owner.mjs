@@ -16,7 +16,8 @@
 // While it builds it writes the copy's config/owner.json as the copy has it then, and puts it back after, whatever happens.
 import { execSync, spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, openSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
 import { createServer, request as ask } from "node:http";
 import { join, normalize } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -78,6 +79,57 @@ function buildWith(label, owner) {
   return out;
 }
 
+// G2 redone, Nate's order of Dec 18, item 5: "The owner walk adds the connect, one ask, and a Disconnect." The Brief's list, which
+// the ask tool is made from when Lines starts, is the file every yes writes beside the rules.
+const BRIEF_LIST = "agents/brief/agent/lib/brief-rules.generated.ts";
+/** Each file of the checkout a copy's build put its own in place of, as it was, or null where there was none: put back however this ends. */
+const asItWasHere = new Map();
+/** Each folder a copy's build made, so it goes too, deepest first. */
+const madeHere = [];
+const putCopyBack = () => {
+  for (const [file, text] of asItWasHere) {
+    if (text === null) rmSync(file, { force: true });
+    else if (!existsSync(file) || readFileSync(file, "utf8") !== text) writeFileSync(file, text);
+  }
+  asItWasHere.clear();
+  // Only a folder left empty goes: rmdirSync refuses one that holds anything.
+  for (const folder of madeHere.splice(0).reverse()) {
+    try {
+      rmdirSync(folder);
+    } catch {}
+  }
+};
+process.on("exit", putCopyBack);
+/**
+ * The copy's next deploy, from its own repo: its rules, and the Brief's list the yeses wrote, in the checkout while it builds, since the
+ * list imports each rule's own file. Every file is put back after.
+ */
+function buildCopy(label, files) {
+  try {
+    for (const [path, text] of Object.entries(files)) {
+      if (typeof text !== "string" || !(path.startsWith("rules/") || path === BRIEF_LIST)) continue;
+      const file = join(root, path);
+      if (!asItWasHere.has(file)) asItWasHere.set(file, existsSync(file) ? readFileSync(file, "utf8") : null);
+      const folder = join(file, "..");
+      if (!existsSync(folder)) madeHere.push(folder);
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(file, text);
+    }
+    return buildWith(label, JSON.parse(files["config/owner.json"]));
+  } finally {
+    putCopyBack();
+  }
+}
+/** A stand-in coding agent: a public client, with no secret, put in the copy's own database. Nothing is fetched for it. */
+const AGENT = { id: "made-up-agent", back: "http://localhost:53123/callback" };
+/** One MCP call, as an agent makes it: stateless Streamable HTTP, a bearer token, and the answer as JSON or as a stream's data line. */
+async function mcp(base, token, method, params = {}) {
+  const res = await fetch(`${base}/eve/v1/mcp`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+  const text = await res.text();
+  const json = text.trimStart().startsWith("{") ? text : (text.split("\n").find((l) => l.startsWith("data:")) ?? "data:{}").slice(5);
+  return { status: res.status, body: JSON.parse(json || "{}") };
+}
+
 /** A Slack request, signed as Slack signs it, with the secret the owner kept. */
 const signed = (body) => {
   const stamp = String(Math.floor(Date.now() / 1000));
@@ -110,6 +162,9 @@ for (const kind of KINDS) {
   // The copy's rules repo, as the public cut leaves it: its rules, accepted by someone else, and no one's yes.
   const seed = { "rules/lists.json": readFileSync(join(root, "rules", "lists.json"), "utf8"), "config/owner.json": `${JSON.stringify({ github: null }, null, 2)}\n` };
   for (const id of ["area", "has-proof", "priority", "type"]) for (const f of ["rule.json", "labels.json"]) seed[`rules/${id}/${f}`] = readFileSync(join(root, "rules", id, f), "utf8");
+  // On the one-button path the rules repo is the copy's own, so it holds the Brief's list too, which every yes writes from then on.
+  // So does the Brief's own record of what it runs, rules/brief.json, and its order, as a copy has them.
+  if (COPY_OWN(kind) === RULES_REPO) for (const path of [BRIEF_LIST, "rules/brief.json", "rules/order.json"]) seed[path] = readFileSync(join(root, path), "utf8");
   writeFileSync(join(dir, "seed.json"), JSON.stringify({ files: seed }));
   const options = JSON.parse(seed[`rules/${RULE}/rule.json`]).options.map((o) => o.id);
   const how = { dir, person: kind === "github" ? GITHUB_OWNER : null, rulesRepo: RULES_REPO, issuesRepo: ISSUES_REPO, copyOwn: COPY_OWN(kind), model: MODEL, options };
@@ -390,6 +445,82 @@ for (const kind of KINDS) {
       const last = commits().at(-1);
       return [signedBy === owner && (last?.message ?? "").includes(`, by ${owner} at `), `${signedBy}; ${last?.message.split("\n")[0]}`];
     });
+    // G2 redone: the connect, one ask, and a Disconnect, with the sign-then-Off check read through the ask tool's list. Only where the
+    // rules repo is the copy's own: elsewhere, the copy's deploy never reads it.
+    let offed = false;
+    if (COPY_OWN(kind) === RULES_REPO) {
+      // The copy's next deploy, from its repo as the signature left it.
+      stop();
+      await start(buildCopy(`signed-${kind}`, repo()));
+      let token = "";
+      let refresh = "";
+      await step("A coding agent connects: the owner is asked, presses Allow, and the agent's code becomes a token for this copy", async () => {
+        await postgres.db.query(`insert into "lines_oauth_client" ("id", "clientId", "name", "redirectUris", "tokenEndpointAuthMethod", "grantTypes", "responseTypes", "requirePKCE", "disabled", "skipConsent", "createdAt", "updatedAt") values ('agent-row', $1, 'Made-up Agent', $2, 'none', $3, '["code"]', true, false, false, now(), now()) on conflict do nothing`, [AGENT.id, JSON.stringify([AGENT.back]), JSON.stringify(["authorization_code", "refresh_token"])]);
+        // A client made by hand is linked to the resource it may ask for, as the plugin links one it found by its metadata address.
+        await postgres.db.query(`insert into "lines_oauth_resource" ("id", "identifier", "name") values ('mcp-row', $1, 'Lines') on conflict do nothing`, [`${base}/eve/v1/mcp`]);
+        await postgres.db.query(`insert into "lines_oauth_client_resource" ("id", "clientId", "resourceId") values ('agent-link', $1, $2) on conflict do nothing`, [AGENT.id, `${base}/eve/v1/mcp`]);
+        const verifier = randomBytes(32).toString("base64url");
+        const challenge = createHash("sha256").update(verifier).digest("base64url");
+        let landed = "";
+        await page.route((url) => url.port === "53123", async (r) => {
+          landed = r.request().url();
+          await r.fulfill({ body: "The made-up agent got its code." });
+        });
+        const query = new URLSearchParams({ response_type: "code", client_id: AGENT.id, redirect_uri: AGENT.back, code_challenge: challenge, code_challenge_method: "S256", scope: "lines.ask offline_access", state: "walk", resource: `${base}/eve/v1/mcp`, prompt: "consent" });
+        // As Claude Code asks, with prompt=consent; and with the two headers that made authorize answer JSON in production on Dec 18,
+        // sec-fetch-mode cors and accept application/json, added on the way to every authorize request. The Allow page must still come.
+        const oddly = /\/eve\/v1\/lines\/auth\/oauth2\/authorize/;
+        await page.route(oddly, (r) => r.continue({ headers: { ...r.request().headers(), "sec-fetch-mode": "cors", accept: "application/json" } }));
+        await page.goto(`${base}/eve/v1/lines/auth/oauth2/authorize?${query}`);
+        await page.locator("[data-allow]").getByRole("button", { name: "Allow", exact: true }).click({ timeout: 30_000 });
+        await page.unroute(oddly);
+        for (const end = Date.now() + 15_000; !landed && Date.now() < end; ) await wait(100);
+        const code = new URL(landed || "http://x/").searchParams.get("code") ?? "";
+        const got = await (await fetch(`${base}/eve/v1/lines/auth/oauth2/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: AGENT.back, client_id: AGENT.id, code_verifier: verifier, resource: `${base}/eve/v1/mcp` }) })).json();
+        token = got.access_token ?? "";
+        refresh = got.refresh_token ?? "";
+        return [token.length > 20 && refresh.length > 20, landed ? `token ${token ? "given" : `refused: ${JSON.stringify(got).slice(0, 160)}`}` : "no code came back"];
+      });
+      await step(`tools/list over MCP is apply, ask and decide_issue, and the ask tool lists ${RULE}, signed on the web`, async () => {
+        const { status, body } = await mcp(base, token, "tools/list");
+        const tools = body.result?.tools ?? [];
+        const names = tools.map((t) => t.name).sort();
+        const ask = tools.find((t) => t.name === "ask")?.description ?? "";
+        return [status === 200 && JSON.stringify(names) === JSON.stringify(["apply", "ask", "decide_issue"]) && ask.includes(RULE), `${status}: ${names.join(", ")}; ask ${ask.includes(RULE) ? "lists" : "does not list"} ${RULE}`];
+      });
+      await step(`One ask of ${RULE}, on the stand-in Gateway: answered, with its cost, and nothing spent`, async () => {
+        const before = lines(join(dir, "gateway.jsonl")).length;
+        const { status, body } = await mcp(base, token, "tools/call", { name: "ask", arguments: { rule: RULE, title: `Made-up issue, a [${options[0]}]`, body: "" } });
+        const said = JSON.stringify(body.result ?? body.error ?? {});
+        const asked = lines(join(dir, "gateway.jsonl")).slice(before).some((l) => String(l).includes("decision-model"));
+        return [status === 200 && !body.result?.isError && asked && /cost/i.test(said), `${status}: ${said.slice(0, 200)}`];
+      });
+      await step(`Off on the web is a commit with the Brief's list, and after the copy's next deploy the ask tool lists ${RULE} no more`, async () => {
+        await page.goto(`${base}/admin.html?layout=canvas`);
+        await row(page, RULE).getByRole("button", { name: /Turn off/ }).first().click();
+        await page.waitForTimeout(600);
+        await button(page, "Turn it off").click();
+        await row(page, RULE).getByText(/\bOff\b/).first().waitFor({ timeout: 30_000 });
+        offed = true;
+        const off = commits().at(-1);
+        stop();
+        await start(buildCopy(`off-${kind}`, repo()));
+        const { status, body } = await mcp(base, token, "tools/list");
+        const ask = (body.result?.tools ?? []).find((t) => t.name === "ask")?.description ?? "";
+        return [(off?.paths ?? []).includes(BRIEF_LIST) && status === 200 && !ask.includes(RULE), `${status}; the Off changed ${(off?.paths ?? []).join(", ")}; ask ${ask.includes(RULE) ? "still lists" : "no longer lists"} ${RULE}`];
+      });
+      await step("Disconnect, in Your account, ends the agent: its next call is refused, and so is its refresh", async () => {
+        await page.goto(`${base}/admin.html?layout=canvas`);
+        await button(page, "Your account").click();
+        const panel = page.locator("[data-agents]");
+        await panel.getByRole("button", { name: "Disconnect", exact: true }).click();
+        await panel.getByRole("button", { name: "Disconnect it" }).click();
+        await panel.getByText("No agent is connected.").waitFor({ timeout: 15_000 });
+        const { status } = await mcp(base, token, "tools/list");
+        const again = await (await fetch(`${base}/eve/v1/lines/auth/oauth2/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refresh, client_id: AGENT.id, resource: `${base}/eve/v1/mcp` }) })).json();
+        return [status === 401 && !again.access_token, `the next call: ${status}; the refresh: ${again.access_token ? "a new token" : String(again.error ?? "refused")}`];
+      });
+    }
     // 10. The rules repo, held to Lines' own rules for a yes.
     await step("The rules repo holds: every yes is the owner's, given here, each its own commit of rule files alone, with no agent's name and no email", async () => {
       const { readRuleset, isRulesetFile } = await import(pathToFileURL(join(root, "packages", "rules", "src", "index.ts")).href);
@@ -408,7 +539,7 @@ for (const kind of KINDS) {
       for (const [p, text] of Object.entries(files)) if ((p.startsWith("rules/") || p === "config/owner.json") && /[^\s@<>"]+@[^\s@<>"]+\.[a-z]{2,}/i.test(text)) wrong.push(`an email address in ${p}`);
       const states = Object.fromEntries(set.rules.map((r) => [r.id, r.state]));
       if (states[RULE] !== "signed" || states["stale"] !== "accepted") wrong.push(`states ${JSON.stringify(states)}`);
-      return [wrong.length === 0 && yeses.length === 3, wrong.join("; ") || `${yeses.length} yeses`];
+      return [wrong.length === 0 && yeses.length === (offed ? 4 : 3), wrong.join("; ") || `${yeses.length} yeses`];
     });
     check(say("Nothing left this machine: not from the app, and not from the browser"), reached(watch).length === 0 && left.length === 0, [...reached(watch), ...new Set(left)].join(", "));
   } catch (e) {

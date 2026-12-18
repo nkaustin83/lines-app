@@ -1,7 +1,8 @@
 // Draws the Brief's cards as they would look, from the Brief's own code, on made-up issues. Nothing is posted, no model
-// is asked, and nothing leaves this machine. It writes one page, .lines/cards.html at the repo's root, off git.
+// is asked, and nothing leaves this machine. It writes one page, .lines/cards.html at the repo's root, off git,
+// or the file you name.
 //
-//   node agents/brief/scripts/show-cards.mjs
+//   node agents/brief/scripts/show-cards.mjs [file]
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -9,9 +10,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import "../test/agent-imports.ts";
 import { standInGitHub } from "./harness.mjs";
+import { drawWords } from "./slack-words.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-const out = join(root, ".lines", "cards.html");
+const out = process.argv[2] === undefined ? join(root, ".lines", "cards.html") : resolve(process.argv[2]);
 const OWNER = "slack:T0MADEUP:U0OWNER";
 
 const issues = [];
@@ -66,15 +68,14 @@ add("A morning with nothing new", "", (await morning("off", [])).blocks);
 github.close();
 
 const esc = (s) => s.replace(/"/g, "&quot;");
-const md = (s) => s.replace(/\*([^*\n]+)\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
 const el = (e) =>
   e.type === "static_select"
     ? `<select aria-label="${esc(e.placeholder.text)}"><option>${e.placeholder.text}</option>${e.options.map((o) => `<option>${o.text.text}</option>`).join("")}</select>`
     : `<button class="${e.style ?? ""}">${e.text.text}</button>`;
 const draw = (b) => {
-  if (b.type === "section") return `<div class="s"><div>${md(b.text.text)}</div>${b.accessory ? `<div>${el(b.accessory)}</div>` : ""}</div>`;
+  if (b.type === "section") return `<div class="s"><div>${drawWords(b.text.text)}</div>${b.accessory ? `<div>${el(b.accessory)}</div>` : ""}</div>`;
   if (b.type === "actions") return `<div class="a">${b.elements.map(el).join("")}</div>`;
-  if (b.type === "context") return `<div class="c">${b.elements.map((e) => md(e.text)).join(" ")}</div>`;
+  if (b.type === "context") return `<div class="c">${b.elements.map((e) => drawWords(e.text)).join(" ")}</div>`;
   if (b.type === "container") return `<details><summary>${b.title.text}</summary>${b.child_blocks.map(draw).join("")}</details>`;
   throw new Error(`No drawing for a ${b.type} block.`);
 };

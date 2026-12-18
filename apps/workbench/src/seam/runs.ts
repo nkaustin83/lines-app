@@ -7,7 +7,7 @@
 // A race and the morning Brief are read from what the server keeps, so they come back after a reload. An eve draft and a yes are this
 // page's own: the server keeps no run of them, so a reload starts without them. Nothing here acts, asks, or signs: a race's proposed
 // lines are its output, and signing them stays the owner's typed press on the race panel.
-import type { Output, ProgressEvent, Run, RunStage } from "@wxbase/contracts";
+import type { Actor, Output, ProgressEvent, Run, RunStage } from "@wxbase/contracts";
 
 import { type Race, linesInWords } from "../ruleset/race.ts";
 import { raceEvent, raceRunOf } from "../ruleset/race-feed.ts";
@@ -94,11 +94,12 @@ export function briefKept(b: BriefToday): Kept | null {
 }
 
 /** One step done on this page, as a run: an eve draft, or a yes. */
-export type Step = { id: string; title: string; says: string; at: string; outputs?: readonly Output[] };
+export type Step = { id: string; title: string; says: string; at: string; outputs?: readonly Output[]; /** A draft's rule, for its line in the trail: shell Part 4. */ drafted?: { rule: string; changed: boolean; by: Actor } };
 const stepKept = (s: Step): Kept => ({ run: { id: s.id, title: s.title, stage: "done", trouble: NONE }, events: [{ run: s.id, seq: 0, at: s.at, stage: "done", says: s.says }], outputs: [...(s.outputs ?? [])], going: false });
 
 /** An eve draft: the rule eve wrote, in Rules as a draft, that nothing runs until the owner converts it. */
-export function draftStep(n: number, rule: { id: string; question: string; options: readonly { id: string; sentence: string }[] }, changed: boolean, mine: boolean, at = new Date().toISOString()): Step {
+/** `forWho` is the one on the page, whom eve drafted for. */
+export function draftStep(n: number, rule: { id: string; question: string; options: readonly { id: string; sentence: string }[] }, changed: boolean, mine: boolean, at = new Date().toISOString(), forWho = mine ? "the owner" : "a member"): Step {
   const name = rule.id || "a rule";
   const id = `draft:${n}`;
   const words = [rule.question, ...rule.options.map((o) => `${o.id}: ${o.sentence}`)].filter((w) => w.trim() !== "").join("\n");
@@ -107,6 +108,7 @@ export function draftStep(n: number, rule: { id: string; question: string; optio
     title: `eve ${changed ? "changed" : "drafted"} ${name}.`,
     says: `eve ${changed ? "changed" : "drafted"} ${name}. It is in Rules, a draft, and nothing changes until ${mine ? "you press" : "the owner presses"} Convert.`,
     at,
+    ...(rule.id ? { drafted: { rule: rule.id, changed, by: { kind: "agent" as const, name: "eve", actingFor: forWho } } } : {}),
     outputs: [{ id: `${id}:rule`, title: `${name}, as eve wrote it`, at, start: { kind: "empty", says: changed ? "The draft before eve changed it." : "No draft before." }, finish: words ? { kind: "text", text: words } : { kind: "empty", says: "No words yet." } }],
   };
 }
@@ -138,6 +140,8 @@ export type RunBook = {
   going(): Run[];
   /** One step done on this page. */
   note(s: Step): void;
+  /** Every step done on this page, oldest first. */
+  steps(): readonly Step[];
   /** Reads the races and the Brief again; while a race goes, again each `everyMs`. */
   refresh(): Promise<void>;
   /** Hears any change. Returns the way to stop. */
@@ -153,6 +157,7 @@ export function runBook({ races, brief, everyMs = 500, wait = (ms: number) => ne
   const order: string[] = [];
   const listeners = new Map<string, Set<(e: ProgressEvent) => void>>();
   const watchers = new Set<() => void>();
+  const noted: Step[] = [];
   let polling = false;
 
   const keep = (k: Kept) => {
@@ -216,9 +221,11 @@ export function runBook({ races, brief, everyMs = 500, wait = (ms: number) => ne
     },
     going: () => order.flatMap((id) => (kept.get(id)!.going && !ended(kept.get(id)!.run.stage) ? [kept.get(id)!.run] : [])),
     note(s) {
+      noted.push(s);
       keep(stepKept(s));
       tell();
     },
+    steps: () => [...noted],
     async refresh() {
       await readBrief();
       await poll();

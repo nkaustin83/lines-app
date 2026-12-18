@@ -9,6 +9,11 @@ import { AppKeyBox } from "./hosted/app-key.tsx";
 import { appKeyDoor } from "./hosted/app-key-door.ts";
 import { AccountPanel } from "./hosted/account.tsx";
 import { accountDoor } from "./hosted/account-door.ts";
+import { AgentsPanel, agentsDoor } from "./hosted/agents.tsx";
+import { AllowPage, asksToAllow } from "./hosted/allow.tsx";
+import { isOwnAuthorize } from "../server/agent-gate.ts";
+import { followingStore, keptDoor } from "./hosted/kept-store.ts";
+import { talkDoor } from "./hosted/talk-door.ts";
 import { codeDoor } from "./hosted/code-door.ts";
 import { CHAT_UNREAD, chatThink, shownInPane } from "./hosted/chat.ts";
 import { AT, hostedPlace, inbox, outbox, whoIsIn } from "./hosted/hosted-place.ts";
@@ -31,7 +36,13 @@ const CHAT_WORDS = { title: "Chat with eve", prompt: "Ask eve what is going on i
 const go = (to: string) => location.assign(to);
 const home = () => go("/");
 const create = () => go(AT.create);
+// An agent's sign-in sends a person here to sign in first, with the way back to its own authorize request: kept for this tab, across
+// whichever way they sign in, and followed once they are in. Only to this copy's own authorize path: agent-gate.ts.
+const THEN = "lines.agent-then";
+const asked = new URLSearchParams(location.search).get("then");
+if (asked !== null && isOwnAuthorize(asked, location.origin)) sessionStorage.setItem(THEN, asked);
 const { setUp, ways, handle, name = handle ?? "", github = null, role, running, cameAs } = await whoIsIn(get);
+const backTo = role && role !== "waiting" ? sessionStorage.getItem(THEN) : null;
 
 if (!handle || !role) {
   const asked = new URLSearchParams(location.search);
@@ -49,6 +60,13 @@ if (!handle || !role) {
     return null;
   };
   showAlone("Your account waits", <Waiting handle={name} go={{ look: () => location.reload(), out }} />);
+} else if (backTo !== null && isOwnAuthorize(backTo, location.origin)) {
+  // Signed in: back to the agent's own request, once.
+  sessionStorage.removeItem(THEN);
+  location.assign(backTo);
+} else if (asksToAllow(location.search)) {
+  // The sign-in server asks this person to allow an agent: the Allow page alone, every time.
+  showAlone("Allow an agent", <AllowPage get={get} search={location.search} go={go} who={name} />);
 } else {
   // Known by their own handle. Only the owner's is the owner's, and only the owner accepts. The owner is config/owner.json's, by
   // either form, matched as the server's roleOf matches it; and one the server says is the owner, as the setup page kept them
@@ -73,7 +91,12 @@ if (!handle || !role) {
   // A draft goes to the owner by Send to owner, and the owner's Rules shows what was sent: the orchestrator's call, Dec 11, B.
   const sent = role === "owner" ? { inbox: inbox(get) } : { outbox: outbox(get) };
   const door = rulesDoor({ built, me, owner, owners: forms, store: localStorage, host, drafter: `${name}, by hand`, ...sent });
-  door.account = { body: <AccountPanel me={{ name, handle, github, role }} gitHubOn={ways.github} door={accountDoor(get)} go={{ to: go, again: () => location.reload() }} /> };
+  // What this person keeps follows them, shell Part 5: read once before the mount reads it, and never waited on past 3 seconds.
+  const kept = followingStore(localStorage, id, keptDoor(get));
+  await Promise.race([kept.start(), new Promise((r) => setTimeout(r, 3000))]);
+  addEventListener("pagehide", () => void kept.flush());
+  // Your account, and your coding agents: G2 redone.
+  door.account = { body: (<><AccountPanel me={{ name, handle, github, role }} gitHubOn={ways.github} door={accountDoor(get)} go={{ to: go, again: () => location.reload() }} forget={() => kept.forget()} /><AgentsPanel door={agentsDoor(get)} origin={location.origin} /></>) };
   if (people) door.people = { waiting: () => waitingIn(people.now()).length, listen: people.listen, body: (<><PeopleList door={people} /><AppKeyBox door={appKeyDoor(get)} /></>) };
   if (people) {
     void people.refresh();
@@ -81,8 +104,10 @@ if (!handle || !role) {
   }
   // Needs you and At a glance, by Nate's shell order, Dec 16: what waits on the owner, and figures read from what Lines keeps.
   const shell = shellReader({ owner: role === "owner", ownerId: me.id, people, inbox: "inbox" in sent ? sent.inbox : null, race: host.race, rules: () => door.now().items, get });
-  const seam = seamOver(door, owner, role === "member" ? "as the page was built" : "on GitHub", { read: shell, feed: feedOf, glance: glanceOf, views: needViews }, runs);
+  // Each rule's comments, and who they may name, from People: shell Part 6. Never waited on past 3 seconds.
+  const talk = talkDoor(get);
+  const seam = seamOver(door, owner, role === "member" ? "as the page was built" : "on GitHub", { read: shell, feed: feedOf, glance: glanceOf, views: needViews }, runs, talk);
   // eve is a generative model, so anything it would do waits for a yes. It drafts, and answers in words.
-  const plug = thinkingPort(seam, chatThink({ fetch: get, door, mine: role === "owner", shown: shownInPane(document), ran: (d) => runs?.note(draftStep(++steps, d.rule, d.changed, role === "owner")) }), { plug: "eve", generated: true, unread: CHAT_UNREAD });
-  mountWorkbench({ door, seam, plug, me, chat: CHAT_WORDS, runs });
+  const plug = thinkingPort(seam, chatThink({ fetch: get, door, mine: role === "owner", shown: shownInPane(document), ran: (d) => runs?.note(draftStep(++steps, d.rule, d.changed, role === "owner", undefined, me.name || undefined)) }), { plug: "eve", generated: true, unread: CHAT_UNREAD });
+  mountWorkbench({ door, seam, plug, me, chat: CHAT_WORDS, runs, store: kept, people: () => talk.people() });
 }

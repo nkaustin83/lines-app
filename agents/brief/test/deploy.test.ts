@@ -59,7 +59,7 @@ test(".env.example names every variable the Brief reads, and holds no value", ()
 
 test("after a deploy, every door is tried as a stranger's page would try it, and one left open fails", async () => {
   const { checkDeploy, DOORS, STRANGER } = await import(here("scripts/check-deploy.mjs").href);
-  type Door = { path: string; method?: string; refuses: number[]; whileOn?: number[] };
+  type Door = { path: string; method?: string; refuses: number[]; whileOn?: number[]; tells?: (said: any, base: string) => boolean };
   const door = (path: string, method: string) => (DOORS as Door[]).find((d) => d.path.split("?")[0] === path && (d.method ?? "POST") === method)!;
   const site = (open?: Door, how: ResponseInit = { status: 200 }) => async (url: string, init: any) => {
     const path = new URL(url).pathname;
@@ -98,12 +98,30 @@ test("after a deploy, every door is tried as a stranger's page would try it, and
   assert.equal(visitorWho("not JSON"), false);
   for (const open of DOORS as Door[]) {
     assert.equal(await passes(site(open)), false, `${open.path} left open`);
-    // Refused, and yet saying that page may read it.
-    assert.equal(await passes(site(open, { status: open.refuses[0]!, headers: { "access-control-allow-origin": "*" } })), false, `${open.path} welcomes a stranger`);
+    // Refused, and yet saying that page may read it. What an agent reads before it signs in, any page may.
+    if (open.tells === undefined) assert.equal(await passes(site(open, { status: open.refuses[0]!, headers: { "access-control-allow-origin": "*" } })), false, `${open.path} welcomes a stranger`);
     // Refused, and yet signed in, or sent to a page of someone else's.
     assert.equal(await passes(site(open, { status: open.refuses[0]!, headers: { "set-cookie": "__Secure-lines.session_token=made-up; Path=/" } })), false, `${open.path} signs a stranger in`);
     assert.equal(await passes(site(open, { status: open.refuses[0]!, headers: { location: "https://github.com.evil.example/login" } })), false, `${open.path} sends a stranger away`);
     for (const status of open.refuses) assert.ok((status >= 400 && status < 500) || (status === 302 && open.path.startsWith("/eve/v1/lines/")) || (status === 200 && open.path === "/eve/v1/lines/who"));
+  }
+  // G2: the rules over MCP by every method, the sign-in server's own routes, and the workbench's list of agents.
+  for (const method of ["GET", "POST", "DELETE"]) assert.deepEqual(door("/eve/v1/mcp", method)?.refuses, [401, 403], method);
+  for (const method of ["GET", "POST"]) assert.ok(door("/eve/v1/lines/auth/oauth2/authorize", method) && door("/eve/v1/lines/agents", method), method);
+  for (const part of ["token", "consent", "revoke"]) assert.ok(!door(`/eve/v1/lines/auth/oauth2/${part}`, "POST").refuses.includes(200), part);
+  // What an agent reads before it can sign in says only what is public, whoever may read it.
+  const BASE = "https://app.example";
+  const said = async (path: string, body: unknown) => (await checkDeploy(BASE, async (url: string, init: any) => (new URL(url).pathname === path ? Response.json(body, { headers: { "access-control-allow-origin": "*" } }) : site()(url, init)))).every((r: any) => r.ok);
+  const server = { issuer: `${BASE}/eve/v1/lines/auth`, token_endpoint: `${BASE}/eve/v1/lines/auth/oauth2/token`, jwks_uri: `${BASE}/eve/v1/lines/auth/jwks`, client_id_metadata_document_supported: true };
+  const key = { kty: "OKP", crv: "Ed25519", x: "made-up", kid: "1" };
+  const rulesAt = { resource: `${BASE}/eve/v1/mcp`, authorization_servers: [server.issuer], scopes_supported: ["lines.ask"] };
+  for (const [path, good, ...bad] of [
+    ["/eve/v1/lines/auth/jwks", { keys: [key] }, { keys: [{ ...key, d: "made-up" }] }, { keys: [{ kty: "oct", k: "made-up" }] }, {}],
+    ["/.well-known/oauth-authorization-server/eve/v1/lines/auth", server, { ...server, registration_endpoint: `${BASE}/register` }, { ...server, token_endpoint: "https://evil.example/token" }, {}],
+    ["/.well-known/oauth-protected-resource/eve/v1/mcp", rulesAt, { ...rulesAt, authorization_servers: ["https://evil.example"] }, { ...rulesAt, resource: "https://evil.example/eve/v1/mcp" }, {}],
+  ] as const) {
+    assert.equal(await said(path, good), true, path);
+    for (const one of bad) assert.equal(await said(path, one), false, `${path} ${JSON.stringify(one)}`);
   }
   // The Try box spends its admin's own key on every visitor. Where it was not turned on, one that is on fails.
   const on = async (url: string, init: any) => (new URL(url).pathname === "/eve/v1/try" ? new Response(null, { status: 403 }) : site()(url, init));

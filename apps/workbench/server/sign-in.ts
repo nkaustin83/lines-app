@@ -18,6 +18,10 @@ import { createHmac } from "node:crypto";
 
 import config from "../../../config/owner.json" with { type: "json" };
 
+import { addressOf } from "./agent-access.ts";
+import { type AgentKit, agentPlugins } from "./agent-plugins.ts";
+import type { PeoplePool } from "./people.ts";
+
 export type Env = Readonly<Record<string, string | undefined>>;
 
 /** Under /eve/v1, where eve passes on an app's own routes wherever it is mounted. */
@@ -137,17 +141,8 @@ export const keeps = (name: string, value: string, seconds: number, address: str
   return `${secure ? "__Secure-" : ""}${name}=${value}; Max-Age=${seconds}; Path=/; HttpOnly${secure ? "; Secure" : ""}; SameSite=Lax`;
 };
 
-/** This Lines' own address, as a browser names it. BETTER_AUTH_URL, or the project's own on Vercel. Null when it is neither. */
-export function addressOf(env: Env): string | null {
-  const said = env["BETTER_AUTH_URL"] ?? (env["VERCEL_PROJECT_PRODUCTION_URL"] ? `https://${env["VERCEL_PROJECT_PRODUCTION_URL"]}` : undefined);
-  try {
-    const u = new URL(said ?? "");
-    const here = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
-    return u.protocol === "https:" || (u.protocol === "http:" && here) ? u.origin : null;
-  } catch {
-    return null;
-  }
-}
+/** This Lines' own address, as a browser names it: kept in agent-access.ts, so the sign-in server for agents reads the very same. */
+export { addressOf };
 
 /**
  * Vercel's Skew Protection lets a browser ask for an old deployment at this Lines' own address, with the admins that one was
@@ -173,6 +168,8 @@ export type SignInKit<P = never> = {
   readonly emailOTP?: (options: CodeOptions) => P;
   /** Vercel's own, from "@vercel/functions": it lets an email finish after the answer has gone. */
   readonly waitUntil?: (promise: Promise<unknown>) => void;
+  /** The sign-in server for agents' own plugins, G2 redone: agent-sign-in.ts. Without them, no agent signs in. */
+  readonly agents?: AgentKit<P>;
 };
 
 /** A code: 6 digits, for 5 minutes, and 3 wrong tries. Nate's order of Dec 16, C3. */
@@ -229,9 +226,14 @@ export function signInOptions<D, P = never>(env: Env, database: D, kit: SignInKi
     database,
     // The login, and the address, are how an admin is known, so there is no way for one to change their own. Nor is there any
     // use here for the email code plugin's other routes: a code signs a person in, and does nothing else.
-    disabledPaths: ["/update-user", ...CODE_ROUTES_OFF],
+    // And the jwt plugin's own /token: an agent's token comes from the sign-in flow alone, G2 redone.
+    disabledPaths: ["/update-user", ...CODE_ROUTES_OFF, ...(kit.agents ? ["/token"] : [])],
     trustedOrigins: [address],
-    plugins: (ways.email && kit.emailOTP ? [kit.emailOTP({ sendVerificationOTP: ({ email, otp }) => sends(email, otp), otpLength: CODE.digits, expiresIn: CODE.seconds, allowedAttempts: CODE.tries, storeOTP: "hashed", rateLimit: { window: CODES.seconds, max: CODES.most } })] : []) as P[],
+    plugins: [
+      ...(ways.email && kit.emailOTP ? [kit.emailOTP({ sendVerificationOTP: ({ email, otp }) => sends(email, otp), otpLength: CODE.digits, expiresIn: CODE.seconds, allowedAttempts: CODE.tries, storeOTP: "hashed", rateLimit: { window: CODES.seconds, max: CODES.most } })] : []),
+      // The sign-in server for agents, G2 redone, where its plugins are handed in.
+      ...agentPlugins(env, kit.agents, () => database as unknown as PeoplePool),
+    ] as P[],
     socialProviders: {
       ...(ways.google ? { google: {
         clientId: env["LINES_GOOGLE_CLIENT_ID"] ?? "",

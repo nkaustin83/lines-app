@@ -15,7 +15,7 @@ const loader = pathToFileURL(join(eveDir, "dist/src/cli/dev/environment.js")).hr
 /** What eve's dev server would hold, in a folder with these env files. */
 function loadedFrom(files: Record<string, string>): Record<string, string | null> {
   const dir = mkdtempSync(join(tmpdir(), "lines-env-"));
-  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "made-up", dependencies: { eve: "1.10.0" } }));
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "made-up", dependencies: { eve: "1.19.0" } }));
   for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
   const code = `const m = await import(${JSON.stringify(loader)}); await m.loadDevelopmentEnvironmentFiles(${JSON.stringify(dir)});
     console.log(JSON.stringify(Object.fromEntries(["MADE_UP_SIGN_IN", "MADE_UP_SECRET"].map((k) => [k, process.env[k] ?? null]))));`;

@@ -5,17 +5,20 @@
 //
 // It does nothing yet. A rule is accepted in Rules, by Nate's press of Convert: ruleset/convert.ts, by Nate's pick on planning's
 // card, Dec 9, "Yes, one press accepts it". Still, only Nate accepts: rule 11, so each act and decide asks mayAccept first.
-import type { Act, Actor, Channel, EntityView, Feed, Found, Glance, Heard, HistoryEntry, Outcome, Output, Pointer, Proposal, Run } from "@wxbase/contracts";
+import type { Act, Actor, Channel, EntityView, Feed, Found, Glance, Heard, HistoryEntry, Outcome, Output, Pointer, Proposal, Run, Search } from "@wxbase/contracts";
+import type { Yes } from "@eve-lines/shapes";
 import type { MountSeam } from "@wxbase/shell";
 
 import type { ReadRule } from "../rules/read-rules.ts";
 import { type More, ruleViews } from "../rules/rule-views.ts";
 import type { feedOf, glanceOf, needViews, ShellNow } from "./needs.ts";
 import { mayAccept } from "./only-owner.ts";
+import type { TalkDoor } from "../hosted/talk-door.ts";
 import type { RunBook } from "./runs.ts";
+import { type Drafted, findRules, historyAbout, type Matcher, trailOf } from "./trail.ts";
 
 /** The rules on the page, and how the floats read them. None: Rules is empty. */
-export type RulesRead = { rules: readonly ReadRule[]; readAt: string; more?: More; how?: string };
+export type RulesRead = { rules: readonly ReadRule[]; readAt: string; more?: More; how?: string; /** The owner's yeses, oldest first: the trail, and who signed. */ yeses?: readonly Yes[] };
 type Options = {
   owner: string | undefined;
   rules?: () => RulesRead;
@@ -30,15 +33,28 @@ type Options = {
    * Planning's shell order, Part 3, in Nate's "now" order of Dec 17. Handed in by the signed-in page alone.
    */
   runs?: RunBook;
+  /**
+   * The base's matcher, findIn over prepare, for Find: shell Part 4. Handed in by the page, since node's tests load the base's code
+   * another way, base-at-run.ts. Without it, Find finds nothing here, truthfully.
+   */
+  find?: Matcher;
+  /**
+   * Each rule's comments, shell Part 6: post, talk, seen, heard and landed, through the server. Handed in by the signed-in page alone.
+   * Without it there is no talk, truthfully.
+   */
+  talk?: TalkDoor;
 };
 export type Shell = { read: () => Promise<ShellNow>; feed: typeof feedOf; glance: typeof glanceOf; views: typeof needViews };
 
-export function linesSeam({ owner, rules, now = () => new Date().toISOString(), shell, runs }: Options): MountSeam {
+export function linesSeam({ owner, rules, now = () => new Date().toISOString(), shell, runs, find, talk }: Options): MountSeam {
+  const isRule = (p: Pointer) => p.app === "lines" && p.type === "rule";
   const none = (what: string) => Promise.reject(new Error(`Lines has no ${what} yet.`));
   const view = (p: Pointer) => {
     const read = rules?.() ?? { rules: [], readAt: now() };
     return ruleViews(read.rules, read.readAt, read.more, read.how)(p);
   };
+  // eve's drafts on this page, for the trail. A draft is never committed, so only this page knows of one.
+  const drafted = (): Drafted[] => (runs?.steps() ?? []).flatMap((s) => (s.drafted ? [{ run: s.id, at: s.at, ...s.drafted }] : []));
 
   return {
     // Rules, read only: the list, each rule, and each option. Lines reads nothing else yet.
@@ -70,14 +86,23 @@ export function linesSeam({ owner, rules, now = () => new Date().toISOString(), 
     // Needs you tells the truth: what waits on the owner. With nothing, no card, and the Brief's own words stay.
     feed: async (): Promise<Feed> => (shell ? shell.feed(await shell.read()) : { app: "lines", asOf: now(), cards: [] }),
     glance: async (): Promise<Glance[]> => (shell ? shell.glance(await shell.read()) : []),
-    history: async (): Promise<HistoryEntry[]> => [],
+    // The trail, newest last: a rule's commits, each the owner's yes, with its time and who, and eve's drafts here. Given a rule, only
+    // its own. No line carries an act, so the base shows no Undo by it: Undo stays a press in Rules.
+    history: async (about?: Pointer): Promise<HistoryEntry[]> => historyAbout(trailOf(rules?.().yeses ?? [], drafted()), about),
     resume: async (): Promise<Outcome> => ({ outcome: "refused", why: "Lines has no run to pick up. Nothing changed." }),
     undo: async (): Promise<Outcome> => ({ outcome: "refused", why: "Lines has nothing to take back yet. Nothing changed." }),
-    search: async (): Promise<Found> => ({ kinds: [], hits: [] }),
-    post: async () => ({ posted: false, why: "Lines keeps no talk yet. Nothing was said." }),
-    talk: async (on: Pointer): Promise<Channel> => ({ on: { ...on, label: on.id }, gone: false, lines: [], seen: null }),
-    seen: async () => {},
-    heard: async (): Promise<Heard> => ({ talk: [], named: [], threads: [] }),
-    landed: () => () => {},
+    // Find: rules by name, question and signer. Who asks may see every rule the page shows, so nothing is held back by who.
+    search: async (ask: Search, signal?: AbortSignal): Promise<Found> => {
+      if (signal?.aborted) throw new DOMException("A newer search replaced this one.", "AbortError");
+      const read = rules?.();
+      return find && read ? findRules(ask, read.rules, read.yeses ?? [], find) : { kinds: [], hits: [] };
+    },
+    // Each rule's channel, read by anyone signed in, said by people alone: shell Part 6. Nothing else has talk here.
+    ...(talk ? { channels: isRule } : {}),
+    post: async (p) => (talk && p.caller.who.kind === "person" ? talk.post(p, p.caller.who.id) : { posted: false, why: "Lines keeps no talk here. Nothing was said." }),
+    talk: async (on: Pointer, who?: Actor): Promise<Channel> => (talk && isRule(on) && who?.kind === "person" ? talk.channel(on.id, who.id) : { on: { ...on, label: on.id }, gone: false, lines: [], seen: null }),
+    seen: async (on: Pointer, _who: Actor, at: string) => (talk && isRule(on) ? talk.seen(on.id, at) : undefined),
+    heard: async (who?: Actor): Promise<Heard> => (talk && who?.kind === "person" ? talk.heard(who.id) : { talk: [], named: [], threads: [] }),
+    landed: (_who, tell) => (talk ? talk.landed(tell) : () => {}),
   };
 }

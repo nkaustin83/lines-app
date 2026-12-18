@@ -46,10 +46,10 @@ export function madeUpGitHub() {
 }
 
 /** One Lines' sign-in, whole: its database with the tables made, its GitHub in place of fetch, and Better Auth over both. */
-export async function madeUpAuth({ betterAuth, getMigrations, PGlite, signInOptions }, env) {
+export async function madeUpAuth({ betterAuth, getMigrations, PGlite, signInOptions }, env, kit = {}) {
   const db = new PGlite();
   const pool = poolOver(db);
-  const options = signInOptions(env, pool);
+  const options = signInOptions(env, pool, kit);
   if (!options) throw new Error("the made-up settings lack something");
   const quiet = { ...options, logger: { disabled: true } };
   await (await getMigrations(quiet)).runMigrations();

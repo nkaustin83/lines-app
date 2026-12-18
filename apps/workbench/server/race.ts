@@ -14,7 +14,12 @@ export const LABELS = `${AT}/labels`;
 
 type Model = { id: string; usdPerInputToken: number; usdPerCall: number; zeroDataRetention: "all" | "some" | "none" };
 type CaseFile = { from: "public" | "private" | "made-up"; cases: unknown[] };
-type Plan = { cases: readonly { id: string }[]; byOption: Readonly<Record<string, number>>; models: readonly { id: string; calls: number; usd: number }[]; calls: number; estimateUsd: number };
+/** `dropped`: each model left out before any call, as it cannot promise not to train, with why in words: the engine's eedb6f8, dec17-laya-training. */
+type Left = readonly { id: string; why: string }[];
+/** The models a plan left out, each with its words: only an id and words a person reads, never anything else the engine gave. */
+export const leftOf = (p: { dropped?: unknown }): Left =>
+  Array.isArray(p.dropped) ? p.dropped.flatMap((d) => (d && typeof d.id === "string" && typeof d.why === "string" && d.why.trim() ? [{ id: d.id, why: d.why.trim() }] : [])) : [];
+type Plan = { cases: readonly { id: string }[]; byOption: Readonly<Record<string, number>>; models: readonly { id: string; calls: number; usd: number }[]; calls: number; estimateUsd: number; dropped?: Left };
 type Raced = { models: readonly { id: string }[]; spentUsd: number; stopped: string | null; rows: unknown[] };
 /** One call back, as runRace's onRow tells it: which model, what it picked, the truth, what it cost, and any error. */
 type Row = { model: string; pick: string | null; truth: string; usd?: number | undefined; error?: unknown };
@@ -24,7 +29,7 @@ type Row = { model: string; pick: string | null; truth: string; usd?: number | u
  * reads, and the Work pane, shell Part 3, reads each write as one progress event of the race's run. `from` is when the first was
  * written, with nothing back: the grid, so a page that came in after it still starts its cars there.
  */
-type Progress = { calls: number; back: number; spentUsd: number; capUsd: number; seq?: number; at?: number; from?: number; models: { id: string; calls: number; back: number; right: number; failed: number; spentUsd: number; dropped: boolean }[] };
+type Progress = { calls: number; back: number; spentUsd: number; capUsd: number; seq?: number; at?: number; from?: number; /** Each model the plan left out, and why: so the page says why a car is missing. */ left?: Left; models: { id: string; calls: number; back: number; right: number; failed: number; spentUsd: number; dropped: boolean }[] };
 /**
  * How often, at most, a race writes its progress while it runs: as calls come back, the first at once. Nate's "now" order of Dec 17,
  * part 3: "the server writes progress as calls come back, at most every 250 ms".
@@ -192,7 +197,7 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
     const got = kit.planRace({ rule: state.rule, cases: cases as never, from: file.from, models: models as never, exceptions: exceptionsOf(files, w.rule, set.owner) });
     return "why" in got ? no(409, got.why) : got;
   };
-  const told = ({ plan: p }: { plan: Plan }) => ({ cases: p.cases.length, byOption: p.byOption, models: p.models.map(({ id, calls, usd }) => ({ id, calls, usd })), calls: p.calls, estimateUsd: p.estimateUsd });
+  const told = ({ plan: p }: { plan: Plan }) => ({ cases: p.cases.length, byOption: p.byOption, models: p.models.map(({ id, calls, usd }) => ({ id, calls, usd })), calls: p.calls, estimateUsd: p.estimateUsd, dropped: leftOf(p) });
 
   /** A race as a page may read it: its numbers, and none of its rows, which name each case. */
   const asRead = ({ id, rule, by, started_at, ended_at, why, run, progress }: Record<string, unknown>) => {
@@ -220,7 +225,7 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
       return (e as { code?: unknown } | null)?.code === "23505" ? no(409, ONE_AT_A_TIME) : no(503, NO_DATABASE);
     }
     // Its progress, written as calls come back, at most once a second, so a page can draw the race and one that left can come back.
-    const progress: Progress = { calls: planned.plan.calls, back: 0, spentUsd: 0, capUsd, models: planned.plan.models.map((m) => ({ id: m.id, calls: m.calls, back: 0, right: 0, failed: 0, spentUsd: 0, dropped: false })) };
+    const progress: Progress = { calls: planned.plan.calls, back: 0, spentUsd: 0, capUsd, ...(leftOf(planned.plan).length ? { left: leftOf(planned.plan) } : {}), models: planned.plan.models.map((m) => ({ id: m.id, calls: m.calls, back: 0, right: 0, failed: 0, spentUsd: 0, dropped: false })) };
     let writing: Promise<unknown> = Promise.resolve();
     let seq = 0;
     let wrote = 0;

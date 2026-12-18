@@ -31,7 +31,7 @@ try {
   check("It is still marked private, so nothing can publish it", JSON.parse(readFileSync(join(temp, "packed/build/package.json"), "utf8")).private === true);
 
   // A fresh eve app, and then SKILL.md's steps, for each rule.
-  put("package.json", JSON.stringify({ name: "fresh", private: true, type: "module", dependencies: { eve: "1.10.0" }, devDependencies: { "just-bash": "^3.6.2" } }, null, 2));
+  put("package.json", JSON.stringify({ name: "fresh", private: true, type: "module", dependencies: { eve: "1.19.0" }, devDependencies: { "just-bash": "^3.6.2" } }, null, 2));
   put("agent/instructions.md", "You are a test.\n");
   // Its model is scripted: it calls the tool its message names, then says what it heard.
   put("agent/agent.ts", `import { defineAgent } from "eve";

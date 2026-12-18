@@ -221,7 +221,7 @@ test("a race needs an accepted rule, cases, models, a cap, and a key, and calls 
   const c = owned(draft("size"));
   c.put("cases/mine.json", made(300));
   const calls: string[] = [];
-  const send: typeof fetch = async (input) => (calls.push(String(input)), Response.json({ data: [{ id: "a/cheap", type: "evaluation", pricing: { input: "0.0000001" }, zdr: "all" }, { id: "a/keeper", type: "evaluation", pricing: { input: "0.0000001" }, zdr: "none" }] }));
+  const send: typeof fetch = async (input) => (calls.push(String(input)), Response.json({ data: [{ id: "a/cheap", type: "evaluation", pricing: { input: "0.0000001" }, zdr: "all", no_training: "all" }, { id: "a/keeper", type: "evaluation", pricing: { input: "0.0000001" }, zdr: "none", no_training: "all" }, { id: "a/trainer", type: "evaluation", pricing: { input: "0.0000001" }, zdr: "all", no_training: "none" }, { id: "a/unsaid", type: "evaluation", pricing: { input: "0.0000001" }, zdr: "all" }] }));
   const live = { env: { LINES_DECISION_MODEL: "" }, send };
   assert.match((await c.lines("race size --cases mine --models a/cheap --go --cap 1", [], live)).said, /is a draft/);
   await c.lines("accept size", ["size"]);
@@ -232,6 +232,16 @@ test("a race needs an accepted rule, cases, models, a cap, and a key, and calls 
   assert.match(await say("--cases mine --models a/nope"), /lists no decision model a\/nope/);
   assert.match(await say("--cases mine --models a/keeper"), /keeps what it is sent/);
   assert.match(await say("--cases mine --models a/cheap"), /About 0\.\d+ cents in all\.\nNothing was called/);
+  // One that cannot promise not to train is dropped, in words, and the rest is planned; alone, nothing is.
+  const both = await say("--cases mine --models a/cheap,a/trainer");
+  assert.match(both, /\n {2}a\/trainer can't race: Lines asks every model not to train on what it is sent, and the Gateway lists no provider for a\/trainer that agrees\. Pick another model\.\n/);
+  assert.doesNotMatch(both, /a\/trainer: \d+ calls/);
+  assert.match(both, /a\/cheap: 300 calls/);
+  assert.match(await say("--cases mine --models a/trainer"), /a\/trainer can't race.*Nothing was called\./);
+  // A list that does not say goes on, as the workbench's stand-in Gateway's does.
+  const unsaid = await say("--cases mine --models a/unsaid");
+  assert.match(unsaid, /a\/unsaid: 300 calls/);
+  assert.doesNotMatch(unsaid, /can't race/);
   assert.match(await say("--cases mine --models a/cheap --go"), /Set a cap/);
   assert.match(await say("--cases mine --models a/cheap --go --cap lots"), /Set a cap/);
   assert.match(await say("--cases mine --models a/cheap --go --cap 1"), /AI_GATEWAY_API_KEY first/);
@@ -245,7 +255,7 @@ test("an exception: only the owner's typed press, only for a model that keeps, a
   await c.lines("accept size", ["size"]);
   c.put("cases/mine.json", made(300));
   c.put("cases/theirs.json", made(300, "private"));
-  const send: typeof fetch = async () => Response.json({ data: [{ id: "a/cheap", type: "evaluation", pricing: { input: "0.0000001" }, zdr: "all" }, { id: "a/keeper", type: "evaluation", pricing: { input: "0.0000001" }, zdr: "none" }] });
+  const send: typeof fetch = async () => Response.json({ data: [{ id: "a/cheap", type: "evaluation", pricing: { input: "0.0000001" }, zdr: "all", no_training: "all" }, { id: "a/keeper", type: "evaluation", pricing: { input: "0.0000001" }, zdr: "none", no_training: "all" }, { id: "a/trainer", type: "evaluation", pricing: { input: "0.0000001" }, zdr: "all", no_training: "none" }, { id: "a/unsaid", type: "evaluation", pricing: { input: "0.0000001" }, zdr: "all" }] });
   const live = { env: { LINES_DECISION_MODEL: "" }, send };
   const file = join(c.root, "rules/size/exceptions.json");
   const race = async (cases: string) => (await c.lines(`race size --cases ${cases} --models a/keeper`, [], live)).said;
@@ -460,4 +470,29 @@ test("a race says how long each model's calls took, at the middle and in all, fr
   assert.equal(timeOf({ rows }, "x/one"), "A call took 0.3 s at the middle, and 2.4 s in all.");
   assert.equal(timeOf({ rows }, "x/two"), "A call took 0.1 s at the middle, and 0.1 s in all.");
   assert.equal(timeOf({ rows }, "x/none"), "No call was timed.");
+});
+
+test("a running race says every few seconds what came back, what failed and how, and what it spent, never a case's words", async () => {
+  const { progress, progressLine, PROGRESS_MS } = await import("../src/race.ts");
+  const row = (error: string | null, usd: number | null) => ({ case: "made-up#1", model: "x/one", truth: "big", pick: error ? null : "big", p: error ? null : 0.9, usd, ms: 10, answeredBy: error ? null : "x/one", error });
+  assert.ok(PROGRESS_MS <= 5000);
+  assert.equal(progressLine([], 4), "  0 of 4 calls back, 0 failed. 0.00 cents spent so far.");
+  assert.equal(
+    progressLine([row(null, 0.0002), row("AI_RetryError 429", null), row("AI_RetryError 429", null), row("GatewayInvalidRequestError 400", null)], 10),
+    "  4 of 10 calls back, 3 failed, most as AI_RetryError 429 (2). 0.02 cents spent so far.",
+  );
+
+  const said: string[] = [];
+  const io = { say: (line: string) => said.push(line) } as never;
+  const going = progress(io, 2, 5);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.ok(said.length >= 2, "it speaks before any call is back");
+  assert.match(said[0] ?? "", /^ {2}0 of 2 calls back/);
+  going.onRow(row(null, 0.0001));
+  await new Promise((r) => setTimeout(r, 30));
+  assert.match(said.at(-1) ?? "", /^ {2}1 of 2 calls back, 0 failed\. 0\.01 cents spent so far\.$/);
+  going.stop();
+  const quiet = said.length;
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(said.length, quiet, "it stops when the race does");
 });

@@ -9,13 +9,19 @@ export interface RaceModel {
   readonly usdPerCall: number;
   /** all: wherever it runs, nothing is kept. some: the gateway sends it only where nothing is kept. none: it keeps. */
   readonly zeroDataRetention: "all" | "some" | "none";
+  /**
+   * Whether a provider of it agrees not to train on what it is sent. all or some: the gateway sends it only where none
+   * trains. none: no provider agrees, so it cannot race, since Lines asks that of every call. Unsaid: the list does not say,
+   * and the race goes on, with the gateway as the guard.
+   */
+  readonly noTraining?: "all" | "some" | "none" | undefined;
 }
 
 const number = (value: unknown) => (typeof value === "string" || typeof value === "number" ? Number(value) : 0) || 0;
 
 /** The gateway's decision models. */
 export async function listModels(send: typeof fetch = fetch): Promise<RaceModel[]> {
-  let body: { data?: { id: string; type: string; pricing?: Record<string, unknown>; zdr?: string }[] };
+  let body: { data?: { id: string; type: string; pricing?: Record<string, unknown>; zdr?: string; no_training?: string }[] };
   try {
     const response = await send("https://ai-gateway.vercel.sh/v1/models", { redirect: "error" });
     if (!response.ok) throw new Error(String(response.status));
@@ -31,7 +37,19 @@ export async function listModels(send: typeof fetch = fetch): Promise<RaceModel[
       usdPerCall: number(m.pricing?.request),
       // Anything it does not say in these words is read as keeping.
       zeroDataRetention: m.zdr === "all" || m.zdr === "some" ? m.zdr : "none",
+      // Training as the list says it. Unsaid is left unsaid, and goes on: every call still asks that nothing is trained
+      // on, so the gateway refuses one with no provider that agrees. Only a list that says none drops a model first.
+      noTraining: m.no_training === "all" || m.no_training === "some" || m.no_training === "none" ? m.no_training : undefined,
     }));
+}
+
+/**
+ * Why a model cannot race at all, or null. Nate's rule: no training on any call, an exception's included, ruled again
+ * Dec 17 as dec17-laya-training. A model the gateway lists with no provider that agrees is dropped before any call.
+ */
+export function trains(model: RaceModel): string | null {
+  if (model.noTraining !== "none") return null;
+  return `${model.id} can't race: Lines asks every model not to train on what it is sent, and the Gateway lists no provider for ${model.id} that agrees. Pick another model.`;
 }
 
 /**

@@ -1,0 +1,144 @@
+// Lines as the sign-in server for agents, G2 redone by Nate's order of Dec 18, item 1, with Better Auth's own MCP plugin. The
+// orchestrator's call, Dec 18: CIMD, with open registration off. A person's agent opens Lines' sign-in in the browser; they sign in
+// the way they always do, and press Allow.
+//
+// It imports nothing of Better Auth's: the plugins are handed in, from "better-auth/plugins", "@better-auth/mcp" and
+// "@better-auth/cimd", by the channel that serves Lines in agents/brief, as the email code plugin is. Nothing of the sign-in
+// server is reachable but the routes listed here: register, the client routes, userinfo, introspect and the rest are never mounted.
+import { agentSignIn, AUTH_PATH, mayConnect } from "./agent-access.ts";
+import { AUTHORIZE_PATH, signInFirst } from "./agent-gate.ts";
+import { asking } from "./agent-plugins.ts";
+import type { CallerDeps } from "./agent-caller.ts";
+import type { Route } from "./hosted.ts";
+import type { PeoplePool } from "./people.ts";
+
+export { type AgentKit, agentPlugins, AGENT_TABLES, ALLOW_PAGE, ASKED_SCOPES, JWKS_TABLE } from "./agent-plugins.ts";
+import { account, authOf, type Outside } from "./sign-in.ts";
+
+/** What the plugin's metadata names that Lines never mounts, and the ways in that go with them. */
+export const UNSERVED = ["introspection_endpoint", "introspection_endpoint_auth_methods_supported", "introspection_endpoint_auth_signing_alg_values_supported", "userinfo_endpoint", "end_session_endpoint", "registration_endpoint"] as const;
+
+/** Better Auth, as sign-in.ts keeps it, with the plugins' own server calls. */
+type AgentAuth = { handler(request: Request): Promise<Response>; api: { getJwks?: (a?: object) => Promise<unknown> } };
+
+/**
+ * Authorize is a page the browser loads, never a call a script reads. The plugin answers {"redirect": true, "url"} as JSON in place
+ * of a 302 when the request's sec-fetch-mode is "cors" or its accept names application/json, and a browser then shows that text:
+ * seen in production on Dec 18, by what set those headers not known. So the plugin is handed the request as a page load, and an answer
+ * that is still that JSON becomes the 302 it stands for, with its cookies. Where it goes is the plugin's choice alone, as before. Every
+ * move from authorize is no-store: it may carry a code, or the signed query for the Allow page.
+ */
+function asPageLoad(request: Request): Headers {
+  const headers = new Headers(request.headers);
+  headers.set("accept", "text/html");
+  headers.set("sec-fetch-mode", "navigate");
+  return headers;
+}
+// It reads the answer once, and makes its own Response for anything it changes: no clone, and nothing only one kind of Response has.
+async function moved(answer: Response): Promise<Response> {
+  const cookies = (): string[] => {
+    const h = answer.headers as Headers & { getSetCookie?: () => string[] };
+    if (typeof h.getSetCookie === "function") return h.getSetCookie();
+    const one = h.get("set-cookie");
+    return one ? [one] : [];
+  };
+  const go = (location: string, status = 302) => {
+    const headers = new Headers({ location, "cache-control": "no-store" });
+    for (const cookie of cookies()) headers.append("set-cookie", cookie);
+    return new Response(null, { status, headers });
+  };
+  const location = answer.headers.get("location");
+  if (answer.status >= 300 && answer.status < 400 && location) return go(location, answer.status);
+  if (answer.status !== 200 || !(answer.headers.get("content-type") ?? "").includes("application/json")) return answer;
+  const text = await answer.text();
+  type Said = { redirect?: unknown; url?: unknown } | null;
+  let said: Said;
+  try {
+    said = JSON.parse(text) as Said;
+  } catch {
+    said = null;
+  }
+  if (said && said.redirect === true && typeof said.url === "string") return go(said.url);
+  return new Response(text, { status: answer.status, statusText: answer.statusText, headers: answer.headers });
+}
+
+/**
+ * A request to the sign-in server at its own path, with the asker's headers and body as they came, or with the headers given. The
+ * asker's request is only ever read, never handed to Request as the one to copy: the Brief's server passes its own kind of request
+ * (srvx's), which is not the runtime's own Request, and copying one threw "Cannot read private member #state" in the owner walk.
+ */
+function at(request: Request, path: string, headers?: Headers): Request {
+  const url = new URL(request.url);
+  const to = `${url.origin}${path}${url.search}`;
+  if (!headers) return new Request(to, request);
+  const body = request.method === "GET" || request.method === "HEAD" ? {} : { body: request.body, duplex: "half" };
+  return new Request(to, { method: request.method, headers, ...body } as RequestInit);
+}
+
+/**
+ * The sign-in server's routes an agent and a person need, and no others: authorize, with Lines' own step in front of it; the token;
+ * the Allow; a revoke; the keys; and the server's metadata where RFC 8414 puts it for an issuer with a path.
+ */
+export function agentAuthRoutes(outside: Outside): Route[] {
+  const sent = (request: Request, path = new URL(request.url).pathname, headers?: Headers) => {
+    const auth = authOf(outside) as AgentAuth | null;
+    return auth && agentSignIn(outside.env) ? auth.handler(at(request, path, headers)) : Promise.resolve(new Response(null, { status: 404 }));
+  };
+  const authorize = async (request: Request) => {
+    const who = await account(request, outside);
+    const role = who && who.role !== "waiting" ? who.role : who ? "waiting" : null;
+    const first = signInFirst(request, role);
+    if (first) return first;
+    if (!mayConnect(role)) return new Response(null, { status: 403 });
+    return moved(await asking().run({ role }, () => sent(request, undefined, asPageLoad(request))));
+  };
+  // A client that signs in with its own key would have the server fetch that key set from an address it names. Claude Code signs in
+  // as a public client and needs none, so a request that carries a client assertion is refused before the plugin sees it.
+  const token = async (request: Request) => {
+    const body = await request.clone().text();
+    if (/(^|&)client_assertion(_type)?=/.test(body)) return Response.json({ error: "invalid_client", error_description: "Lines takes no client assertion. Sign in as a public client." }, { status: 401 });
+    return sent(request);
+  };
+  // The server's metadata names only what Lines mounts: the plugin's own document also names introspection, userinfo and the rest,
+  // which are never served here.
+  // An answer that is not the document, an error, an empty body, or anything not a JSON object, is a plain 502, never passed through
+  // untrimmed, and it never throws: only agents' sign-in stops. A copy with no sign-in server for agents answers 404, as before.
+  const metadata = async (request: Request) => {
+    if (!authOf(outside) || !agentSignIn(outside.env)) return new Response(null, { status: 404 });
+    let got: Response;
+    try {
+      got = await sent(request, `${AUTH_PATH}/.well-known/oauth-authorization-server`);
+    } catch {
+      return Response.json({ error: "server_error", error_description: "The sign-in server gave no metadata." }, { status: 502 });
+    }
+    if (!got.ok) return Response.json({ error: "server_error", error_description: "The sign-in server gave no metadata." }, { status: 502 });
+    let doc: unknown;
+    try {
+      doc = JSON.parse(await got.text());
+    } catch {
+      doc = null;
+    }
+    if (!doc || typeof doc !== "object" || Array.isArray(doc)) return Response.json({ error: "server_error", error_description: "The sign-in server gave no metadata." }, { status: 502 });
+    const named = { ...(doc as Record<string, unknown>) };
+    for (const name of UNSERVED) delete named[name];
+    return Response.json(named, { headers: { "cache-control": got.headers.get("cache-control") ?? "no-store" } });
+  };
+  return [
+    { method: "GET", path: AUTHORIZE_PATH, handler: authorize },
+    { method: "POST", path: AUTHORIZE_PATH, handler: authorize },
+    { method: "POST", path: `${AUTH_PATH}/oauth2/token`, handler: token },
+    { method: "POST", path: `${AUTH_PATH}/oauth2/consent`, handler: (r) => sent(r) },
+    { method: "POST", path: `${AUTH_PATH}/oauth2/revoke`, handler: (r) => sent(r) },
+    { method: "GET", path: `${AUTH_PATH}/jwks`, handler: (r) => sent(r) },
+    { method: "GET", path: `/.well-known/oauth-authorization-server${AUTH_PATH}`, handler: metadata },
+  ];
+}
+
+/** What agentCaller needs, made from Lines' own sign-in server, for the runs lane's channel. */
+export function agentCallerDeps(outside: Outside & { pool?: () => PeoplePool }, verify: CallerDeps["verify"]): CallerDeps | null {
+  const auth = authOf(outside) as AgentAuth | null;
+  const pool = outside.pool;
+  if (!auth || !pool || !auth.api.getJwks) return null;
+  const getJwks = auth.api.getJwks.bind(auth.api);
+  return { pool, verify, jwks: async () => (await getJwks()) as { keys: Record<string, unknown>[] } | undefined };
+}

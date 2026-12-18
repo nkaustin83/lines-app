@@ -12,7 +12,7 @@ export function gatewayAsk(apiKey?: string): Ask {
 }
 
 /** The mock, for a try with no key and no cost. */
-export const MOCK_MODEL: RaceModel = { id: "mock/decision-1", usdPerInputToken: 0, usdPerCall: 0, zeroDataRetention: "all" };
+export const MOCK_MODEL: RaceModel = { id: "mock/decision-1", usdPerInputToken: 0, usdPerCall: 0, zeroDataRetention: "all", noTraining: "all" };
 
 /** It picks the option whose name is in the case's words, sure of it, and otherwise guesses the first, unsure. */
 export const mockAsk: Ask = async (model, job: Pick<Job, "instructions" | "options">, state) => {

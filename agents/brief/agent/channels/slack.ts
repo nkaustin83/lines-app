@@ -16,7 +16,7 @@ export default slackChannel({
   renderers: [{ received: typingOnceKept(() => briefChannel()) }],
 
   // SLACK_BOT_TOKEN and SLACK_SIGNING_SECRET: set in Vercel, or kept sealed by the setup page, Phase D, read when asked, so
-  // neither waits on a redeploy. eve 1.10.0 takes the signing secret as a string alone (slackChannel.d.ts:183), so Slack's
+  // neither waits on a redeploy. eve 1.19.0 still takes the signing secret as a string alone (its src/channels/slack/types.ts:324), so Slack's
   // signature is checked here, by verifySlack, as eve's webhookVerifier, which reads the settings first on every request.
   credentials: {
     botToken: async () => (await linesEnvFresh()).SLACK_BOT_TOKEN || refuseNoToken(),

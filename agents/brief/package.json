@@ -24,6 +24,8 @@
     "prove:member": "node --no-deprecation scripts/prove-member.mjs"
   },
   "dependencies": {
+    "@better-auth/cimd": "1.7.30",
+    "@better-auth/mcp": "1.7.30",
     "@eve-lines/lane": "workspace:*",
     "@eve-lines/race": "workspace:*",
     "@eve-lines/rules": "workspace:*",
@@ -31,9 +33,9 @@
     "@neondatabase/serverless": "1.2.2",
     "@vercel/connect": "2.9.2",
     "@vercel/functions": "4.0.1",
-    "ai": "^7.1.1",
+    "ai": "^7.1.4",
     "better-auth": "1.7.30",
-    "eve": "1.10.0",
+    "eve": "1.19.0",
     "pg": "8.23.1",
     "zod": "4.6.7"
   },

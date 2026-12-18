@@ -1,0 +1,129 @@
+// The owner's signed rules, asked by a person's own coding agent over eve's MCP channel, at /eve/v1/mcp. One tool, ask, with
+// no model turn. Nate's G2 redo order, Dec 18: the agent signs in through Lines, the person's role is read again on every
+// call, and the tool is made from the same list the Brief runs, so it can never fall out of step.
+//
+// Who is calling is the workbench's to say, by one function, agentCaller: it checks the access token, that the person has not
+// pressed Disconnect, and that they are still let in. This file holds what comes after: the caller as eve takes one, what a
+// rule answers, and what the tool says of itself.
+import { decide, type CallLogEntry, type Job, type Line, type Store } from "@eve-lines/lane";
+import type { Experimental_DecisionModel as DecisionModel } from "ai";
+
+import { aboutACall, type Prices } from "./prices";
+
+/** What marks a call that came over MCP, so a tool can tell it from the Brief's own. */
+export const AGENT_AUTHENTICATOR = "lines-agent";
+
+/** A signed-in person's agent, as the workbench's agentCaller gives it. */
+export interface AgentCaller {
+  readonly userId: string;
+  readonly handle: string;
+  readonly role: string;
+  readonly clientId: string;
+}
+
+/**
+ * eve's AuthFn for the MCP channel, around the workbench's check. No one, for any reason, is null, and eve answers 401 before
+ * any tool is listed or run. A check that throws lets no one in.
+ */
+export function agentAuth(check: (request: Request) => Promise<AgentCaller | null>) {
+  return async (request: Request) => {
+    let who: AgentCaller | null;
+    try {
+      who = await check(request);
+    } catch (error) {
+      // The name alone: a message could quote a token or a query.
+      console.error(`An agent's sign-in could not be checked: ${error instanceof Error ? error.name : "unknown"}`);
+      return null;
+    }
+    if (who === null) return null;
+    return { authenticator: AGENT_AUTHENTICATOR, principalId: who.userId, principalType: "user", attributes: { role: who.role, client: who.clientId } };
+  };
+}
+
+/**
+ * The check, with where a stranger's agent is sent to sign in: eve tells it, in a 401 and at /.well-known/oauth-protected-resource.
+ * eve's oauthResource throws on an address that is not https, or not this machine's own, and it is called as Lines loads, where
+ * a throw would stop Slack and the workbench too. So with no address, or one it will not have, the check stands alone: every
+ * agent gets a plain 401, and the rest of Lines is as it was.
+ */
+export function whereToSignIn<A>(check: A, at: { readonly issuer: string; readonly resource: string; readonly scopes: readonly string[] } | null, oauthResource: (check: A, at: { issuer: string; resource: string; scopes: string[] }) => A): A {
+  if (at === null) return check;
+  try {
+    return oauthResource(check, { issuer: at.issuer, resource: at.resource, scopes: [...at.scopes] });
+  } catch {
+    console.error("This Lines' address cannot be used for an agent's sign-in, so no coding agent can connect. It must be an https address.");
+    return check;
+  }
+}
+
+/** True when a person's agent is calling, over MCP. */
+export function byAgent(ctx: { readonly session?: { readonly auth?: { readonly current?: { readonly authenticator?: string } | null } } } | undefined): boolean {
+  return ctx?.session?.auth?.current?.authenticator === AGENT_AUTHENTICATOR;
+}
+
+/** Why the Brief's own tools refuse an agent: they keep tickets, spend on the Brief's day, or file labels. eve lists every tool or none. */
+export const NOT_OVER_MCP = "This tool is the Brief's own. Over MCP, use ask.";
+
+/** The ask tool is for a person's agent alone, so the Brief's own chat never spends on it. */
+export const ONLY_OVER_MCP = "ask answers only over MCP, to a signed-in person's agent.";
+
+export type RuleAnswer =
+  | { readonly rule: string; readonly status: "answered"; readonly pick: string; readonly score: number; readonly band: "sure" | "likely"; readonly model: string; readonly costUsd: number | null }
+  | { readonly rule: string; readonly status: "approval required" | "not on"; readonly why: string; readonly costUsd: number | null };
+
+/** Why a rule asks a person, in words a caller can show. */
+const ASKS: Readonly<Record<string, string>> = {
+  "model-off": "No model is on for this rule, so a person decides.",
+  "line-closed": "This rule has no signed line, so a person decides.",
+  "missing-number": "The model gave no score, so a person decides.",
+  "model-mismatch": "A model other than the one signed for answered, so a person decides.",
+  "below-call-line": "The score is below the line the owner signed, so a person decides.",
+};
+export const asksBecause = (reason: string): string => ASKS[reason] ?? "A person decides this one.";
+
+const NONE = "No rule is signed and on in this Lines yet.";
+const named = (ids: readonly string[]) => (ids.length === 0 ? NONE : `The rules signed and on: ${ids.join(", ")}.`);
+
+/** A name that is no signed rule, or one that is off. Nothing is called, and the name is not said back past 64 characters. */
+export const notOn = (name: string, ids: readonly string[]): RuleAnswer => ({ rule: name.slice(0, 64), status: "not on", why: `No rule of that name is signed and on. ${named(ids)}`, costUsd: 0 });
+
+/**
+ * Ask one rule about one issue, at its signed lines. Nothing is kept: no ticket, and no line in the Brief's call log, so a
+ * call here never counts toward the Brief's day. One log line says the rule, the model, the cost and how it ended, never
+ * who asked or a word of the issue.
+ */
+export async function askRule(job: Job, state: { readonly title: string; readonly body: string }, asking: { readonly model: DecisionModel | null; readonly line: Line | null }, abortSignal?: AbortSignal): Promise<RuleAnswer> {
+  if (asking.model === null || asking.line === null) {
+    console.log(`MCP: ${job.id}, no model called, approval required.`);
+    return { rule: job.id, status: "approval required", why: asksBecause(asking.model === null ? "model-off" : "line-closed"), costUsd: 0 };
+  }
+  const calls: CallLogEntry[] = [];
+  const store: Pick<Store, "put" | "logCall"> = { put() {}, logCall: (entry) => void calls.push(entry) };
+  const { reading, result } = await decide({ job, subject: "a call over MCP", state, model: asking.model, line: asking.line, store, abortSignal });
+  const call = calls[0];
+  const costUsd = call?.costUsd ?? null;
+  const asks = result.band === "unsure" || reading.pick === null || reading.probability === null;
+  console.log(`MCP: ${job.id}, ${call?.requestedModel ?? "no model"}, ${costUsd === null ? "cost not reported" : `$${costUsd.toFixed(6)}`}, ${call?.outcome === "answered" ? (asks ? "approval required" : result.band) : (call?.outcome ?? "no call")}.`);
+  if (call?.outcome === "error") throw new Error(`The model call failed (${call.error ?? "no label"}). Nothing was decided.`);
+  if (asks) return { rule: job.id, status: "approval required", why: asksBecause(result.reason), costUsd };
+  return { rule: job.id, status: "answered", pick: reading.pick!, score: reading.probability!, band: result.band === "sure" ? "sure" : "likely", model: call?.answeredModel ?? call?.requestedModel ?? asking.line.model, costUsd };
+}
+
+/** A signed rule that is on, with the model its line names. */
+export interface SignedRule {
+  readonly job: Job;
+  readonly model: string;
+}
+
+/**
+ * What the ask tool says it is, for the caller's model. The rules' names and how to ask come first, since a client may cut a
+ * long description: Claude Code cuts at 4,096 characters. Then each rule: its question, its options, and about what a call costs.
+ */
+export function askDescription(rules: readonly SignedRule[], prices: Prices): string {
+  const head = `Ask one of this Lines' signed rules about one issue. ${named(rules.map((r) => r.job.id))} Send the rule's name, and the issue's title and body as they were written. It answers a pick with its score and its band, sure or likely, or "approval required" when a person decides. No generative model runs. Each call is paid from the owner's AI Gateway, and each answer says what it cost.`;
+  const each = rules.map(({ job, model }) => {
+    const options = Object.entries(job.options).map(([id, sentence]) => `${id}: ${sentence}`).join(" ");
+    return [`${job.id}. ${job.instructions} Options. ${options}`, aboutACall(job, model, prices)].filter(Boolean).join(" ");
+  });
+  return [head, ...each].join("\n\n");
+}

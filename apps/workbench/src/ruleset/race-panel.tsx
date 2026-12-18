@@ -6,7 +6,7 @@ import { useEffect, useId, useState } from "react";
 
 import { inWords } from "../refused.ts";
 import { Pick } from "./pick.tsx";
-import { CostWait, gridOf, type RaceProgress, RaceTrack, trackOf } from "./race-track.tsx";
+import { CostWait, gridOf, Left, type RaceProgress, RaceTrack, trackOf } from "./race-track.tsx";
 import { capToBegin, dollars, lastOf, linesInWords, money, percent, type Race, type RaceDoor, type RaceLook, type RacePlan, type RaceWant, type RacedModel } from "./race.ts";
 
 const FIELD = "rounded-sm border border-border-2 bg-bg px-2 py-1 text-sm text-text";
@@ -173,6 +173,7 @@ function Cost({ plan, onGo, onBack }: { plan: RacePlan; onGo: (capUsd: number, t
         {plan.cases} cases, {plan.models.length === 1 ? "one model" : `${plan.models.length} models`}: {plan.calls} calls, for about <strong>{money(plan.estimateUsd)}</strong>. Nothing has been called yet.
       </p>
       <p className="m-0 text-sm text-text-2">{Object.entries(plan.byOption).map(([o, n]) => `${o} ${n}`).join(", ")}</p>
+      <Left left={plan.dropped} />
       {plan.cases < 35 ? <p className="m-0 text-sm text-attn">That is few. A line needs about 35 cases above it, so this race may find none.</p> : null}
       <label className="grid max-w-[14rem] gap-1 text-xs text-text-2">
         Spend no more than, in dollars

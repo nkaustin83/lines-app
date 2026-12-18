@@ -4,7 +4,7 @@ import type { LabelDoor, LabelLook, Race, RaceDoor, RaceLook, RacePlan, Refusal 
 import { asLabels, askOf, type BarTag, DID, type Host, type Place, Refused } from "../ruleset/place.ts";
 
 /** server/hosted.ts and server/sign-in.ts hold the same two. hosted-place.test.ts holds them together. */
-export const AT = { rules: "/eve/v1/lines/rules", race: "/eve/v1/lines/race", who: "/eve/v1/lines/who", in: "/eve/v1/lines/sign-in", another: "/eve/v1/lines/sign-in?another", create: "/eve/v1/lines/sign-in?create", google: "/eve/v1/lines/sign-in?with=google", createGoogle: "/eve/v1/lines/sign-in?with=google&create", code: "/eve/v1/lines/sign-in/code", enter: "/eve/v1/lines/sign-in/enter", link: "/eve/v1/lines/link/github", unlink: "/eve/v1/lines/unlink/github", drafts: "/eve/v1/lines/drafts", labels: "/eve/v1/lines/labels", out: "/eve/v1/lines/sign-out" };
+export const AT = { rules: "/eve/v1/lines/rules", race: "/eve/v1/lines/race", who: "/eve/v1/lines/who", in: "/eve/v1/lines/sign-in", another: "/eve/v1/lines/sign-in?another", create: "/eve/v1/lines/sign-in?create", google: "/eve/v1/lines/sign-in?with=google", createGoogle: "/eve/v1/lines/sign-in?with=google&create", code: "/eve/v1/lines/sign-in/code", enter: "/eve/v1/lines/sign-in/enter", link: "/eve/v1/lines/link/github", unlink: "/eve/v1/lines/unlink/github", drafts: "/eve/v1/lines/drafts", labels: "/eve/v1/lines/labels", kept: "/eve/v1/lines/kept", comments: "/eve/v1/lines/comments", agents: "/eve/v1/lines/agents", out: "/eve/v1/lines/sign-out" };
 
 type Got = { files: Record<string, string>; at?: string; repo: string; branch: string; via: "commit" | "pr" };
 type Saved = { at: string; url: string | null; via: "commit" | "pr" };

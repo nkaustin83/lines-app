@@ -81,7 +81,8 @@ test("the key is sealed: the database alone has nothing of it, and another secre
   assert.equal(unseal(SECRET, sealed), KEY);
   assert.equal(unseal("another made-up secret, also long enough", sealed), null);
   const parts = sealed.split(".");
-  parts[3] = `A${parts[3]!.slice(1)}`;
+  // Always another first letter: a seal that already began with A would be left as it was, about 1 run in 64.
+  parts[3] = `${parts[3]!.startsWith("A") ? "B" : "A"}${parts[3]!.slice(1)}`;
   assert.equal(unseal(SECRET, parts.join(".")), null);
   assert.notEqual(seal(SECRET, KEY), sealed);
 });

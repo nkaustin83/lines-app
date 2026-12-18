@@ -2,7 +2,8 @@
 // their own machine, and admin.tsx, for an admin signed in on the web. The mount owns the wiring: the dock, the pane, the
 // floats, the rail, Find, and an error boundary around each region. Lines gives it its app, its owner, its seam, its places,
 // and Rules.
-import { AppMount, type MountPlace, plantFromUrl, ShellPage } from "@wxbase/shell";
+import { findIn, type Person, prepare } from "@wxbase/contracts";
+import { AppMount, type KeyStore, type MountPlace, plantFromUrl, ShellPage } from "@wxbase/shell";
 import { type ComponentProps, StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 
@@ -14,6 +15,7 @@ import { rulesetSurface } from "./ruleset/ruleset-view.tsx";
 import { linesSeam } from "./seam/lines-seam.ts";
 import type { Shell } from "./seam/lines-seam.ts";
 import type { RunBook } from "./seam/runs.ts";
+import type { TalkDoor } from "./hosted/talk-door.ts";
 import type { Looking } from "./who.ts";
 
 /** Lines' look, in the system's light or dark, on a page with no workbench to pick it. */
@@ -23,14 +25,16 @@ export function inLook(): void {
 }
 
 /** The seam over Rules. `where` is what a float says of a rule read live. */
-export const seamOver = (door: RulesDoor, owner: string, where: string, shell?: Shell, runs?: RunBook) =>
+export const seamOver = (door: RulesDoor, owner: string, where: string, shell?: Shell, runs?: RunBook, talk?: TalkDoor) =>
   linesSeam({
     owner,
+    ...(talk ? { talk } : {}),
     ...(shell ? { shell } : {}),
     ...(runs ? { runs } : {}),
+    find: (things, typed) => findIn(prepare(things), typed),
     rules() {
-      const { rules, items, live } = door.rulesNow();
-      return { rules, readAt: live ? new Date().toISOString() : builtAt, how: live ? where : "as the page was built", more: inFloat(items) };
+      const { rules, items, live, yeses } = door.rulesNow();
+      return { rules, yeses, readAt: live ? new Date().toISOString() : builtAt, how: live ? where : "as the page was built", more: inFloat(items) };
     },
   });
 
@@ -54,20 +58,36 @@ export const placesWith = (going: readonly { id: string; title: string | { text:
 ];
 
 /** The mount, with the runs going read from the book as they change. */
-function Mounted({ runs, ...props }: Omit<ComponentProps<typeof AppMount>, "places"> & { runs?: RunBook | undefined }) {
+/** Who a comment may name, read when it comes and again each time the page is looked at, so a slow first answer is never final. */
+type PeopleSource = () => Promise<readonly Person[]>;
+
+function Mounted({ runs, people: peopleOf, ...props }: Omit<ComponentProps<typeof AppMount>, "places" | "people"> & { runs?: RunBook | undefined; people?: PeopleSource | undefined }) {
   const [going, setGoing] = useState(() => runs?.going() ?? []);
+  const [people, setPeople] = useState<readonly Person[] | undefined>(undefined);
+  useEffect(() => {
+    if (!peopleOf) return;
+    let live = true;
+    const read = () => void peopleOf().then((p) => live && p.length > 0 && setPeople(p), () => {});
+    read();
+    addEventListener("focus", read);
+    return () => {
+      live = false;
+      removeEventListener("focus", read);
+    };
+  }, [peopleOf]);
   useEffect(() => {
     if (!runs) return;
     const stop = runs.watch(() => setGoing(runs.going()));
     void runs.refresh();
     return stop;
   }, [runs]);
-  return <AppMount {...props} places={runs ? placesWith(going) : places} />;
+  return <AppMount {...props} {...(people ? { people } : {})} places={runs ? placesWith(going) : places} />;
 }
 
 type Chat = ComponentProps<typeof AppMount>["chat"];
 /** `chat` is the dock's chat: false where no agent answers, or its own words. Door 17, opened at 0.6.6. */
-export function mountWorkbench({ door, seam, plug, me, chat, runs }: { door: RulesDoor; seam: ReturnType<typeof seamOver>; plug: ComponentProps<typeof AppMount>["plug"]; me: Looking; chat?: Chat; runs?: RunBook }): void {
+/** `store`: where the base keeps what a person keeps, when it is not this browser alone: shell Part 5, on the signed-in page. */
+export function mountWorkbench({ door, seam, plug, me, chat, runs, store, people }: { door: RulesDoor; seam: ReturnType<typeof seamOver>; plug: ComponentProps<typeof AppMount>["plug"]; me: Looking; chat?: Chat; runs?: RunBook; store?: KeyStore; /** Who a comment may name: People's, shell Part 6, read after the page is up, never waited on. */ people?: PeopleSource }): void {
   // What another window or program changed is read when this page is looked at again.
   addEventListener("focus", () => void door.refresh());
   addEventListener("storage", () => door.draftsElsewhere());
@@ -82,7 +102,7 @@ export function mountWorkbench({ door, seam, plug, me, chat, runs }: { door: Rul
   createRoot(root).render(
     <StrictMode>
       <ShellPage>
-        <Mounted app={{ id: "lines", name: "Lines", scope: project ? `${project}'s issues` : "Decision rules", mark: { image: MARK } }} me={me} seam={seam} plug={plug} agent="eve" chat={chat} surfaces={surfaces} looks={looks} defaults={defaults} plant={plant} runs={runs} />
+        <Mounted app={{ id: "lines", name: "Lines", scope: project ? `${project}'s issues` : "Decision rules", mark: { image: MARK } }} me={me} seam={seam} plug={plug} agent="eve" chat={chat} surfaces={surfaces} looks={looks} defaults={defaults} plant={plant} runs={runs} {...(store ? { store } : {})} {...(people ? { people } : {})} />
       </ShellPage>
     </StrictMode>,
   );

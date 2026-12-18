@@ -12,7 +12,7 @@ import { wordsFingerprint } from "@eve-lines/shapes";
 import { type StandIn, standInGitHub } from "../../../packages/rules/test/stand-in-github.ts";
 import { hostedRoutes } from "./hosted.ts";
 import { poolOver, TOKEN } from "./made-up-auth.mjs";
-import { capOf, LABELS, RACE, type RaceKit } from "./race.ts";
+import { capOf, LABELS, leftOf, RACE, type RaceKit } from "./race.ts";
 import type { Auth, Env } from "./sign-in.ts";
 
 // The engine's own code, checked by its own type check, which is not this one's.
@@ -160,6 +160,27 @@ test("a cost that rose since it was stated is asked again, and nothing is called
   assert.deepEqual((await db.query("select * from lines_races")).rows, []);
 });
 
+test("a model the plan left out, as it cannot promise not to train, is named with why, in the plan and beside the race (dec17-laya-training)", async () => {
+  // The engine's eedb6f8 puts plan.dropped on a plan, each model's id and why. Made up here over today's plan, so this holds either way.
+  const WHY = "made-up/trains has no provider that agrees not to train on what it is sent. Pick another model.";
+  const left = (...a: any[]) => {
+    const got = (planRace as (...b: any[]) => any)(...a);
+    return "why" in got ? got : { ...got, plan: { ...got.plan, dropped: [{ id: "made-up/trains", why: WHY }, { id: "made-up/odd", why: "  " }, "not a model"] } };
+  };
+  const { ask } = setUp({ kit: { planRace: left as unknown as RaceKit["planRace"] } });
+  const { status, body } = await ask("POST", { do: "plan", ...WANT });
+  assert.equal(status, 200);
+  // Only a model's id and words a person reads, and none with no words.
+  assert.deepEqual(body.dropped, [{ id: "made-up/trains", why: WHY }]);
+  const ran = await ask("POST", { do: "run", ...WANT, estimateUsd: body.estimateUsd, capUsd: 0.05 });
+  assert.equal(ran.status, 200, JSON.stringify(ran.body));
+  const [kept] = (await db.query<{ progress: { left?: unknown } }>("select progress from lines_races")).rows;
+  assert.deepEqual(kept?.progress.left, [{ id: "made-up/trains", why: WHY }]);
+  // A plan that left nothing out says so with an empty list, and its race keeps no left.
+  assert.deepEqual(leftOf({}), []);
+  assert.deepEqual(leftOf({ dropped: [] }), []);
+});
+
 test("one race at a time: two presses at once spend once, and one cut off long ago does not block for ever", async () => {
   const { ask } = setUp({ ask: async (...a: any[]) => (asked++, await new Promise((r) => setTimeout(r, 2)), { ...(await mockAsk!(...a)), costUsd: 0.00002 }) });
   const { body: p } = await ask("POST", { do: "plan", ...WANT });
@@ -269,7 +290,9 @@ test("every route there is needs an admin", async () => {
   }
   // The sign-in's own eight, which are for anyone, and the setup page's four. This copy's owner.json names its owner, so the setup
   // page is closed for good, way (b): each of its routes answers only the locked line, a 403, never a 401. A new one stops here.
-  assert.deepEqual(open.sort(), ["GET /eve/v1/lines/auth/callback/github", "GET /eve/v1/lines/auth/callback/google", "GET /eve/v1/lines/refused", "GET /eve/v1/lines/setup", "GET /eve/v1/lines/setup/made", "GET /eve/v1/lines/setup/repos", "GET /eve/v1/lines/sign-in", "GET /eve/v1/lines/who", "POST /eve/v1/lines/setup", "POST /eve/v1/lines/sign-in/code", "POST /eve/v1/lines/sign-in/enter", "POST /eve/v1/lines/sign-out"]);
+  // And the sign-in server for agents' seven, G2 redone: an agent calls the token route with no session, and authorize sends a stranger
+  // to sign in. Each has its own guard: agent-sign-in.test.ts.
+  assert.deepEqual(open.sort(), ["GET /.well-known/oauth-authorization-server/eve/v1/lines/auth", "GET /eve/v1/lines/auth/callback/github", "GET /eve/v1/lines/auth/callback/google", "GET /eve/v1/lines/auth/jwks", "GET /eve/v1/lines/auth/oauth2/authorize", "GET /eve/v1/lines/refused", "GET /eve/v1/lines/setup", "GET /eve/v1/lines/setup/made", "GET /eve/v1/lines/setup/repos", "GET /eve/v1/lines/sign-in", "GET /eve/v1/lines/who", "POST /eve/v1/lines/auth/oauth2/authorize", "POST /eve/v1/lines/auth/oauth2/consent", "POST /eve/v1/lines/auth/oauth2/revoke", "POST /eve/v1/lines/auth/oauth2/token", "POST /eve/v1/lines/setup", "POST /eve/v1/lines/sign-in/code", "POST /eve/v1/lines/sign-in/enter", "POST /eve/v1/lines/sign-out"]);
 });
 
 // The orchestrator's call, Dec 11, 3:45 p.m.: a race's cases may come from a repo of their own, which is only ever read.

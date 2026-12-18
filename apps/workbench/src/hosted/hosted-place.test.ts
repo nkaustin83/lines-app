@@ -6,6 +6,9 @@ import { wordsFingerprint } from "@eve-lines/shapes";
 import { emptyRule } from "../drafts/rule-draft.ts";
 import { RULES } from "../../server/hosted.ts";
 import { DRAFTS } from "../../server/drafts.ts";
+import { KEPT } from "../../server/kept.ts";
+import { COMMENTS } from "../../server/comments.ts";
+import { AGENTS } from "../../server/agent-routes.ts";
 import { LABELS, RACE } from "../../server/race.ts";
 import { ROUTES } from "../../server/sign-in.ts";
 import { type Host, Refused } from "../ruleset/place.ts";
@@ -36,7 +39,7 @@ const setUp = (how: { at?: string; runs?: string; via?: "commit" | "pr"; status?
 };
 
 test("the page and the server name the same routes", () => {
-  assert.deepEqual(AT, { rules: RULES, race: RACE, who: ROUTES.who, in: ROUTES.in, another: `${ROUTES.in}?another`, create: `${ROUTES.in}?create`, google: `${ROUTES.in}?with=google`, createGoogle: `${ROUTES.in}?with=google&create`, code: ROUTES.code, enter: ROUTES.enter, link: ROUTES.link, unlink: ROUTES.unlink, drafts: DRAFTS, labels: LABELS, out: ROUTES.out });
+  assert.deepEqual(AT, { rules: RULES, race: RACE, who: ROUTES.who, in: ROUTES.in, another: `${ROUTES.in}?another`, create: `${ROUTES.in}?create`, google: `${ROUTES.in}?with=google`, createGoogle: `${ROUTES.in}?with=google&create`, code: ROUTES.code, enter: ROUTES.enter, link: ROUTES.link, unlink: ROUTES.unlink, drafts: DRAFTS, labels: LABELS, kept: KEPT, comments: COMMENTS, agents: AGENTS, out: ROUTES.out });
 });
 
 test("it reads the rules from the server, and says who is signed in and where a change goes", async () => {

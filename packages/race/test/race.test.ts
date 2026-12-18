@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { Asked, Reading } from "@eve-lines/lane";
 import { wordsFingerprint, parseRule } from "@eve-lines/shapes";
 
-import { caseFileOf, casesFor, caseLabelOf, closedIssues, fromTaps, gitHubIssue, lineToSign, listModels, MOCK_MODEL, mockAsk, parseRaceRun, planRace, runRace, TARGETS, type Ask, type Case, type Plan, type RaceModel, type RaceRun } from "../src/index.ts";
+import { caseFileOf, casesFor, caseLabelOf, closedIssues, fromTaps, gitHubIssue, lineToSign, listModels, MOCK_MODEL, mockAsk, parseRaceRun, planRace, runRace, TARGETS, trains, type Ask, type Case, type Plan, type RaceModel, type RaceRun } from "../src/index.ts";
 
 const SECRET = "a-persons-own-words";
 const rule = (more: object = {}) => ({
@@ -304,4 +304,43 @@ test("the mock: a whole race with no key and no cost, whose lines may be signed"
   const got = lineToSign(run, MOCK_MODEL.id);
   assert.ok("line" in got);
   assert.ok(got.line.call > 0.55 && got.line.file !== null);
+});
+
+test("no training on any call: a model the gateway lists with no provider that agrees is dropped before a call, in words to act on", async () => {
+  const list = await listModels(async () =>
+    Response.json({
+      data: [
+        { id: "a/agrees", type: "evaluation", pricing: { input: "0.00000001" }, zdr: "all", no_training: "all" },
+        { id: "a/some", type: "evaluation", pricing: { input: "0.00000001" }, zdr: "all", no_training: "some" },
+        { id: "a/trains", type: "evaluation", pricing: { input: "0.00000001" }, zdr: "all", no_training: "none" },
+        { id: "a/unsaid", type: "evaluation", pricing: { input: "0.00000001" }, zdr: "all" },
+      ],
+    }),
+  );
+  assert.deepEqual(list.map((m) => [m.id, m.noTraining]), [["a/agrees", "all"], ["a/some", "some"], ["a/trains", "none"], ["a/unsaid", undefined]]);
+  const [agrees, some, trainer, unsaid] = list;
+
+  const why = trains(trainer!);
+  assert.equal(why, "a/trains can't race: Lines asks every model not to train on what it is sent, and the Gateway lists no provider for a/trains that agrees. Pick another model.");
+  assert.equal(trains(agrees!), null);
+  assert.equal(trains(some!), null);
+  assert.equal(trains(unsaid!), null, "a list that does not say goes on: the call still asks, and the gateway is the guard");
+  assert.equal(trains(model()), null, "a model not read from the list goes on as before");
+
+  // Dropped from the plan, with its words, and never asked, even with an exception for keeping.
+  const plan = planned({ models: [agrees, trainer], exceptions: { "a/trains": "made-up-owner" } });
+  assert.deepEqual(plan.models.map((m) => m.id), ["a/agrees"]);
+  assert.deepEqual(plan.dropped, [{ id: "a/trains", why }]);
+  assert.equal(plan.calls, 120);
+  const asked = new Set<string>();
+  await ran(plan, async (m) => (asked.add(m.id), answer("big", 0.97, {}, m.id)));
+  assert.deepEqual([...asked], ["a/agrees"]);
+
+  // Unsaid goes on, and is asked; only none is dropped.
+  const mixed = planned({ models: [unsaid, trainer] });
+  assert.deepEqual([mixed.models.map((m) => m.id), mixed.dropped.map((d) => d.id)], [["a/unsaid"], ["a/trains"]]);
+
+  // When none is left, nothing is planned or called.
+  assert.equal(whyNot({ models: [trainer] }), `${why} Nothing was called.`);
+  assert.deepEqual(planned().dropped, []);
 });

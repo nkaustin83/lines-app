@@ -28,6 +28,8 @@ export type Read = {
   lineOf?: Readonly<Record<string, SignedLine>>;
   /** Each rule with a folder, by Nate's presses, and each rule whose folder is gone. */
   rulings: Readonly<Record<string, Ruling>>;
+  /** The owner's yeses, oldest first, each the record of the commit that gave it: the trail, shell Part 4. Another's count for nothing. */
+  yeses?: readonly Kept[];
   problems: { file: string; problem: string }[];
 };
 
@@ -207,7 +209,7 @@ export async function readRuleset(files: Files, answers: Answers | null, owner: 
   }
   const listsFile = parse("rules/lists.json", parseLists);
   const lists = listsFile ? { project: listsFile.projects, workflow: listsFile.workflows, type: listsFile.types } : { project: [], workflow: [], type: [...FIRST_TYPES] };
-  return { rules, labels, lists, listsFile, signed, fileLines, lineOf, rulings, problems };
+  return { rules, labels, lists, listsFile, signed, fileLines, lineOf, rulings, yeses: yesesInOrder(kept), problems };
 }
 
 /**

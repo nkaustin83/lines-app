@@ -56,8 +56,28 @@ const stranger = (results, where = "") => {
   check(`A stranger is refused at every door${where}`, results.length === DOORS.length + 1 && open.length === 0, open.map((r) => `${r.name}: HTTP ${r.status}`).join(", ") || `${DOORS.length} doors`);
 };
 
+// What a person's agent meets before it has signed in, G2, and Slack's own signed first question, which must be answered whatever
+// the sign-in's settings are. eve fixes its paths at the build and the address is read at the start, so one build is asked twice:
+// with no address, and with one.
+const WHERE = "/.well-known/oauth-protected-resource/eve/v1/mcp";
+const SERVER = "/.well-known/oauth-authorization-server/eve/v1/lines/auth";
+async function agentAsks(base) {
+  const list = await fetch(`${base}/eve/v1/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+  const hello = JSON.stringify({ type: "url_verification", challenge: "a-challenge" });
+  const now = String(Math.floor(Date.now() / 1000));
+  const slack = await fetch(`${base}/eve/v1/slack`, { method: "POST", headers: { "content-type": "application/json", "x-slack-request-timestamp": now, "x-slack-signature": `v0=${createHmac("sha256", "made-up-signing-secret").update(`v0:${now}:${hello}`).digest("hex")}` }, body: hello });
+  const read = async (path) => {
+    const r = await fetch(`${base}${path}`);
+    return { status: r.status, said: r.status === 200 ? await r.json() : null };
+  };
+  return { list: list.status, told: list.headers.get("www-authenticate") ?? "", where: await read(WHERE), server: await read(SERVER), slack: `${slack.status} ${await slack.text()}` };
+}
+
 await asProduction("as-it-ships", { LINES_TRY_KEY: "made-up", LINES_TRY_SALT: "made-up" }, async (base, out) => {
   stranger(await checkDeploy(base));
+  const agent = await agentAsks(base);
+  check("With no address set, an agent is refused, and told of nowhere to sign in", agent.list === 401 && agent.where.status === 404 && agent.server.status === 404 && !agent.told.includes("resource_metadata"), `HTTP ${agent.list}, ${agent.where.status}, ${agent.server.status}`);
+  check("and Slack is answered", agent.slack.startsWith("200") && agent.slack.includes("a-challenge"), agent.slack);
   // Off means off, for a visitor on the app's own page too, with a key and all the rest set.
   const tries = [];
   for (const origin of [base, STRANGER, null]) tries.push((await fetch(`${base}/eve/v1/try`, { method: "POST", headers: { "content-type": "application/json", ...(origin ? { origin } : {}) }, body: JSON.stringify({ title: "Made up", body: "" }) })).status);
@@ -88,6 +108,10 @@ for (const statement of readFileSync(join(agentDir, "tables.sql"), "utf8").repla
 const SIGN_IN = { AI_GATEWAY_API_KEY: "made-up", DATABASE_URL: postgres.url, BETTER_AUTH_SECRET: "made-up-and-longer-than-32-characters", LINES_GITHUB_CLIENT_ID: "made-up-id", LINES_GITHUB_CLIENT_SECRET: "made-up", LINES_ADMINS: "made-up-admin:1234", LINES_RULES_REPO: "made-up/sandbox", LINES_RULES_BRANCH: "main" };
 await asProduction("with-sign-in", SIGN_IN, async (base, out, calls) => {
   stranger(await checkDeploy(base));
+  const agent = await agentAsks(base);
+  check("The same build, with an address: an agent is refused, and told where to sign in, here and nowhere else", agent.list === 401 && agent.told.includes(`resource_metadata="${base}${WHERE}"`) && agent.where.said?.resource === `${base}/eve/v1/mcp` && agent.where.said.authorization_servers.join() === `${base}/eve/v1/lines/auth`, `HTTP ${agent.list}, ${JSON.stringify(agent.where.said)}`);
+  check("and the sign-in server there says the same of itself, and takes no stranger's program on its word", agent.server.said?.issuer === `${base}/eve/v1/lines/auth` && agent.server.said.client_id_metadata_document_supported === true && agent.server.said.registration_endpoint === undefined, `HTTP ${agent.server.status}, ${agent.server.said?.issuer}`);
+  check("and Slack is answered all the same", agent.slack.startsWith("200") && agent.slack.includes("a-challenge"), agent.slack);
   const at = `${base}/eve/v1/lines`;
   const go = await fetch(`${at}/sign-in`, { redirect: "manual" });
   const to = URL.parse(go.headers.get("location") ?? "");

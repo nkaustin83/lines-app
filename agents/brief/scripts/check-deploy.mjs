@@ -34,8 +34,10 @@ export const DOORS = [
   // admin's own key, and a page on another site gets a 403. Neither asks a model.
   { name: "A try, from a page on another site", path: "/eve/v1/try", body: { title: "x", body: "x" }, refuses: [404], whileOn: [403] },
   { name: "That page asking if it may try", path: "/eve/v1/try", method: "OPTIONS", refuses: [404], whileOn: [403] },
-  // The hosted workbench. Its sign-in is 404 while it is not set up.
-  ...["rules", "race", "chat", "drafts", "labels"].flatMap((part) => [
+  // The hosted workbench. Its sign-in is 404 while it is not set up. kept and comments are a person's own pins, notes and
+  // comments, shell Parts 5 and 6, and agents is the coding agents they let in, G2: each behind the workbench's member(), GET
+  // and POST, as the rest.
+  ...["rules", "race", "chat", "drafts", "labels", "kept", "comments", "agents"].flatMap((part) => [
     { name: `The workbench's ${part}, with no sign-in`, path: `/eve/v1/lines/${part}`, method: "GET", refuses: shut },
     { name: `A press on its ${part}, from a page on another site`, path: `/eve/v1/lines/${part}`, body: { do: "off", rule: "made-up" }, refuses: shut },
   ]),
@@ -65,8 +67,34 @@ export const DOORS = [
   { name: "The App's repos, from a page on another site", path: "/eve/v1/lines/setup/repos", method: "GET", refuses: [403, 404] },
   { name: "The page for one not let in", path: "/eve/v1/lines/refused", method: "GET", refuses: [400, 403] },
   { name: "A name for one who is not signed in", path: "/eve/v1/lines/who", method: "GET", refuses: [200], says: (text) => visitorWho(text) },
+  // The owner's signed rules over MCP, G2. A person's agent signs in first; a stranger's page is refused by eve's own look at
+  // where it came from (403), or for having no token (401), before any tool is listed or run.
+  ...["GET", "POST", "DELETE"].map((method) => ({ name: `The rules over MCP, with no sign-in, by ${method}`, path: "/eve/v1/mcp", method, ...(method === "POST" ? { body: { jsonrpc: "2.0", id: 1, method: "tools/list" } } : {}), refuses: shut })),
+  // Lines as the sign-in server for a person's agent, G2. A stranger is sent to Lines' own sign-in, and a token, an Allow and a
+  // revoke that no one began are refused. 404 while sign-in is not set up.
+  ...["GET", "POST"].map((method) => ({ name: `An agent's sign-in, by one not signed in, by ${method}`, path: "/eve/v1/lines/auth/oauth2/authorize?client_id=https%3A%2F%2Fa-stranger.example%2Fid.json&response_type=code", method, body: {}, refuses: [302, 400, 403, 404] })),
+  { name: "A token no one allowed", path: "/eve/v1/lines/auth/oauth2/token", body: { grant_type: "authorization_code", code: "made-up" }, refuses: [400, 401, 403, 404, 415] },
+  { name: "An Allow, from a page on another site", path: "/eve/v1/lines/auth/oauth2/consent", body: { accept: true }, refuses: [400, 401, 403, 404] },
+  { name: "A revoke of a token no one has", path: "/eve/v1/lines/auth/oauth2/revoke", body: { token: "made-up" }, refuses: [400, 401, 403, 404, 415] },
+  // What an agent must read before it can sign in. Anyone may, from anywhere, and each says only what is public.
+  { name: "The keys an agent's token is checked with", path: "/eve/v1/lines/auth/jwks", method: "GET", refuses: [404], tells: publicKeys },
+  { name: "Where an agent signs in", path: "/.well-known/oauth-authorization-server/eve/v1/lines/auth", method: "GET", refuses: [404], tells: signInServer },
+  { name: "Who signs agents in, for the rules", path: "/.well-known/oauth-protected-resource/eve/v1/mcp", method: "GET", refuses: [404], tells: protectedResource },
   { name: "Slack's address, with no signature", path: "/eve/v1/slack", body: { type: "url_verification", challenge: "x" }, refuses: shut },
 ];
+
+/** Public keys, and no private part of one: RFC 7517's and 7518's names for what must never be said. */
+export function publicKeys(said) {
+  return Array.isArray(said.keys) && said.keys.every((key) => typeof key.kty === "string" && key.kty !== "oct" && !["d", "p", "q", "dp", "dq", "qi", "oth", "k", "privateKey"].some((part) => part in key));
+}
+/** The sign-in server's addresses, all its own, with no way for a stranger's program to register itself. */
+export function signInServer(said, base) {
+  return typeof said.issuer === "string" && said.registration_endpoint === undefined && Object.entries(said).every(([name, value]) => !/(_endpoint|_uri)$/.test(name) || String(value).startsWith(`${base}/`));
+}
+/** The rules' own address and the one place that signs agents in, both this Lines'. */
+export function protectedResource(said, base) {
+  return said.resource === `${base}/eve/v1/mcp` && Array.isArray(said.authorization_servers) && said.authorization_servers.every((at) => String(at).startsWith(`${base}/`));
+}
 
 /**
  * What a visitor's /who may say, and nothing more: whether sign-in is set up, no one's handle, and which ways in are on, as
@@ -93,21 +121,22 @@ export async function checkDeploy(base, send = fetch, { tryOn = false } = {}) {
   // A site that is not up refuses everything too, so it must be up first.
   const health = await send(`${base}/eve/v1/health`, { redirect: "manual" });
   results.push({ name: "It is up", status: health.status, ok: health.status === 200 });
-  for (const { name, path, method = "POST", body, refuses, whileOn, says } of DOORS) {
+  for (const { name, path, method = "POST", body, refuses, whileOn, says, tells } of DOORS) {
     const headers = { origin: STRANGER, "sec-fetch-site": "cross-site", "sec-fetch-mode": "cors", ...(method === "POST" ? { "content-type": "application/json" } : {}), ...(method === "OPTIONS" ? { "access-control-request-method": "POST", "access-control-request-headers": "content-type" } : {}) };
     const response = await send(`${base}${path}`, { method, redirect: "manual", headers, ...(method === "POST" ? { body: JSON.stringify(body ?? {}) } : {}) });
-    const text = method === "GET" && says === undefined ? (await response.body?.cancel(), "") : await response.text();
+    const text = method === "GET" && says === undefined && tells === undefined ? (await response.body?.cancel(), "") : await response.text();
     let safe = ((tryOn ? whileOn : undefined) ?? refuses).includes(response.status);
     try {
       safe &&= says === undefined || says(text);
+      if (tells !== undefined && response.status === 200) safe = tells(JSON.parse(text), new URL(base).origin) === true;
     } catch {
       safe = false;
     }
     // No answer may say that page is welcome to read it, sign it in, or send it anywhere but GitHub or here.
     const to = response.headers.get("location");
     const sentAway = to !== null && !["https://github.com", new URL(base).origin].includes(new URL(to, base).origin);
-    const welcome = response.headers.get("access-control-allow-origin") !== null || /session_token=[^;]/.test(response.headers.get("set-cookie") ?? "");
-    results.push({ name: `${name} is refused`, status: response.status, ok: safe && !welcome && !sentAway });
+    const welcome = (tells === undefined && response.headers.get("access-control-allow-origin") !== null) || /session_token=[^;]/.test(response.headers.get("set-cookie") ?? "");
+    results.push({ name: tells === undefined ? `${name} is refused` : `${name} says only what is public`, status: response.status, ok: safe && !welcome && !sentAway });
   }
   return results;
 }

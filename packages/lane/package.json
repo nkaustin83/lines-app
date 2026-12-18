@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@eve-lines/shapes": "workspace:*",
-    "ai": "^7.1.1",
+    "ai": "^7.1.14",
     "zod": "4.6.7"
   },
   "devDependencies": {

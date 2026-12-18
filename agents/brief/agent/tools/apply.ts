@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { shutRules } from "../lib/act";
 import { labelIssue } from "../lib/label";
+import { byAgent, NOT_OVER_MCP } from "../lib/mcp";
 import { linesEnvFresh } from "../lib/outside";
 import { mayApply } from "../lib/owner";
 import { theStore } from "../lib/store";
@@ -18,7 +19,10 @@ export default defineTool({
   description: "Apply one ticket. Takes a ticket id and nothing else.",
   inputSchema: z.object({ ticketId: z.string() }),
   approval: {
-    request: async ({ toolInput }) => {
+    request: async (ctx) => {
+      // Never over MCP: a person's agent files nothing.
+      if (byAgent(ctx)) return { type: "denied", reason: NOT_OVER_MCP };
+      const { toolInput } = ctx;
       const id = (toolInput as { ticketId?: unknown } | undefined)?.ticketId;
       if (!isTicketId(id)) return { type: "denied", reason: "apply takes a ticket id and nothing else." };
       const store = await theStore();
@@ -38,6 +42,7 @@ export default defineTool({
     prompt: ({ input }) => words.get(input.ticketId) ?? `Apply the ticket ${input.ticketId}?`,
   },
   async execute({ ticketId }, ctx) {
+    if (byAgent(ctx)) throw new Error(NOT_OVER_MCP);
     const { apply } = await import("@eve-lines/lane");
     const responder = ctx.approval?.responder;
     if (responder) {

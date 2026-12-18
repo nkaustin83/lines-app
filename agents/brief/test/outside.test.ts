@@ -60,6 +60,9 @@ test("production posts in the Brief's channel", async () => {
   assert.equal((await tryCall(PRODUCTION, "chat.postMessage", { channel: BRIEF_CHANNEL, text: "x" }))?.url, "https://slack.com/api/chat.postMessage");
   assert.ok(await tryCall(PRODUCTION, "chat.update", { channel: BRIEF_CHANNEL }, "json"));
   assert.ok(await tryCall(PRODUCTION, "auth.test", {}));
+  // eve 1.16's session status, in the Brief's channel, and in no other.
+  assert.ok(await tryCall(PRODUCTION, "agents.sessions.setStatus", { channel_id: BRIEF_CHANNEL, thread_ts: "1.2", status: "active" }, "json"));
+  assert.equal(await tryCall(PRODUCTION, "agents.sessions.setStatus", { channel_id: "C0OTHERPLACE", thread_ts: "1.2", status: "active" }, "json"), null);
 });
 
 test("production reads and posts in no other channel, messages no one, and calls nothing the Brief does not use", async () => {
@@ -270,7 +273,12 @@ test("nothing in the agent goes around the door", () => {
     }
     // The workbench's rules, and its races, take their way to GitHub from the door, and a race calls a model in production alone.
     if (/\bhostedRoutes\(/.test(text)) {
-      assert.match(text, /const door = rulesFetch\(/, file);
+      // The one door is made beside the sign-in both channels share, and nothing here makes another, or takes one from elsewhere.
+      assert.match(text, /import \{[^}]*\bdoor\b[^}]*\} from "\.\.\/lib\/sign-in";/, file);
+      assert.doesNotMatch(text, /\b(?:const|let|var|function) door\b/, file);
+      const made = readFileSync(new URL("lib/sign-in.ts", AGENT), "utf8");
+      assert.match(made, /^export const door = rulesFetch\(/m);
+      assert.match(made, /^export const outside = \{ env, auth, send: door \};$/m);
       for (const name of ["githubRepo", "race\\.closedIssues"]) for (const call of text.matchAll(new RegExp(`(?<!typeof )\\b${name}\\([^)]*`, "g"))) assert.match(call[0], /send: door/, `${file} calls GitHub around the door`);
       assert.match(text, /\bask: whyNotReal\(process\.env\) === null \? race\.gatewayAsk\(\) : null,/, `${file} lets a race call a model somewhere else`);
       assert.equal([...text.matchAll(/gatewayAsk/g)].length, 1, file);
@@ -309,6 +317,7 @@ test("with no channel kept, the door lets out one answer, shown to one person, i
     ["chat.update", { channel: HERE, ts: "1.2", text: "x" }],
     ["conversations.info", { channel: HERE }],
     ["assistant.threads.setStatus", { channel_id: HERE, thread_ts: "1.2", status: "x" }],
+    ["agents.sessions.setStatus", { channel_id: HERE, thread_ts: "1.2", status: "active" }],
     ["users.list", {}],
   ] as const) assert.equal(await answerCall(NO_CHANNEL_YET, HERE, method, fields), null, `${method} ${JSON.stringify(fields)}`);
   // Answering nothing, or a DM or a person, lets nothing out.

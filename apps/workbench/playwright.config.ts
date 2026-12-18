@@ -15,7 +15,8 @@ export default defineConfig({
   forbidOnly: true,
   retries: 0,
   reporter: [["list"], ["json", { outputFile: "test-results/kit.json" }]],
-  use: { baseURL: `http://localhost:${port}`, trace: "off" },
+  // A failed check keeps its trace, so a hang names its step: kept only on failure, and timed at no cost on hosted.spec.ts.
+  use: { baseURL: `http://localhost:${port}`, trace: "retain-on-failure" },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"], channel: "chrome" } }],
   webServer: {
     // Its own port, so a person's own dev server may run beside it: Vite refuses a second dev server without --bypass-lock.

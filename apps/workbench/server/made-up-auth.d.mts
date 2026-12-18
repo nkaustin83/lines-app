@@ -11,4 +11,4 @@ export type MadeUpGitHub = {
 };
 export function madeUpGitHub(): MadeUpGitHub;
 export function poolOver(db: unknown): unknown;
-export function madeUpAuth(deps: Record<string, unknown>, env: Readonly<Record<string, string | undefined>>): Promise<{ db: { query(sql: string, values?: unknown[]): Promise<{ rows: any[] }>; close(): Promise<void> }; pool: unknown; auth: import("./sign-in.ts").Auth; rows(table: string): Promise<any[]> }>;
+export function madeUpAuth(deps: Record<string, unknown>, env: Readonly<Record<string, string | undefined>>, kit?: Record<string, unknown>): Promise<{ db: { query(sql: string, values?: unknown[]): Promise<{ rows: any[] }>; close(): Promise<void> }; pool: unknown; auth: import("./sign-in.ts").Auth; rows(table: string): Promise<any[]> }>;

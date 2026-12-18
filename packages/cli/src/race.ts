@@ -174,6 +174,29 @@ function report(io: Io, run: RaceRun): void {
   }
 }
 
+type Row = RaceRun["rows"][number];
+
+/** How often a running race says how it is going. */
+export const PROGRESS_MS = 3000;
+
+/** How a race is going, in one line: calls back, how many failed and most often how, and what it has spent so far. */
+export function progressLine(rows: readonly Row[], calls: number): string {
+  const failed = new Map<string, number>();
+  for (const r of rows) if (r.error !== null) failed.set(r.error, (failed.get(r.error) ?? 0) + 1);
+  const most = [...failed].sort((a, b) => b[1] - a[1])[0];
+  const count = [...failed.values()].reduce((n, k) => n + k, 0);
+  const spent = rows.reduce((sum, r) => sum + (r.usd ?? 0), 0);
+  return `  ${rows.length} of ${calls} calls back, ${count} failed${most ? `, most as ${most[0]} (${most[1]})` : ""}. ${cents(spent)} spent so far.`;
+}
+
+/** Says the progress line every few seconds while a race runs, whether or not a call has come back since. */
+export function progress(io: Io, calls: number, everyMs = PROGRESS_MS): { onRow: (row: Row) => void; stop: () => void } {
+  const rows: Row[] = [];
+  const timer = setInterval(() => io.say(progressLine(rows, calls)), everyMs);
+  timer.unref?.();
+  return { onRow: (row) => void rows.push(row), stop: () => clearInterval(timer) };
+}
+
 export async function race(io: Io, flags: Flags, id: string): Promise<number> {
   const { set, files } = await ruleset(io);
   const state = set.rules.find((r) => r.id === id);
@@ -199,6 +222,7 @@ export async function race(io: Io, flags: Flags, id: string): Promise<number> {
   if ("why" in planned) throw new Stop(planned.why);
   const { plan } = planned;
   io.say(`${id}, on ${plan.cases.length} cases from ${path}: ${Object.entries(plan.byOption).map(([o, n]) => `${o} ${n}`).join(", ")}.`);
+  for (const d of plan.dropped) io.say(`  ${d.why}`);
   for (const m of plan.models) io.say(`  ${m.id}: ${m.calls} calls, about ${cents(m.usd)}.`);
   io.say(`About ${cents(plan.estimateUsd)} in all.`);
   if (plan.cases.length < 35) io.say("That is few. A line needs about 35 cases above it, most of them right, so it may propose none.");
@@ -213,14 +237,18 @@ export async function race(io: Io, flags: Flags, id: string): Promise<number> {
   mkdirSync(join(io.root, RACES), { recursive: true });
   const name = `${id}-${io.now().toISOString().replace(/[:.]/g, "-")}`;
   const out = `${RACES}/${name}.json`;
+  const going = progress(io, plan.models.reduce((n, m) => n + m.calls, 0));
   const result = await runRace(plan, {
     capUsd,
     ask: mock(io) ? mockAsk : gatewayAsk(io.env.AI_GATEWAY_API_KEY),
     report: out,
     now: io.now,
     // Each row as it comes, so a run that is cut off keeps what it paid for.
-    onRow: (row) => appendFileSync(join(io.root, RACES, `${name}.partial.jsonl`), `${JSON.stringify(row)}\n`),
-  });
+    onRow: (row) => {
+      appendFileSync(join(io.root, RACES, `${name}.partial.jsonl`), `${JSON.stringify(row)}\n`);
+      going.onRow(row);
+    },
+  }).finally(going.stop);
   if ("why" in result) throw new Stop(result.why);
   const { run } = result;
   writeFileSync(join(io.root, out), `${JSON.stringify(run, null, 2)}\n`);

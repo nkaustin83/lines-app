@@ -78,6 +78,9 @@ const CHANNEL_FIELD: Readonly<Record<string, string>> = {
   "conversations.info": "channel",
   "conversations.replies": "channel",
   "assistant.threads.setStatus": "channel_id",
+  // eve 1.16 marks a turn active or done with it, in the thread it answers (its src/channels/slack/session-status.ts:65).
+  // A Slack app that is not an agent app is told no by Slack, and eve logs that at debug alone.
+  "agents.sessions.setStatus": "channel_id",
 };
 
 async function fieldsOf(request: Request): Promise<Record<string, unknown>> {

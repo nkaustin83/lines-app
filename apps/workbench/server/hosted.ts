@@ -5,6 +5,10 @@
 // It imports nothing that is not node's own: packages/rules is handed to it, by the channel that serves it in agents/brief.
 import type { Admin, Env, Outside } from "./sign-in.ts";
 import { draftRoutes } from "./drafts.ts";
+import { agentRoutes } from "./agent-routes.ts";
+import { agentAuthRoutes } from "./agent-sign-in.ts";
+import { keptRoutes } from "./kept.ts";
+import { commentRoutes, forgetGone } from "./comments.ts";
 import { peopleRoutes, type PeoplePool } from "./people.ts";
 import { type AppPool, appKeyRoutes, appToken } from "./app-token.ts";
 import { type RaceKit, raceRoutes } from "./race.ts";
@@ -142,6 +146,9 @@ export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number
       const got = await repo.door.read();
       // Only what Rules reads, whatever else the package may hold.
       const files = Object.fromEntries(Object.entries(got.files).filter(([path]) => path.startsWith("rules/") && path.endsWith(".json")));
+      // A rule the owner deleted takes its comments with it, however it was deleted: shell Part 6.
+      const talkPool = outside.pool ?? outside.race?.pool;
+      if (talkPool) await forgetGone(talkPool as () => PeoplePool, files).catch(() => undefined);
       return answer(200, { files, at: got.at, repo: `${repo.owner}/${repo.repo}`, branch: repo.branch, via: repo.via });
     } catch (e) {
       return trouble(e);
@@ -184,6 +191,14 @@ export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number
     { method: "POST", path: RULES, handler: press },
     ...(pool ? peopleRoutes(pool, outside) : []),
     ...(pool ? draftRoutes(pool, outside) : []),
+    // The coding agents a person connected, and Disconnect: G2 redone.
+    ...(pool ? agentRoutes(pool, outside) : []),
+    // The sign-in server for agents: authorize, token, Allow, revoke, keys, and its metadata. Nothing else of it is mounted.
+    ...(pool ? agentAuthRoutes(outside) : []),
+    // What each person keeps for themselves, their own alone: shell Part 5.
+    ...(pool ? keptRoutes(pool, outside) : []),
+    // Each rule's comments, for anyone signed in: shell Part 6.
+    ...(pool ? commentRoutes(pool, outside) : []),
     // The last Brief, for At a glance: read only, for anyone the owner said yes to.
     ...(given.briefToday ? [{ method: "GET" as const, path: BRIEF_TODAY, handler: briefRoute(given.briefToday, outside) }] : []),
     ...(pool ? appKeyRoutes(pool as () => AppPool, outside) : []),

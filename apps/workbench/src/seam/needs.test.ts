@@ -21,7 +21,7 @@ const NOW: ShellNow = {
   ownerId: "nkaustin83",
   readAt: AT,
   waiting: [{ id: "u1", name: "Dana", since: "2026-12-16T19:00:00.000Z" }],
-  sent: [{ key: "d1", rule: "stale", by: "builtbyape", at: "2026-12-16T19:30:00.000Z" }],
+  sent: [{ key: "d1", rule: "stale", by: "made-up-sender", at: "2026-12-16T19:30:00.000Z" }],
   rules: [
     { id: "type", state: "signed", signedLine: { model: "typesafe-ai/jev-1.14.0", call: 0.5, file: 0.91 } },
     { id: "area", state: "accepted" },

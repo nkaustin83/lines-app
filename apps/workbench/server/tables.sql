@@ -58,3 +58,70 @@ alter table "lines_races" add column if not exists "progress" jsonb;
 create unique index if not exists "lines_races_one" on "lines_races" ((true)) where "ended_at" is null;
 
 create index if not exists "lines_races_started" on "lines_races" ("started_at");
+
+-- What a person keeps for themselves, so it follows them to each device, shell Part 5: their pins, their notes, and what they opened,
+-- pinned and unpinned, the newest 500, which Suggested is ranked from. One row for each person and each kind, under their account's
+-- own row: seen by that person alone, and deleted with their account.
+create table if not exists "lines_kept" ("userId" text not null references "lines_user" ("id") on delete cascade, "what" text not null, "value" jsonb not null, "at" timestamptz default CURRENT_TIMESTAMP not null, primary key ("userId", "what"));
+
+-- Comments, shell Part 6: one channel for each rule. Each line names who said it as they were written then, so a removed person's
+-- lines stay, named as they were. A line its author removed keeps only that it was removed, by whom and when. touched is when a
+-- line was said, changed or removed, which the page polls for. A rule the owner deleted takes its lines with it.
+create table if not exists "lines_comments" ("id" text not null primary key, "rule" text not null, "by" jsonb not null, "at" timestamptz default CURRENT_TIMESTAMP not null, "touched" timestamptz default CURRENT_TIMESTAMP not null, "words" jsonb, "names" jsonb not null, "replyTo" text, "was" jsonb not null, "removed" timestamptz);
+
+create index if not exists "lines_comments_rule" on "lines_comments" ("rule", "at");
+
+create index if not exists "lines_comments_touched" on "lines_comments" ("touched");
+
+-- When each person last read each rule's comments, for unread and Needs you: under their own row, and deleted with their account.
+create table if not exists "lines_comments_seen" ("userId" text not null references "lines_user" ("id") on delete cascade, "rule" text not null, "at" timestamptz not null, primary key ("userId", "rule"));
+
+-- The sign-in server for agents, G2 redone: Better Auth's jwt plugin and its MCP plugin's tables, under Lines' names, as Better Auth
+-- 1.7.30's own migration makes them with @better-auth/mcp and @better-auth/cimd 1.7.30. Each person's Allow and tokens go with
+-- their account. An agent's client row is its own metadata, as its address named it; the keys the tokens are signed with are
+-- kept here, the private one sealed by Better Auth.
+create table if not exists "lines_jwks" ("id" text not null primary key, "publicKey" text not null, "privateKey" text not null, "createdAt" timestamptz not null, "expiresAt" timestamptz, "alg" text, "crv" text);
+
+create table if not exists "lines_oauth_client" ("id" text not null primary key, "clientId" text not null unique, "clientSecret" text, "clientDiscoveryId" text, "disabled" boolean, "skipConsent" boolean, "enableEndSession" boolean, "subjectType" text, "scopes" jsonb, "clientCredentialsScopes" jsonb, "userId" text references "lines_user" ("id") on delete cascade, "createdAt" timestamptz, "updatedAt" timestamptz, "name" text, "uri" text, "icon" text, "contacts" jsonb, "tos" text, "policy" text, "softwareId" text, "softwareVersion" text, "softwareStatement" text, "redirectUris" jsonb not null, "postLogoutRedirectUris" jsonb, "backchannelLogoutUri" text, "backchannelLogoutSessionRequired" boolean, "tokenEndpointAuthMethod" text, "applicationType" text, "jwks" text, "jwksUri" text, "grantTypes" jsonb, "responseTypes" jsonb, "requirePKCE" boolean, "dpopBoundAccessTokens" boolean, "referenceId" text, "metadata" jsonb);
+
+create table if not exists "lines_oauth_resource" ("id" text not null primary key, "identifier" text not null unique, "name" text not null, "accessTokenTtl" integer, "refreshTokenTtl" integer, "signingAlgorithm" text, "signingKeyId" text, "allowedScopes" jsonb, "customClaims" jsonb, "dpopBoundAccessTokensRequired" boolean, "disabled" boolean, "createdAt" timestamptz, "updatedAt" timestamptz, "policyVersion" integer, "metadata" jsonb);
+
+create table if not exists "lines_oauth_client_resource" ("id" text not null primary key, "clientId" text not null references "lines_oauth_client" ("clientId") on delete cascade, "resourceId" text not null references "lines_oauth_resource" ("identifier") on delete cascade, "metadata" jsonb, "createdAt" timestamptz);
+
+create table if not exists "lines_oauth_refresh_token" ("id" text not null primary key, "token" text not null unique, "clientId" text not null references "lines_oauth_client" ("clientId") on delete cascade, "sessionId" text references "lines_session" ("id") on delete set null, "userId" text not null references "lines_user" ("id") on delete cascade, "referenceId" text, "authorizationCodeId" text, "resources" jsonb, "requestedUserInfoClaims" jsonb, "expiresAt" timestamptz not null, "createdAt" timestamptz not null, "revoked" timestamptz, "rotatedAt" timestamptz, "rotationReplayResponse" text, "rotationReplayExpiresAt" timestamptz, "authTime" timestamptz, "confirmation" jsonb, "scopes" jsonb not null);
+
+create table if not exists "lines_oauth_access_token" ("id" text not null primary key, "token" text not null unique, "clientId" text not null references "lines_oauth_client" ("clientId") on delete cascade, "sessionId" text references "lines_session" ("id") on delete set null, "userId" text references "lines_user" ("id") on delete cascade, "referenceId" text, "authorizationCodeId" text, "resources" jsonb, "requestedUserInfoClaims" jsonb, "refreshId" text references "lines_oauth_refresh_token" ("id") on delete cascade, "expiresAt" timestamptz not null, "createdAt" timestamptz not null, "revoked" timestamptz, "confirmation" jsonb, "scopes" jsonb not null);
+
+create table if not exists "lines_oauth_consent" ("id" text not null primary key, "clientId" text not null references "lines_oauth_client" ("clientId") on delete cascade, "userId" text references "lines_user" ("id") on delete cascade, "referenceId" text, "resources" jsonb, "requestedUserInfoClaims" jsonb, "scopes" jsonb not null, "createdAt" timestamptz not null, "updatedAt" timestamptz not null);
+
+create table if not exists "lines_oauth_client_assertion" ("id" text not null primary key, "expiresAt" timestamptz not null);
+
+create index if not exists "lines_oauth_client_userId_idx" on "lines_oauth_client" ("userId");
+
+create index if not exists "lines_oauth_client_resource_clientId_idx" on "lines_oauth_client_resource" ("clientId");
+
+create index if not exists "lines_oauth_client_resource_resourceId_idx" on "lines_oauth_client_resource" ("resourceId");
+
+create index if not exists "lines_oauth_refresh_token_clientId_idx" on "lines_oauth_refresh_token" ("clientId");
+
+create index if not exists "lines_oauth_refresh_token_sessionId_idx" on "lines_oauth_refresh_token" ("sessionId");
+
+create index if not exists "lines_oauth_refresh_token_userId_idx" on "lines_oauth_refresh_token" ("userId");
+
+create index if not exists "lines_oauth_refresh_token_authorizationCodeId_idx" on "lines_oauth_refresh_token" ("authorizationCodeId");
+
+create index if not exists "lines_oauth_access_token_clientId_idx" on "lines_oauth_access_token" ("clientId");
+
+create index if not exists "lines_oauth_access_token_sessionId_idx" on "lines_oauth_access_token" ("sessionId");
+
+create index if not exists "lines_oauth_access_token_userId_idx" on "lines_oauth_access_token" ("userId");
+
+create index if not exists "lines_oauth_access_token_authorizationCodeId_idx" on "lines_oauth_access_token" ("authorizationCodeId");
+
+create index if not exists "lines_oauth_access_token_refreshId_idx" on "lines_oauth_access_token" ("refreshId");
+
+create index if not exists "lines_oauth_consent_clientId_idx" on "lines_oauth_consent" ("clientId");
+
+create index if not exists "lines_oauth_consent_userId_idx" on "lines_oauth_consent" ("userId");
+
+create unique index if not exists "lines_oauth_client_resource_clientId_resourceId_uidx" on "lines_oauth_client_resource" ("clientId", "resourceId");

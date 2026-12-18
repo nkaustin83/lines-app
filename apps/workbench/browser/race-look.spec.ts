@@ -46,6 +46,8 @@ const realFetch = globalThis.fetch;
 const env: Record<string, string> = {};
 /** How many calls may come back so far, and how long the cases take to read. */
 const gate = { allowed: 0, readMs: 0, refuse: false };
+/** Models the plan leaves out, as the engine's eedb6f8 does one that cannot promise not to train: made up over today's plan. */
+let leftOut: { id: string; why: string }[] = [];
 let models = [{ id: "made-up/swift-1", usdPerInputToken: 1e-7, usdPerCall: 0, zeroDataRetention: "all" as const }];
 const OPTIONS = ["bug", "enhancement", "registry-request"];
 /** Forty closed issues, each labeled, each saying its label in its words, so the stand-in is right on most. */
@@ -73,7 +75,10 @@ test.beforeAll(async () => {
     listModels: async () => models,
     closedIssues: async () => (await new Promise((r) => setTimeout(r, gate.readMs)), { kind: "lines-cases", from: "public", about: "", cases: issues }),
     casesFor: race["casesFor"],
-    planRace: race["planRace"],
+    planRace: (...a: unknown[]) => {
+      const got = race["planRace"]!(...a) as { plan?: object; why?: string };
+      return got.plan && leftOut.length ? { ...got, plan: { ...got.plan, dropped: leftOut } } : got;
+    },
     runRace: race["runRace"],
     lineToSign: race["lineToSign"],
     parseRaceRun: race["parseRaceRun"],
@@ -139,6 +144,7 @@ test.beforeEach(async () => {
   gate.allowed = 0;
   gate.readMs = 0;
   gate.refuse = false;
+  leftOut = [];
   issues = ISSUES;
   paced = null;
   models = [{ id: "made-up/swift-1", usdPerInputToken: 1e-7, usdPerCall: 0, zeroDataRetention: "all" }];
@@ -238,6 +244,26 @@ test("2A: two models race in two lanes; the leader's car is filled, and the towe
   await shot(page, "race-2a-two-lanes");
   gate.allowed = 50;
   await expect(status(page)).toContainText("Finished: 80 of 80", { timeout: 10_000 });
+});
+
+test("a model left out of the race, as it cannot promise not to train, is named with why, in the cost and beside the cars; light and dark", async ({ page }) => {
+  const why = "made-up/trains has no provider that agrees not to train on what it is sent. Pick another model.";
+  leftOut = [{ id: "made-up/trains", why }];
+  await openRace(page);
+  await pickAndCost(page);
+  await expect(panel(page).locator("[data-race-cost]")).toBeVisible({ timeout: 15_000 });
+  await expect(panel(page).locator("[data-race-left-model='made-up/trains']")).toHaveText(`Not in this race: made-up/trains. ${why}`);
+  await go(page);
+  const track = panel(page).locator("[data-race-track]");
+  await expect(track.locator("[data-car]")).toHaveCount(1);
+  await expect(track.locator("[data-race-left-model='made-up/trains']")).toContainText(why);
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await shot(page, `race-left-out-${scheme}`);
+  }
+  gate.allowed = 40;
+  await expect(status(page)).toContainText("Finished", { timeout: 10_000 });
+  await expect(track.locator("[data-race-left-model='made-up/trains']")).toContainText(why);
 });
 
 test("2A: a page left and come back to shows where the race is, and its result when it ends", async ({ page }) => {

@@ -2,22 +2,19 @@ import * as race from "@eve-lines/race";
 import { convert, giveYes, ownerChange, readRuleset } from "@eve-lines/rules";
 import { parseLines, parseRule } from "@eve-lines/shapes";
 import { githubRepo } from "@eve-lines/rules/github";
-import { betterAuth } from "better-auth";
-import { emailOTP } from "better-auth/plugins";
-import { waitUntil } from "@vercel/functions";
 import { defineChannel, GET, POST } from "eve/channels";
 
-import { hostedRoutes, repoDoor, repoOf, type Route, type Rules } from "../../../../apps/workbench/server/hosted.ts";
-import { casesRepo, type RaceKit } from "../../../../apps/workbench/server/race.ts";
-import { settingsEnv, settingsVersion, withSettings } from "../../../../apps/workbench/server/settings.ts";
-import { type Admin, type Auth, member, signInOptions } from "../../../../apps/workbench/server/sign-in.ts";
+import { hostedRoutes, repoDoor, type Route, type Rules } from "../../../../apps/workbench/server/hosted.ts";
+import type { RaceKit } from "../../../../apps/workbench/server/race.ts";
+import { settingsVersion, withSettings } from "../../../../apps/workbench/server/settings.ts";
+import { type Admin, member } from "../../../../apps/workbench/server/sign-in.ts";
 import { askTheAgent, chatRoutes } from "../lib/chat";
 import { CHAT_INSTRUCTIONS } from "../lib/chat-instructions.generated.ts";
 import { linesState, rulesAsBuilt, rulesNow } from "../lib/chat-state";
 import { briefToday } from "../lib/brief-today";
 import { briefLines, briefRuleFiles, rulesOwner } from "../lib/brief-rules.generated.ts";
 import { noSuchRoute } from "../lib/gone";
-import { rulesFetch } from "../lib/outside";
+import { base, door, env, outside } from "../lib/sign-in";
 import { createLink } from "../lib/slack-link";
 import { thePool, theStore } from "../lib/store";
 import { whyNotReal } from "../lib/where";
@@ -30,19 +27,7 @@ import { whyNotReal } from "../lib/where";
 // What it reads, Phase D: a Vercel variable that is set, else what the setup page kept, sealed, in Postgres, read before each
 // request. Nothing waits on a redeploy. Each route below reads the settings first, and what was made from them is made again
 // when one changes.
-const base = process.env;
-const env = settingsEnv(base);
-const door = rulesFetch(() => repoOf(env), () => casesRepo(env), () => env);
-
-// Made the first time it is asked for, and again when a setting changes. thePool() throws where there is no database, and
-// each route then says so plainly.
-let made: { auth: Auth | null; version: number } | null = null;
-function auth(): Auth | null {
-  if (made !== null && made.version === settingsVersion()) return made.auth;
-  const options = signInOptions(env, thePool(), { emailOTP, waitUntil });
-  made = { auth: options === null ? null : (betterAuth(options) as unknown as Auth), version: settingsVersion() };
-  return made.auth;
-}
+// The sign-in itself is lib/sign-in.ts, which the MCP channel shares.
 
 const rules = { convert, giveYes, ownerChange, githubRepo: (place: Parameters<typeof githubRepo>[0]) => githubRepo({ ...place, send: door }) };
 const { casesFor, lineToSign, listModels, parseRaceRun, planRace, runRace } = race;
@@ -55,9 +40,7 @@ const kit = {
   ask: whyNotReal(process.env) === null ? race.gatewayAsk() : null,
 };
 
-// `send` is the door for the App's calls, C6, and the setup page's, Phase D. `slackLink` is the Slack app's link, for the
-// setup page.
-const outside = { env, auth, send: door };
+// `slackLink` is the Slack app's link, for the setup page.
 const hosted = () => hostedRoutes(rules as unknown as Rules, { ...outside, race: kit as unknown as RaceKit, base, slackLink: createLink, briefToday });
 
 // The chat. It is made with the workbench's one guard too, and asks a model in production alone. It reads the rules from

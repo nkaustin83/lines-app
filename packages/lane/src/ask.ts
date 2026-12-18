@@ -1,6 +1,6 @@
 // The one call to a decision model. The lane's decide makes it when the Brief runs, and a race makes it to measure. It
 // never throws: a failure comes back by its name and status only, since a message can quote what was sent.
-import { experimental_decide, type Experimental_DecisionModel as DecisionModel, type Experimental_DecisionState as DecisionState } from "ai";
+import { experimental_decide, RetryError, type Experimental_DecisionModel as DecisionModel, type Experimental_DecisionState as DecisionState } from "ai";
 
 import { readChoice, readCost } from "./adapter.ts";
 import type { Job, Reading } from "./types.ts";
@@ -59,10 +59,13 @@ export async function askModel({
   }
 }
 
-function errorLabel(error: unknown): string {
-  if (error instanceof Error) {
-    const status = (error as { statusCode?: unknown }).statusCode;
-    return typeof status === "number" ? `${error.name} ${status}` : error.name;
-  }
-  return "unknown";
+/**
+ * A failure by its name and status alone, never its message, which can quote what was sent. A call tried again fails as
+ * a RetryError, which has no status of its own: it takes its last try's, so a rate limit, 429, reads as one.
+ */
+export function errorLabel(error: unknown): string {
+  if (!(error instanceof Error)) return "unknown";
+  const last = RetryError.isInstance(error) ? error.lastError : error;
+  const status = (last as { statusCode?: unknown } | null)?.statusCode;
+  return typeof status === "number" ? `${error.name} ${status}` : error.name;
 }

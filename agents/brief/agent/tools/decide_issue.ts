@@ -4,6 +4,7 @@ import { z } from "zod";
 import { dayStarts, underCap } from "../lib/cap";
 import { askingFor, jobs } from "../lib/lane";
 import { shutRules } from "../lib/act";
+import { byAgent, NOT_OVER_MCP } from "../lib/mcp";
 import { theStore } from "../lib/store";
 
 // Proof 1: a tool can call a decision model through the lane.
@@ -15,7 +16,12 @@ export default defineTool({
     title: z.string().min(1).max(300),
     body: z.string().max(8000),
   }),
+  // Never over MCP: it keeps tickets, and spends on the Brief's day. ask answers there.
+  approval: {
+    request: (ctx) => (byAgent(ctx) ? { type: "denied", reason: NOT_OVER_MCP } : "approved"),
+  },
   async execute({ subject, title, body }, ctx) {
+    if (byAgent(ctx)) throw new Error(NOT_OVER_MCP);
     const { decide } = await import("@eve-lines/lane");
     const store = await theStore();
     if (!underCap(await store.callsSince(dayStarts(new Date())), jobs.length)) throw new Error("The day's cap on asks is reached. Ask again tomorrow.");

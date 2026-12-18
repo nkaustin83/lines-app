@@ -4,6 +4,7 @@
 import { generateText, jsonSchema, type LanguageModel, NoObjectGeneratedError, Output } from "ai";
 
 import { readCost } from "./adapter.ts";
+import { errorLabel } from "./ask.ts";
 
 export interface Worded {
   /** What it answered, in the schema's shape, or null when it did not. A caller checks it. */
@@ -52,8 +53,6 @@ export async function askWords({
   } catch (error) {
     // It answered, out of shape, so it was billed: what it used says about how much.
     const usage = NoObjectGeneratedError.isInstance(error) ? error.usage : undefined;
-    const status = (error as { statusCode?: unknown } | null)?.statusCode;
-    const name = error instanceof Error ? error.name : "unknown";
-    return { value: null, costUsd: null, inputTokens: usage?.inputTokens ?? null, outputTokens: usage?.outputTokens ?? null, ms: ms(), error: typeof status === "number" ? `${name} ${status}` : name };
+    return { value: null, costUsd: null, inputTokens: usage?.inputTokens ?? null, outputTokens: usage?.outputTokens ?? null, ms: ms(), error: errorLabel(error) };
   }
 }

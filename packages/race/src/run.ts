@@ -4,7 +4,7 @@ import { jobFromRule, questionFingerprint, type Asked, type Job } from "@eve-lin
 import { parseRule, type Rule } from "@eve-lines/shapes";
 
 import type { Case, CaseFile } from "./cases.ts";
-import { mayRace, type RaceModel } from "./models.ts";
+import { mayRace, trains, type RaceModel } from "./models.ts";
 import { budget, runPool } from "./money.ts";
 import { TARGETS, type Targets } from "./propose.ts";
 import { readRows, type RaceRun } from "./shape.ts";
@@ -22,6 +22,8 @@ export interface Plan {
   /** Cases for each option. */
   readonly byOption: Readonly<Record<string, number>>;
   readonly models: readonly (RaceModel & { readonly exemptionSignedBy?: string | undefined; readonly calls: number; readonly usd: number })[];
+  /** Each model named that cannot race, and why, in words a person can act on. None of them is asked anything. */
+  readonly dropped: readonly { readonly id: string; readonly why: string }[];
   readonly calls: number;
   /** About what it costs, in US dollars. It is rounded up: the gateway counts tokens its own way. */
   readonly estimateUsd: number;
@@ -39,7 +41,7 @@ export function planRace({
   rule: input,
   cases,
   from,
-  models,
+  models: named,
   exceptions = {},
 }: {
   readonly rule: unknown;
@@ -54,8 +56,15 @@ export function planRace({
   if (rule.acceptedBy === null) return { why: `${rule.id} is a draft. Accept it before you race it.` };
   const job = jobFromRule(rule);
   const options = rule.options.map((o) => o.id);
-  if (models.length === 0) return { why: "Name at least one model to race." };
-  if (new Set(models.map((m) => m.id)).size !== models.length) return { why: "A model is named twice." };
+  if (named.length === 0) return { why: "Name at least one model to race." };
+  if (new Set(named.map((m) => m.id)).size !== named.length) return { why: "A model is named twice." };
+  // A model no provider of which agrees not to train is dropped before anything is spent, and the plan says why.
+  const dropped = named.flatMap((m) => {
+    const why = trains(m);
+    return why === null ? [] : [{ id: m.id, why }];
+  });
+  const models = named.filter((m) => trains(m) === null);
+  if (models.length === 0) return { why: `${dropped.map((d) => d.why).join(" ")} Nothing was called.` };
   for (const m of models) {
     const why = mayRace(m, from, Object.keys(exceptions));
     if (why) return { why };
@@ -75,6 +84,7 @@ export function planRace({
       cases,
       byOption: Object.fromEntries(options.map((o) => [o, cases.filter((c) => c.truth === o).length])),
       models: priced,
+      dropped,
       calls: priced.reduce((sum, m) => sum + m.calls, 0),
       estimateUsd: priced.reduce((sum, m) => sum + m.usd, 0),
     },

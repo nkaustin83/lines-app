@@ -16,7 +16,7 @@ import { advance, CATCH_UP_MS, countOf, type Motion, onRead, placeOf } from "./r
  * A race as it goes, as the server keeps it on the race's row. `seq` numbers each write from 0, `at` is when it was written, and
  * `from` when the first was, at the grid: by the server's clock, in ms. A row written before they were kept has none of the three.
  */
-export type RaceProgress = { calls: number; back: number; spentUsd: number; capUsd: number; seq?: number; at?: number; from?: number; models: readonly { id: string; calls: number; back: number; right: number; failed: number; spentUsd: number; dropped: boolean }[] };
+export type RaceProgress = { calls: number; back: number; spentUsd: number; capUsd: number; seq?: number; at?: number; from?: number; /** Each model the plan left out, and why. */ left?: readonly { id: string; why: string }[]; models: readonly { id: string; calls: number; back: number; right: number; failed: number; spentUsd: number; dropped: boolean }[] };
 
 /** The race surface's own motion, and its stillness when a person asks for less. */
 export const RACE_CSS = `
@@ -210,10 +210,25 @@ export function RaceTrack({ progress, planned, lights, finished, stopped }: { pr
           ))}
         </tbody>
       </table>
+      <Left left={now.left} />
       <p role="status" data-race-status="" className="m-0 text-sm">
         {finished ? `Finished: ${now.back} of ${now.calls} calls came back.${stopped ? ` It stopped before the end: ${stopped}` : ""}` : `Racing: ${now.models.reduce((n, m) => n + countOf(seen(m)), 0)} of ${now.calls} calls back. You can leave this page; the race goes on.`}
       </p>
     </div>
+  );
+}
+
+/** Each model the plan left out, and why: the engine's words, dec17-laya-training. Its car is missing from the race. */
+export function Left({ left }: { left: readonly { id: string; why: string }[] | undefined }) {
+  if (!left?.length) return null;
+  return (
+    <ul data-race-left="" className="m-0 grid list-none gap-1 p-0 text-sm">
+      {left.map((d) => (
+        <li key={d.id} data-race-left-model={d.id} className="wrap-anywhere">
+          <span className="font-label">Not in this race: {d.id}.</span> {d.why}
+        </li>
+      ))}
+    </ul>
   );
 }
 
