@@ -4,10 +4,16 @@
 import { Button, cx, Notice } from "@wxbase/ui";
 import { useEffect, useId, useState } from "react";
 
+import type { Rule } from "@eve-lines/shapes";
+
 import { inWords } from "../refused.ts";
+import { raceWaitsUntil, type Updating } from "./live.ts";
 import { Pick } from "./pick.tsx";
 import { CostWait, gridOf, Left, type RaceProgress, RaceTrack, trackOf } from "./race-track.tsx";
-import { capToBegin, dollars, lastOf, linesInWords, money, percent, type Race, type RaceDoor, type RaceLook, type RacePlan, type RaceWant, type RacedModel } from "./race.ts";
+import { Beside, FoundModel } from "./race-report.tsx";
+import { capToBegin, dollars, lastOf, money, type Race, type RaceDoor, type RaceLook, type RacePlan, type RaceWant, measuredFirst, neverSure, readAsWords, saysYes } from "./race.ts";
+import type { SignedLine } from "./ruleset.ts";
+import { TYPE_WORDS, typeOf } from "./types.ts";
 
 const FIELD = "rounded-sm border border-border-2 bg-bg px-2 py-1 text-sm text-text";
 const reveal = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
@@ -24,16 +30,19 @@ type Step =
 /** How often a page reads a race as it goes: Nate's "now" order of Dec 17, part 3, "the page reads it every 500 ms". */
 export const EVERY_MS = 500;
 const running = (races: readonly Race[], rule: string) => races.find((r) => r.rule === rule && r.endedAt === null) ?? null;
-type Props = { rule: string; race: RaceDoor; onDone: () => void; onSaid: (words: string) => void };
+/** A line needs about this many cases above it, as a race finds one. A Flag's are counted on each side. */
+const ENOUGH = 35;
+type Props = { /** The rule, as Rules has it now. */ rule: Rule; /** It runs only when asked, so its lines read as what they do there. */ asked?: boolean; /** The newest change the running Lines does not have yet, of any rule: a race's start waits for it, for a while. */ updating?: Updating | null | undefined; /** Told which rule is racing here, and null once it is not. */ onRacing?: ((rule: string | null) => void) | undefined; /** Its signed lines now. */ signed?: readonly SignedLine[] | undefined; race: RaceDoor; onDone: () => void; onSaid: (words: string) => void };
 
-export function RacePanel({ rule, race, onDone, onSaid }: Props) {
+export function RacePanel({ rule: whole, asked = false, updating = null, signed, race, onRacing, onDone, onSaid }: Props) {
+  const rule = whole.id;
   const [look, setLook] = useState<RaceLook | null>(null);
   const [step, setStep] = useState<Step>({ at: "wait" });
   const [told, setTold] = useState<string | null>(null);
 
   useEffect(() => {
     let here = true;
-    void race.look().then((got) => {
+    void race.look(rule).then((got) => {
       if (!here) return;
       if ("why" in got) return setTold(got.why);
       const last = lastOf(got.races, rule);
@@ -67,6 +76,12 @@ export function RacePanel({ rule, race, onDone, onSaid }: Props) {
 
   // While a race goes, its row is read every few seconds: its cars move only by the calls that have come back.
   const racing = step.at === "racing";
+  // Rules says so beside Convert: a yes given while a race goes starts a deploy, which could cut it off.
+  useEffect(() => {
+    if (!racing) return;
+    onRacing?.(rule);
+    return () => onRacing?.(null);
+  }, [racing, rule, onRacing]);
   const cameBack = step.at === "racing" && step.cameBack;
   useEffect(() => {
     if (!racing) return;
@@ -89,13 +104,15 @@ export function RacePanel({ rule, race, onDone, onSaid }: Props) {
 
   return (
     <div ref={reveal} data-race-panel="" className="grid max-w-[46rem] gap-3 rounded-sm border border-border-2 bg-bg-2 p-3">
-      <h4 className="m-0 text-sm font-label">Race models on {rule}</h4>
+      <h4 className="m-0 text-sm font-label">
+        Race models on {rule}, a {TYPE_WORDS[typeOf(whole)]}
+      </h4>
       {told ? <Notice kind="warning">{inWords(told)}</Notice> : null}
-      {step.at === "pick" && look ? <PickRace rule={rule} look={look} onCost={seeCost} onDone={onDone} /> : null}
-      {step.at === "cost" ? <Cost plan={step.plan} onGo={(cap, typed) => void go(step.want, step.plan, cap, typed)} onBack={() => setStep({ at: "pick" })} /> : null}
+      {step.at === "pick" && look ? <PickRace rule={whole} look={look} onCost={seeCost} onDone={onDone} /> : null}
+      {step.at === "cost" ? <Cost plan={step.plan} updating={updating} onGo={(cap, typed) => void go(step.want, step.plan, cap, typed)} onBack={() => setStep({ at: "pick" })} /> : null}
       {step.at === "racing" ? <RaceTrack planned={step.grid} progress={step.progress} lights={step.lights} finished={false} /> : null}
       {step.at === "found" && step.track ? <RaceTrack planned={step.track} progress={step.track} lights={false} finished stopped={step.race.run?.stopped ?? null} /> : null}
-      {step.at === "found" ? <Found race={step.race} door={race} may={look?.may !== false} onAgain={() => setStep({ at: "pick" })} onDone={onDone} onSaid={onSaid} /> : null}
+      {step.at === "found" ? <Found never={neverSure(step.race.run?.askOnly, whole.wayOut, asked)} asked={asked} race={step.race} door={race} signed={signed} owner={look?.owner === true} may={look?.may !== false} onAgain={() => setStep({ at: "pick" })} onDone={onDone} onSaid={onSaid} /> : null}
       {step.at === "wait" || step.at === "none" ? (
         <div className="flex flex-wrap items-center gap-2">
           {step.at === "none" ? <p className="m-0 flex-1 text-sm text-text-2">No race of {rule} yet. An admin starts one.</p> : told ? null : <p className="m-0 flex-1 text-sm text-text-2">Reading the models there are.</p>}
@@ -109,25 +126,30 @@ export function RacePanel({ rule, race, onDone, onSaid }: Props) {
 }
 
 const MOSTS = [50, 150, 300, 500];
-function PickRace({ rule, look, onCost, onDone }: { rule: string; look: RaceLook; onCost: (want: RaceWant) => Promise<void>; onDone: () => void }) {
+function PickRace({ rule: whole, look, onCost, onDone }: { rule: Rule; look: RaceLook; onCost: (want: RaceWant) => Promise<void>; onDone: () => void }) {
+  const rule = whole.id;
+  const type = typeOf(whole);
+  const others = look.others ?? [];
   const mine = look.labeled?.[rule] ?? 0;
-  const froms = [...(mine && look.repo ? [{ value: "labels", words: `Your labels on ${look.repo}, ${mine} ${mine === 1 ? "case" : "cases"}` }] : []), ...(look.repo ? [{ value: "issues", words: `Closed issues of ${look.repo}` }] : []), ...(look.taps ? [{ value: "taps", words: "Your taps in the Brief" }] : [])];
+  const froms = [...(mine && look.repo ? [{ value: "labels", words: `Your labels on ${look.repo}, ${mine} ${mine === 1 ? "case" : "cases"}` }] : []), ...(look.repo ? [{ value: "issues", words: `Closed issues of ${look.repo}` }] : []), ...(look.taps ? [{ value: "taps", words: "Your taps in the Brief" }] : []), ...others.map((o) => ({ value: `race:${o.rule}`, words: `The ${o.cases} cases ${o.rule} was measured on` }))];
   const [from, setFrom] = useState(froms[0]?.value ?? "issues");
+  // Another rule's cases are raced whole, however many they are.
+  const of = others.find((o) => from === `race:${o.rule}`);
   const [most, setMost] = useState(150);
   const [models, setModels] = useState<readonly string[]>([]);
   const [busy, setBusy] = useState<number | null>(null);
   const cost = async () => {
     setBusy(Date.now());
-    await onCost({ rule, models, from: from === "taps" || from === "labels" ? from : "issues", most });
+    await onCost({ rule, models, ...(of ? { from: "race", of: of.rule } : { from: from === "taps" || from === "labels" ? from : "issues" }), most });
     setBusy(null);
   };
   return (
     <>
-      <p className="m-0 text-sm text-text-2">Each model answers cases a person already labeled. You see how often each is right, and where its two lines would sit.</p>
+      <p className="m-0 text-sm text-text-2">Each model answers cases a person already labeled. {type === "flag" ? "You see how often each is right when it says yes, and when it says no, and where the lines for each would sit." : type === "rate" ? "You see how often each picks the exact level, how far off it is when it does not, and where its two lines would sit." : "You see how often each is right, and where its two lines would sit."}</p>
       {froms.length ? (
         <div className="flex flex-wrap items-end gap-3">
           <Pick label="Cases" value={from} choices={froms} onPick={setFrom} />
-          <Pick label="At most" value={String(most)} choices={MOSTS.map((n) => ({ value: String(n), words: `${n} cases` }))} onPick={(v) => setMost(Number(v))} />
+          {of ? null : <Pick label="At most" value={String(most)} choices={MOSTS.map((n) => ({ value: String(n), words: `${n} cases` }))} onPick={(v) => setMost(Number(v))} />}
         </div>
       ) : (
         <Notice kind="warning">There are no cases to race on. The owner of this Lines sets LINES_CASES_REPO on Vercel, to race on that repo's closed issues.</Notice>
@@ -135,13 +157,15 @@ function PickRace({ rule, look, onCost, onDone }: { rule: string; look: RaceLook
       <fieldset className="m-0 grid gap-1 border-0 p-0">
         <legend className="p-0 pb-1 text-xs text-text-2">Models</legend>
         {look.models.length ? null : <p className="m-0 text-sm text-text-2">The gateway's list of models could not be read. Try again in a minute.</p>}
-        {look.models.map((m) => {
+        {measuredFirst(look.models, of?.models).map((m) => {
           const keeps = m.zeroDataRetention === "none";
+          const measured = of?.models?.includes(m.id) ? of.rule : null;
           return (
-            <label key={m.id} className={cx("flex min-w-0 items-baseline gap-2 text-sm", keeps && "text-text-2")}>
+            <label key={m.id} className={cx("flex min-w-0 items-baseline gap-2 text-sm", keeps && "text-text-2", measured && "flex-wrap")}>
               <input type="checkbox" className="accent-text" checked={models.includes(m.id)} disabled={keeps} onChange={(e) => setModels(e.target.checked ? [...models, m.id] : models.filter((x) => x !== m.id))} />
               <span className="min-w-0 wrap-anywhere">{m.id}</span>
               <span className="text-xs text-text-2">{keeps ? "keeps what it is sent, so it needs an exception you sign" : "keeps nothing"}</span>
+              {measured ? <span data-measured-on={measured} className="basis-full pl-6 text-xs">{measured} was measured on this one, so the two can be set side by side</span> : null}
             </label>
           );
         })}
@@ -155,26 +179,48 @@ function PickRace({ rule, look, onCost, onDone }: { rule: string; look: RaceLook
           Cancel
         </Button>
       </div>
-      {busy !== null ? <CostWait from={from === "taps" ? "your taps in the Brief" : from === "labels" ? `your labels on ${look.repo ?? "the cases repo"}` : `closed issues of ${look.repo ?? "the cases repo"}`} since={busy} /> : null}
+      {busy !== null ? <CostWait from={of ? `the cases ${of.rule} was measured on` : from === "taps" ? "your taps in the Brief" : from === "labels" ? `your labels on ${look.repo ?? "the cases repo"}` : `closed issues of ${look.repo ?? "the cases repo"}`} since={busy} /> : null}
     </>
   );
 }
 
-function Cost({ plan, onGo, onBack }: { plan: RacePlan; onGo: (capUsd: number, typed: string) => void; onBack: () => void }) {
+/** Whether a wait is over, looked at each second while it is not. */
+function useWaits(until: number | null): boolean {
+  const [now, setNow] = useState(() => Date.now());
+  const waits = until !== null && now < until;
+  useEffect(() => {
+    if (!waits) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [waits]);
+  return waits;
+}
+
+/** What is few, said by the type: a Flag's lines are drawn on each side alone, so its fewer answer decides. */
+function fewWords(plan: RacePlan): string | null {
+  if (plan.form !== "flag") return plan.cases < ENOUGH ? `That is few. A line needs about ${ENOUGH} cases above it, so this race may find none.` : null;
+  const few = (["yes", "no"] as const).filter((s) => (plan.byOption[s] ?? 0) < ENOUGH);
+  return few.length ? `Few of them are ${few.join(" or ")}. A line on either side needs about ${ENOUGH} cases answered that way, so this race may find none there.` : null;
+}
+
+function Cost({ plan, updating, onGo, onBack }: { plan: RacePlan; updating: Updating | null; onGo: (capUsd: number, typed: string) => void; onBack: () => void }) {
   const [cap, setCap] = useState(String(capToBegin(plan)));
   const [typed, setTyped] = useState("");
   const id = useId();
   const usd = dollars(cap);
   const over = usd !== null && usd > plan.capUsd;
-  const ready = usd !== null && usd >= plan.estimateUsd && (!over || typed === "yes");
+  const waits = useWaits(raceWaitsUntil(updating));
+  const few = fewWords(plan);
+  const ready = !waits && usd !== null && usd >= plan.estimateUsd && (!over || saysYes(typed));
   return (
     <>
       <p data-race-cost="" className="m-0 text-sm">
         {plan.cases} cases, {plan.models.length === 1 ? "one model" : `${plan.models.length} models`}: {plan.calls} calls, for about <strong>{money(plan.estimateUsd)}</strong>. Nothing has been called yet.
       </p>
-      <p className="m-0 text-sm text-text-2">{Object.entries(plan.byOption).map(([o, n]) => `${o} ${n}`).join(", ")}</p>
+      <p className="m-0 text-sm text-text-2">{(plan.options ?? Object.keys(plan.byOption)).map((o) => `${o} ${plan.byOption[o] ?? 0}`).join(", ")}{plan.form === "rate" ? ", lowest first" : ""}</p>
+      {plan.leftOut ? <p data-left-out-cases="" className="m-0 text-sm">{plan.leftOut} {plan.leftOut === 1 ? "case of that race is" : "cases of that race are"} left out: the issue is gone, moved, or could not be read.</p> : null}
       <Left left={plan.dropped} />
-      {plan.cases < 35 ? <p className="m-0 text-sm text-attn">That is few. A line needs about 35 cases above it, so this race may find none.</p> : null}
+      {few ? <p className="m-0 text-sm text-attn">{few}</p> : null}
       <label className="grid max-w-[14rem] gap-1 text-xs text-text-2">
         Spend no more than, in dollars
         <input className={FIELD} inputMode="decimal" value={cap} onChange={(e) => setCap(e.target.value)} />
@@ -186,8 +232,14 @@ function Cost({ plan, onGo, onBack }: { plan: RacePlan; onGo: (capUsd: number, t
           <input id={id} className={cx(FIELD, "max-w-[8rem]")} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
         </label>
       ) : null}
+      {over && typed.trim() && !saysYes(typed) ? <p data-not-yes="" role="status" className="m-0 text-sm text-attn">That box does not say yes, so Race stays shut.</p> : null}
+      {waits && updating ? (
+        <p data-race-waits="" role="status" className="m-0 text-sm">
+          Lines is updating with a change to {updating.rule}. A race begun now could be cut off, so Race opens when the update is in. It waits three minutes at most.
+        </p>
+      ) : null}
       <div className="flex flex-wrap gap-2">
-        <Button tone="primary" disabled={!ready} onClick={() => (usd === null ? undefined : onGo(usd, typed))}>
+        <Button tone="primary" disabled={!ready} onClick={() => (usd === null ? undefined : onGo(usd, saysYes(typed) ? "yes" : typed))}>
           Race
         </Button>
         <Button tone="quiet" onClick={onBack}>
@@ -198,7 +250,7 @@ function Cost({ plan, onGo, onBack }: { plan: RacePlan; onGo: (capUsd: number, t
   );
 }
 
-function Found({ race, door, may, onAgain, onDone, onSaid }: { race: Race; door: RaceDoor; may: boolean; onAgain: () => void; onDone: () => void; onSaid: (words: string) => void }) {
+function Found({ never, asked, race, door, signed, owner, may, onAgain, onDone, onSaid }: { never: string | null; asked: boolean; race: Race; door: RaceDoor; signed: readonly SignedLine[] | undefined; owner: boolean; may: boolean; onAgain: () => void; onDone: () => void; onSaid: (words: string) => void }) {
   const [signing, setSigning] = useState<string | null>(null);
   if (!race.run) return null;
   const { run } = race;
@@ -209,9 +261,10 @@ function Found({ race, door, may, onAgain, onDone, onSaid }: { race: Race; door:
       </p>
       <ul className="m-0 grid list-none gap-2 p-0">
         {run.models.map((m) => (
-          <FoundModel key={m.id} may={may} model={m} race={race} door={door} signing={signing === m.id} onSign={(on) => setSigning(on ? m.id : null)} onSaid={onSaid} />
+          <FoundModel key={m.id} never={never} asked={asked} may={may} owner={owner} signed={signed} model={m} race={race} door={door} signing={signing === m.id} onSign={(on) => setSigning(on ? m.id : null)} onSaid={onSaid} />
         ))}
       </ul>
+      {run.sameAs ? <Beside rule={race.rule} of={run.sameAs} read={readAsWords(run.sameAs.rule, race.progress?.read, run.form)} /> : null}
       <div className="flex flex-wrap gap-2">
         {may ? <Button onClick={onAgain}>Race again</Button> : null}
         <Button tone="quiet" onClick={onDone}>
@@ -219,56 +272,5 @@ function Found({ race, door, may, onAgain, onDone, onSaid }: { race: Race; door:
         </Button>
       </div>
     </>
-  );
-}
-
-function FoundModel({ may, model, race, door, signing, onSign, onSaid }: { may: boolean; model: RacedModel; race: Race; door: RaceDoor; signing: boolean; onSign: (on: boolean) => void; onSaid: (words: string) => void }) {
-  const [typed, setTyped] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [told, setTold] = useState<string | null>(null);
-  const { line } = model;
-  const sign = async () => {
-    setBusy(true);
-    const got = await door.sign(race, model.id, typed);
-    setBusy(false);
-    if (got.outcome === "done") return onSaid(got.says);
-    setTold(got.outcome === "asks" ? got.says : got.why);
-  };
-  return (
-    <li data-raced={model.id} className="grid gap-2 rounded-sm border border-border bg-bg p-3">
-      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
-        <span className="min-w-0 flex-1 font-label wrap-anywhere">{model.id}</span>
-        <span>
-          Right <strong>{percent(model.rightRate)}</strong>
-        </span>
-        <span className="text-text-2">surely {percent(model.lowestRate)} or more</span>
-        <span className="text-text-2">{model.asked} cases</span>
-      </div>
-      <p className="m-0 text-sm text-text-2">{line ? linesInWords(line) : (inWords(model.why) ?? "It proposes no lines.")}</p>
-      {told ? <Notice kind="warning">{inWords(told)}</Notice> : null}
-      {line && may && !signing ? (
-        <div>
-          <Button tone="primary" onClick={() => onSign(true)}>
-            Sign these lines
-          </Button>
-        </div>
-      ) : null}
-      {line && signing ? (
-        <div data-sign="" className="grid gap-2">
-          <label className="grid max-w-[22rem] gap-1 text-sm">
-            To sign, type the rule's name: {race.rule}
-            <input className={FIELD} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <Button tone="primary" disabled={busy || typed.trim().toLowerCase() !== race.rule} onClick={() => void sign()}>
-              Sign
-            </Button>
-            <Button tone="quiet" onClick={() => onSign(false)}>
-              Cancel
-            </Button>
-          </div>
-        </div>
-      ) : null}
-    </li>
   );
 }

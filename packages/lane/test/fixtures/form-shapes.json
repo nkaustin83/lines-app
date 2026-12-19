@@ -1,0 +1,171 @@
+{
+  "about": "Each decision model's live answer to a boolean and a score question, on made-up text, by scripts/probe-forms.mjs. No real issue's words. The adapter's test reads these.",
+  "models": {
+    "typesafe-ai/jev-1.14.0": {
+      "capturedAt": "2026-12-18T22:41:15.463Z",
+      "questions": {
+        "boolean": {
+          "type": "boolean",
+          "instructions": "Is this GitHub issue a bug report?",
+          "criteria": {
+            "true": "Something is broken or behaves the wrong way.",
+            "false": "Nothing is broken: it asks for something new, or for something to work better."
+          }
+        },
+        "score": {
+          "type": "score",
+          "instructions": "Pick how urgent this GitHub issue is.",
+          "criteria": [
+            "Most issues: a bug with a way around it, one setup or provider, the docs or website, or a request. It waits its turn.",
+            "A main path fails for many people, like deploying, model calls, or approvals, with no easy way around it. Fix it soon.",
+            "Data is lost or leaked, a secret is exposed, or sessions break with no way around it. Drop other work."
+          ]
+        }
+      },
+      "calls": [
+        {
+          "issue": "clear",
+          "form": "boolean",
+          "modelId": "typesafe-ai/jev-1.14.0",
+          "answer": {
+            "type": "boolean",
+            "probability": 0.72
+          },
+          "rounding": {
+            "probabilityDecimals": 2,
+            "scoreDecimals": 2
+          },
+          "warnings": [],
+          "providerMetadata": {
+            "typesafe": {
+              "confidence": {},
+              "legend": {}
+            },
+            "gateway": {
+              "cost": "0.000016254"
+            }
+          },
+          "usage": {
+            "inputTokens": 387,
+            "outputTokens": 20
+          },
+          "costUsd": 0.000016254,
+          "ms": 1058
+        },
+        {
+          "issue": "clear",
+          "form": "score",
+          "modelId": "typesafe-ai/jev-1.14.0",
+          "answer": {
+            "type": "score",
+            "score": 0.41,
+            "probabilities": {
+              "0": 0.6,
+              "1": 0.4,
+              "2": 0
+            }
+          },
+          "rounding": {
+            "probabilityDecimals": 2,
+            "scoreDecimals": 2
+          },
+          "warnings": [],
+          "providerMetadata": {
+            "typesafe": {
+              "confidence": {
+                "pick": 0.4
+              },
+              "legend": {
+                "pick": {
+                  "0": "Most issues: a bug with a way around it, one setup or provider, the docs or website, or a request. It waits its turn.",
+                  "1": "A main path fails for many people, like deploying, model calls, or approvals, with no easy way around it. Fix it soon.",
+                  "2": "Data is lost or leaked, a secret is exposed, or sessions break with no way around it. Drop other work."
+                }
+              }
+            },
+            "gateway": {
+              "cost": "0.000018816"
+            }
+          },
+          "usage": {
+            "inputTokens": 448,
+            "outputTokens": 17
+          },
+          "costUsd": 0.000018816,
+          "ms": 132
+        },
+        {
+          "issue": "unclear",
+          "form": "boolean",
+          "modelId": "typesafe-ai/jev-1.14.0",
+          "answer": {
+            "type": "boolean",
+            "probability": 0.36
+          },
+          "rounding": {
+            "probabilityDecimals": 2,
+            "scoreDecimals": 2
+          },
+          "warnings": [],
+          "providerMetadata": {
+            "typesafe": {
+              "confidence": {},
+              "legend": {}
+            },
+            "gateway": {
+              "cost": "0.000016422"
+            }
+          },
+          "usage": {
+            "inputTokens": 391,
+            "outputTokens": 20
+          },
+          "costUsd": 0.000016422,
+          "ms": 135
+        },
+        {
+          "issue": "unclear",
+          "form": "score",
+          "modelId": "typesafe-ai/jev-1.14.0",
+          "answer": {
+            "type": "score",
+            "score": 0.01,
+            "probabilities": {
+              "0": 0.99,
+              "1": 0.01,
+              "2": 0
+            }
+          },
+          "rounding": {
+            "probabilityDecimals": 2,
+            "scoreDecimals": 2
+          },
+          "warnings": [],
+          "providerMetadata": {
+            "typesafe": {
+              "confidence": {
+                "pick": 0.98
+              },
+              "legend": {
+                "pick": {
+                  "0": "Most issues: a bug with a way around it, one setup or provider, the docs or website, or a request. It waits its turn.",
+                  "1": "A main path fails for many people, like deploying, model calls, or approvals, with no easy way around it. Fix it soon.",
+                  "2": "Data is lost or leaked, a secret is exposed, or sessions break with no way around it. Drop other work."
+                }
+              }
+            },
+            "gateway": {
+              "cost": "0.000018984"
+            }
+          },
+          "usage": {
+            "inputTokens": 452,
+            "outputTokens": 17
+          },
+          "costUsd": 0.000018984,
+          "ms": 136
+        }
+      ]
+    }
+  }
+}

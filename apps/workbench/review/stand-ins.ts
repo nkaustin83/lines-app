@@ -126,7 +126,7 @@ const routes = hostedRoutes({ convert: convert as never, giveYes: giveYes as nev
 /** This Lines' own server, in place of fetch. A browser will not let a page say what it is asking from, so it is said here. */
 export const ask = (async (path: string, init: RequestInit = {}) => {
   const method = init.method ?? "GET";
-  const route = routes.find((r) => r.path === path && r.method === method);
+  const route = routes.find((r) => r.path === path.split("?")[0] && r.method === method);
   if (!route) return new Response("{}", { status: 404 });
   env["VERCEL_GIT_COMMIT_SHA"] = kept.running;
   const headers = new Headers(init.headers);

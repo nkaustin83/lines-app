@@ -3,17 +3,16 @@
 // rules/yeses.json: until it has, Rules says it is not committed yet. Anywhere else there are no answers, and the yeses are all.
 // The same reading serves the files as the page was built, a folder's, and the hosted workbench's.
 import { readRuleset as readByYeses, type RuleState as ByYeses } from "@eve-lines/rules";
-import { GITHUB_HANDLE, inOrder as yesesInOrder, type Lists as ListsFile, parseLabels, parseLines, parseLists, parseYeses, type Yes as Kept, wordsFingerprint } from "@eve-lines/shapes";
+import { doesOf, GITHUB_HANDLE, inOrder as yesesInOrder, type Lists as ListsFile, parseBriefOf, parseLabels, parseLines, parseLists, parseYeses, type SignedLine as LineInFile, typesOf, type Yes as Kept, wordsFingerprint } from "@eve-lines/shapes";
 
 import { emptyRule } from "../drafts/rule-draft.ts";
 import { isOwnerForm } from "../owner-forms.ts";
 import { type ReadRule, readRules } from "../rules/read-rules.ts";
-import { FIRST_TYPES, type Labels, type Lists, noLabels, type RulesetItem } from "./ruleset.ts";
+import { type BriefAt, FIRST_TYPES, type Labels, type Lists, noLabels, type RulesetItem, type SignedLine } from "./ruleset.ts";
 
 /** Each file by its path from the repo's root, like rules/type/rule.json. */
 export type Files = Readonly<Record<string, string>>;
-/** A signed line, as Rules keeps it to compare. */
-export type SignedLine = { readonly model: string; readonly call: number; readonly file: number | null };
+export type { SignedLine };
 
 export type Read = {
   rules: ReadRule[];
@@ -24,8 +23,10 @@ export type Read = {
   signed: readonly string[];
   /** Of those, the rules whose line may file by itself. */
   fileLines: readonly string[];
-  /** Each signed rule's line: its model and both lines. Nate's shell order, Dec 16: a race's proposed lines are compared with it. */
-  lineOf?: Readonly<Record<string, SignedLine>>;
+  /** Each signed rule's lines: one, or one for each signed side of a Flag, yes first. A race's proposed lines are compared with them. */
+  linesOf?: Readonly<Record<string, readonly SignedLine[]>>;
+  /** What the Brief runs: rules/brief.json. */
+  briefOf?: BriefAt;
   /** Each rule with a folder, by Nate's presses, and each rule whose folder is gone. */
   rulings: Readonly<Record<string, Ruling>>;
   /** The owner's yeses, oldest first, each the record of the commit that gave it: the trail, shell Part 4. Another's count for nothing. */
@@ -181,7 +182,7 @@ export async function readRuleset(files: Files, answers: Answers | null, owner: 
   const labels: Record<string, Labels> = {};
   const signed: string[] = [];
   const fileLines: string[] = [];
-  const lineOf: Record<string, SignedLine> = {};
+  const linesOf: Record<string, SignedLine[]> = {};
   const rulings: Record<string, Ruling> = {};
   const kept = (parse("rules/yeses.json", parseYeses)?.yeses ?? []).filter((y) => theOwner(y.by));
   const presses = [...(answers?.answers ?? []).filter(isPress), ...kept.flatMap(hostedPress)];
@@ -192,13 +193,14 @@ export async function readRuleset(files: Files, answers: Answers | null, owner: 
       continue;
     }
     const l = parse(`rules/${r.folder}/labels.json`, parseLabels);
-    if (l) labels[r.folder] = { project: l.project, workflow: l.workflow, type: l.type, tags: l.tags };
+    if (l) labels[r.folder] = { project: l.project, workflow: l.workflow, type: doesOf(l.type), ...(l.runs ? { runs: l.runs } : {}), tags: l.tags };
     const lines = parse(`rules/${r.folder}/lines.json`, parseLines);
     const own = byYeses.get(r.folder);
-    const line = !answers ? (own?.line ? [own.line] : []) : lines && !lines.madeUp ? lines.lines.filter((x) => x.rule === r.folder && theOwner(x.signedBy)) : [];
+    const line: readonly LineInFile[] = !answers ? (own?.lines ?? []) : lines && !lines.madeUp ? lines.lines.filter((x) => x.rule === r.folder && theOwner(x.signedBy)) : [];
     if (line.length) signed.push(r.folder);
-    if (line[0]) lineOf[r.folder] = { model: line[0].model, call: line[0].call, file: line[0].file };
-    if (line.some((x) => x.file !== null)) fileLines.push(r.folder);
+    if (line.length) linesOf[r.folder] = line.map((x) => ({ model: x.model, call: x.call, file: x.file, ...(x.answer ? { answer: x.answer } : {}), measuredAt: x.evidence.measuredAt })).sort((a, b) => Number(a.answer === "no") - Number(b.answer === "no"));
+    // A sure no does nothing, so a Flag's no side files nothing to reopen.
+    if (line.some((x) => x.file !== null && x.answer !== "no")) fileLines.push(r.folder);
     if (answers) rulings[r.folder] = rulingOf(r.folder, { acceptedAt: theOwner(r.rule.acceptedBy) ? r.rule.acceptedAt : null, words: await wordsFingerprint(r.rule) }, presses, kept);
     else if (own) rulings[r.folder] = ownRuling(r.folder, own, kept);
   }
@@ -208,8 +210,8 @@ export async function readRuleset(files: Files, answers: Answers | null, owner: 
     if (ruling.gone) rulings[id] = ruling;
   }
   const listsFile = parse("rules/lists.json", parseLists);
-  const lists = listsFile ? { project: listsFile.projects, workflow: listsFile.workflows, type: listsFile.types } : { project: [], workflow: [], type: [...FIRST_TYPES] };
-  return { rules, labels, lists, listsFile, signed, fileLines, lineOf, rulings, yeses: yesesInOrder(kept), problems };
+  const lists = listsFile ? { project: listsFile.projects, workflow: listsFile.workflows, type: typesOf(listsFile) } : { project: [], workflow: [], type: [...FIRST_TYPES] };
+  return { rules, labels, lists, listsFile, briefOf: parse("rules/brief.json", parseBriefOf), signed, fileLines, linesOf, rulings, yeses: yesesInOrder(kept), problems };
 }
 
 /**
@@ -222,7 +224,7 @@ export function rulesOf(read: Read, owner: string): RulesetItem[] {
     if (!("rule" in r) || !ruling) return [];
     const rule = { ...r.rule, acceptedBy: ruling.accepted ? owner : null, acceptedAt: ruling.at };
     const state = !ruling.accepted ? "draft" : read.signed.includes(r.folder) && !ruling.uncommitted ? "signed" : "accepted";
-    return [{ key: `rule:${r.folder}`, rule, labels: read.labels[r.folder] ?? noLabels(), state, signedLine: state === "signed" ? (read.lineOf?.[r.folder] ?? undefined) : undefined, uncommitted: ruling.uncommitted, waiting: ruling.waiting || ruling.reopening, off: ruling.off && ruling.accepted, fileLine: state === "signed" && read.fileLines.includes(r.folder), converted: ruling.converted, noDelete: ruling.noDelete, madeUp: rule.madeUp === true, needs: null }];
+    return [{ key: `rule:${r.folder}`, rule, labels: read.labels[r.folder] ?? noLabels(), state, signedLines: state === "signed" ? read.linesOf?.[r.folder] : undefined, uncommitted: ruling.uncommitted, waiting: ruling.waiting || ruling.reopening, off: ruling.off && ruling.accepted, fileLine: state === "signed" && read.fileLines.includes(r.folder), converted: ruling.converted, noDelete: ruling.noDelete, madeUp: rule.madeUp === true, needs: null }];
   });
   const gone = Object.entries(read.rulings).flatMap(([id, ruling]): RulesetItem[] =>
     ruling.gone ? [{ key: `rule:${id}`, rule: { ...emptyRule(owner), id }, labels: noLabels(), state: "gone", uncommitted: false, waiting: false, off: false, converted: true, noDelete: ruling.noDelete, madeUp: false, needs: null }] : [],

@@ -1,12 +1,12 @@
 // The hosted workbench's rules: the admin's own repo on GitHub, through this Lines' own server. The page asks, and the server
 // checks who is signed in, gives the yes, and commits it: server/hosted.ts. The page holds no key, and no token.
 import type { LabelDoor, LabelLook, Race, RaceDoor, RaceLook, RacePlan, Refusal } from "../ruleset/race.ts";
-import { asLabels, askOf, type BarTag, DID, type Host, type Place, Refused } from "../ruleset/place.ts";
+import { asLabels, askOf, type BarTag, DID, type Host, type OpenPull, type Place, Refused } from "../ruleset/place.ts";
 
 /** server/hosted.ts and server/sign-in.ts hold the same two. hosted-place.test.ts holds them together. */
-export const AT = { rules: "/eve/v1/lines/rules", race: "/eve/v1/lines/race", who: "/eve/v1/lines/who", in: "/eve/v1/lines/sign-in", another: "/eve/v1/lines/sign-in?another", create: "/eve/v1/lines/sign-in?create", google: "/eve/v1/lines/sign-in?with=google", createGoogle: "/eve/v1/lines/sign-in?with=google&create", code: "/eve/v1/lines/sign-in/code", enter: "/eve/v1/lines/sign-in/enter", link: "/eve/v1/lines/link/github", unlink: "/eve/v1/lines/unlink/github", drafts: "/eve/v1/lines/drafts", labels: "/eve/v1/lines/labels", kept: "/eve/v1/lines/kept", comments: "/eve/v1/lines/comments", agents: "/eve/v1/lines/agents", out: "/eve/v1/lines/sign-out" };
+export const AT = { rules: "/eve/v1/lines/rules", race: "/eve/v1/lines/race", missed: "/eve/v1/lines/race/missed", running: "/eve/v1/lines/running", who: "/eve/v1/lines/who", in: "/eve/v1/lines/sign-in", another: "/eve/v1/lines/sign-in?another", create: "/eve/v1/lines/sign-in?create", google: "/eve/v1/lines/sign-in?with=google", createGoogle: "/eve/v1/lines/sign-in?with=google&create", code: "/eve/v1/lines/sign-in/code", enter: "/eve/v1/lines/sign-in/enter", link: "/eve/v1/lines/link/github", unlink: "/eve/v1/lines/unlink/github", drafts: "/eve/v1/lines/drafts", labels: "/eve/v1/lines/labels", kept: "/eve/v1/lines/kept", comments: "/eve/v1/lines/comments", agents: "/eve/v1/lines/agents", out: "/eve/v1/lines/sign-out" };
 
-type Got = { files: Record<string, string>; at?: string; repo: string; branch: string; via: "commit" | "pr" };
+type Got = { files: Record<string, string>; /** Each rule the running build does not hold yet, where the server knows. */ behind?: readonly string[] | null; pulls?: readonly OpenPull[]; at?: string; repo: string; branch: string; via: "commit" | "pr" };
 type Saved = { at: string; url: string | null; via: "commit" | "pr" };
 type Given = {
   handle: string;
@@ -121,24 +121,30 @@ export function hostedPlace({ handle, name, fetch: get, go, running = null, race
   };
 
   const place: Place = {
-    read: async () => ({ files: built ?? (await read()).files, answers: null }),
+    read: async () => {
+      if (built) return { files: built, answers: null };
+      const got = await read();
+      return { files: got.files, answers: null, behind: got.behind, ...(got.pulls ? { pulls: got.pulls } : {}) };
+    },
     convert: (draft) => press(draft.rule.id, "convert", { do: "convert", rule: draft.rule, labels: asLabels(draft.labels) }),
     press: async (rule, what) => {
       const { kind, rule: id, ...more } = await askOf(rule, what);
       return press(id, what, { do: kind, rule: id, ...more });
     },
+    where: (id, to) => press(id, to, { do: "where", rule: id, runs: to }),
     waits: () => now?.via === "pr",
   };
 
   /** A refusal, or any failure, as words to show. */
   const orWhy = <T>(of: Promise<T>): Promise<T | Refusal> => of.catch((e: unknown) => ({ why: e instanceof Error ? e.message : NO_ANSWER }));
   const race: RaceDoor = {
-    look: () => orWhy(ask<RaceLook>(undefined, AT.race)),
+    look: (rule) => orWhy(ask<RaceLook>(undefined, rule ? `${AT.race}?rule=${encodeURIComponent(rule)}` : AT.race)),
+    missed: (id, model) => orWhy(ask<{ issues: readonly string[] }>(undefined, `${AT.missed}?race=${encodeURIComponent(id)}&model=${encodeURIComponent(model)}`)),
     plan: (want) => orWhy(ask<RacePlan>({ do: "plan", ...want }, AT.race)),
     run: (want, how) => orWhy(ask<Race>({ do: "run", ...want, ...how }, AT.race)),
-    async sign(of, model, typed) {
+    async sign(of, model, typed, sides) {
       try {
-        return { outcome: "done", says: await press(of.rule, "sign", { do: "sign", race: of.id, model, typed }, AT.race) };
+        return { outcome: "done", says: await press(of.rule, "sign", { do: "sign", race: of.id, model, typed, ...(sides?.length ? { sides } : {}) }, AT.race) };
       } catch (e) {
         return { outcome: "refused", why: e instanceof Refused ? `${e.message} Nothing changed.` : `It could not be signed${e instanceof Error ? `: ${e.message}` : ""}. Look in Rules before you press again.` };
       }
@@ -175,6 +181,8 @@ export function hostedPlace({ handle, name, fetch: get, go, running = null, race
     },
     listen: (h) => void (heard = h),
     ...(races ? { race, labels } : {}),
+    // A member reads the rules as they were built, so nothing there is behind.
+    ...(built ? {} : { behind: async () => (await ask<{ behind?: readonly string[] | null }>(undefined, `${AT.running}?at=${encodeURIComponent(now?.at ?? "")}`)).behind ?? null }),
   };
 }
 

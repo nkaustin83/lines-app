@@ -9,11 +9,12 @@
 // lines are its output, and signing them stays the owner's typed press on the race panel.
 import type { Actor, Output, ProgressEvent, Run, RunStage } from "@wxbase/contracts";
 
-import { type Race, linesInWords } from "../ruleset/race.ts";
+import { linesOfModel, type Race, type RacedModel } from "../ruleset/race.ts";
 import { raceEvent, raceRunOf } from "../ruleset/race-feed.ts";
+import { type Form, lineInWords, TYPE_WORDS, typeOf } from "../ruleset/types.ts";
 
 /** This morning's Brief, as the route says it: when, how many cards it filed and asked, and each card. */
-export type BriefToday = { at: string | null; filed: number; asked: number; items: readonly { subject: string; rule: string; pick: string | null; filed: boolean }[] };
+export type BriefToday = { at: string | null; filed: number; asked: number; /** A Flag's sure noes, which did nothing and opened no card. */ sureNo?: number | undefined; items: readonly { subject: string; rule: string; pick: string | null; filed: boolean }[] };
 
 /** One run as the book keeps it: where it is, its events from 0, and what it made. */
 type Kept = { run: Run; events: ProgressEvent[]; outputs: Output[]; going: boolean; last?: { seq: number | undefined; back: number; ended: boolean } };
@@ -31,31 +32,34 @@ function raceStage(r: Race): RunStage {
   return back > 0 ? "done" : "failed";
 }
 
+/** A model's proposed lines, in words. A side of a Flag with none says so, since it would ask about every case. */
+const proposesInWords = (m: RacedModel, asked: boolean): string => [...linesOfModel(m).map((l) => lineInWords(l, asked)), ...(m.sides ? ((["yes", "no"] as const).filter((s) => !m.sides?.[s].line).map((s) => `On ${s}: no line from this race.`)) : [])].join(" ");
+
 /** What a finished race made: each model's proposed lines, to sign on the race panel in Rules, or why it proposes none. */
-export function raceOutputs(r: Race): Output[] {
+export function raceOutputs(r: Race, asked = false): Output[] {
   if (!r.run || !r.endedAt) return [];
   return r.run.models.map((m) => ({
     id: `${raceRunOf(r.id)}:${m.id}`,
-    title: m.line ? `${m.id}'s proposed lines for ${r.rule}` : `${m.id} proposes no lines for ${r.rule}`,
+    title: linesOfModel(m).length ? `${m.id}'s proposed lines for ${r.rule}` : `${m.id} proposes no lines for ${r.rule}`,
     at: iso(r.endedAt!),
     start: { kind: "empty" as const, says: "No lines from this race before it ran." },
-    finish: m.line ? { kind: "text" as const, text: `${linesInWords(m.line)} Nothing is signed. To sign them, open ${r.rule}'s race in Rules and type its name.` } : { kind: "empty" as const, says: m.why?.trim() || "It proposes no lines." },
+    finish: linesOfModel(m).length ? { kind: "text" as const, text: `${proposesInWords(m, asked)} Nothing is signed. To sign them, open ${r.rule}'s race in Rules and type its name.` } : { kind: "empty" as const, says: m.why?.trim() || "It proposes no lines." },
   }));
 }
 
 /** A race, as a run, first seen now: its start, where it is, and its end. A reader's own numbering, from 0 with no gap. */
-function raceKept(r: Race): Kept {
+function raceKept(r: Race, asked: boolean): Kept {
   const id = raceRunOf(r.id);
   const stage = raceStage(r);
-  const kept: Kept = { run: { id, title: `Racing models on ${r.rule}.`, stage, trouble: NONE }, events: [], outputs: raceOutputs(r), going: r.endedAt === null };
+  const kept: Kept = { run: { id, title: `Racing models on ${r.rule}.`, stage, trouble: NONE }, events: [], outputs: raceOutputs(r, asked), going: r.endedAt === null };
   const grid = r.progress ? { ...r.progress, back: 0, models: r.progress.models.map((m) => ({ ...m, back: 0, right: 0, failed: 0, spentUsd: 0 })) } : null;
   if (grid) kept.events.push(raceEvent(r.id, r.rule, grid, null, { seq: 0, at: iso(r.startedAt) })!);
   else kept.events.push({ run: id, seq: 0, at: iso(r.startedAt), stage: "working", says: `Racing models on ${r.rule}.` });
-  return raceSeen(kept, r);
+  return raceSeen(kept, r, asked);
 }
 
 /** A race read again: an event for each new count back, and one for its end. */
-function raceSeen(kept: Kept, r: Race): Kept {
+function raceSeen(kept: Kept, r: Race, asked: boolean): Kept {
   const p = r.progress ?? null;
   const done = r.endedAt !== null;
   const next = (e: ProgressEvent | null) => e && kept.events.push(e);
@@ -67,7 +71,7 @@ function raceSeen(kept: Kept, r: Race): Kept {
     if (e) next({ ...e, stage: raceStage(r) });
   }
   kept.run = { ...kept.run, stage: raceStage(r) };
-  kept.outputs = raceOutputs(r);
+  kept.outputs = raceOutputs(r, asked);
   kept.going = !done;
   kept.last = { seq: p?.seq, back: p?.back ?? 0, ended: done };
   return kept;
@@ -78,7 +82,7 @@ export function briefKept(b: BriefToday): Kept | null {
   if (!b.at || Number.isNaN(Date.parse(b.at))) return null;
   const id = `brief:${iso(b.at)}`;
   const at = iso(b.at);
-  const says = `The morning Brief filed ${b.filed} ${b.filed === 1 ? "card" : "cards"} and asked ${b.asked} ${b.asked === 1 ? "question" : "questions"}.`;
+  const says = `The morning Brief filed ${b.filed} ${b.filed === 1 ? "card" : "cards"} and asked ${b.asked} ${b.asked === 1 ? "question" : "questions"}.${b.sureNo ? ` It took ${b.sureNo} sure ${b.sureNo === 1 ? "no" : "noes"}, and did nothing for ${b.sureNo === 1 ? "it" : "them"}.` : ""}`;
   return {
     run: { id, title: "The morning Brief.", stage: "done", trouble: NONE },
     events: [{ run: id, seq: 0, at, stage: "done", says, partial: { done: b.filed + b.asked, total: b.filed + b.asked, failed: 0 } }],
@@ -99,10 +103,10 @@ const stepKept = (s: Step): Kept => ({ run: { id: s.id, title: s.title, stage: "
 
 /** An eve draft: the rule eve wrote, in Rules as a draft, that nothing runs until the owner converts it. */
 /** `forWho` is the one on the page, whom eve drafted for. */
-export function draftStep(n: number, rule: { id: string; question: string; options: readonly { id: string; sentence: string }[] }, changed: boolean, mine: boolean, at = new Date().toISOString(), forWho = mine ? "the owner" : "a member"): Step {
+export function draftStep(n: number, rule: { id: string; form?: Form | undefined; question: string; options: readonly { id: string; sentence: string }[] }, changed: boolean, mine: boolean, at = new Date().toISOString(), forWho = mine ? "the owner" : "a member"): Step {
   const name = rule.id || "a rule";
   const id = `draft:${n}`;
-  const words = [rule.question, ...rule.options.map((o) => `${o.id}: ${o.sentence}`)].filter((w) => w.trim() !== "").join("\n");
+  const words = [`A ${TYPE_WORDS[typeOf(rule)]}.`, rule.question, ...rule.options.map((o) => `${o.id}: ${o.sentence}`)].filter((w) => w.trim() !== "").join("\n");
   return {
     id,
     title: `eve ${changed ? "changed" : "drafted"} ${name}.`,
@@ -152,7 +156,7 @@ export type RunBook = {
  * The book of Lines' runs. `races` and `brief` read what the server keeps; null is a read that failed, which changes nothing kept.
  * While a race goes, races are read every `everyMs`, Nate's "now" order of Dec 17: "the page reads it every 500 ms".
  */
-export function runBook({ races, brief, everyMs = 500, wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)) }: { races?: () => Promise<readonly Race[] | null>; brief?: () => Promise<BriefToday | null>; everyMs?: number; wait?: (ms: number) => Promise<void> }): RunBook {
+export function runBook({ races, brief, asked = () => false, everyMs = 500, wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)) }: { races?: () => Promise<readonly Race[] | null>; brief?: () => Promise<BriefToday | null>; /** Whether a rule runs only when asked, so its lines read as what they do. */ asked?: (rule: string) => boolean; everyMs?: number; wait?: (ms: number) => Promise<void> }): RunBook {
   const kept = new Map<string, Kept>();
   const order: string[] = [];
   const listeners = new Map<string, Set<(e: ProgressEvent) => void>>();
@@ -177,10 +181,10 @@ export function runBook({ races, brief, everyMs = 500, wait = (ms: number) => ne
     for (const r of [...got].reverse()) {
       const id = raceRunOf(r.id);
       const was = kept.get(id);
-      if (!was) keep(raceKept(r));
+      if (!was) keep(raceKept(r, asked(r.rule)));
       else {
         const before = was.events.length;
-        raceSeen(was, r);
+        raceSeen(was, r, asked(r.rule));
         const fresh = was.events.slice(before);
         for (const e of fresh) for (const f of listeners.get(id) ?? []) f(e);
       }

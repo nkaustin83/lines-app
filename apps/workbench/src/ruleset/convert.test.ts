@@ -36,7 +36,7 @@ test("a rule that does not fit, or has no project, workflow, or type, is refused
   assert.deepEqual(await convert({ rule: { ...rule, question: "" }, labels }, nate), { outcome: "refused", why: "It is not ready: the question is empty. Nothing changed." });
   assert.equal(needsOf(rule, { ...labels, project: null }), "it needs a project");
   assert.equal(needsOf(rule, { ...labels, workflow: null }), "it needs a workflow");
-  assert.equal(needsOf(rule, { ...labels, type: null }), "it needs a rule type");
+  assert.equal(needsOf(rule, { ...labels, type: null }), "say what it does");
   assert.equal(needsOf(rule, labels), null);
   assert.deepEqual(wrote, []);
 });

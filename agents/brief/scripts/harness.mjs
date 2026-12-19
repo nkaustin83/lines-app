@@ -141,7 +141,7 @@ export async function standInGitHub(issues) {
   const server = createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
-    calls.push({ method: req.method, url: req.url, auth: req.headers.authorization });
+    calls.push({ method: req.method, url: req.url, auth: req.headers.authorization, body: raw });
     res.setHeader("content-type", "application/json");
     const url = new URL(req.url, "http://x");
     const at = /\/issues\/(\d+)(\/labels(?:\/(.+))?)?$/.exec(url.pathname);

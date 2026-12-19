@@ -11,24 +11,28 @@ import { converter, needsOf } from "./convert.ts";
 import { formOf, keptDrafts, labelsOf } from "./drafts.ts";
 import type { Dir } from "./folder.ts";
 import { leftIn } from "./left.ts";
+import { liveWatch, raceWaitsUntil } from "./live.ts";
 import { moveOldDrafts } from "./move-drafts.ts";
-import { asLabels, type Host, type Place } from "./place.ts";
+import { asLabels, type Host, type OpenPull, type Place } from "./place.ts";
 import type { RaceDoor } from "./race.ts";
 import type { Inbox, Outbox } from "../hosted/hosted-place.ts";
 import { type Read, readRuleset, rulesOf } from "./read.ts";
 import { localTime, withAdded } from "./times.ts";
-import { isBlank, type Labels, type Lists, noLabels, type RulesetItem } from "./ruleset.ts";
+import { type BriefAt, isBlank, type Labels, type Lists, noLabels, runAt, type RulesetItem } from "./ruleset.ts";
+import { mayAccept } from "../seam/only-owner.ts";
+import { Refused } from "./place.ts";
 import type { Ruleset, RulesetDoor } from "./ruleset-view.tsx";
+import { typeOf } from "./types.ts";
 
-type Given = { built: Read; me: Actor & { id: string }; owner: string; /** Every form the owner is known by, when more than `owner`: C12 break 7. */ owners?: readonly string[]; store: Pick<Storage, "getItem" | "setItem">; drafter: string; /** A folder to pick, and where its rules are, or why it is not one. */ folder?: FolderDoor; placeOf?: (dir: Dir) => Promise<Place | string>; /** Or a place that is open already. */ host?: Host; /** Reopen shows on a rule's row. In the lab first: the workbench takes it once Nate has seen it there. */ reopens?: boolean; /** The owner's drafts sent by others. */ inbox?: Inbox; /** Where one who is not the owner sends a draft. */ outbox?: Outbox };
+type Given = { built: Read; me: Actor & { id: string }; owner: string; /** Every form the owner is known by, when more than `owner`: C12 break 7. */ owners?: readonly string[]; store: Pick<Storage, "getItem" | "setItem">; drafter: string; /** A folder to pick, and where its rules are, or why it is not one. */ folder?: FolderDoor; placeOf?: (dir: Dir) => Promise<Place | string>; /** Or a place that is open already. */ host?: Host; /** Reopen shows on a rule's row. In the lab first: the workbench takes it once Nate has seen it there. */ reopens?: boolean; /** The owner's drafts sent by others. */ inbox?: Inbox; /** Where one who is not the owner sends a draft. */ outbox?: Outbox; /** Waits, between two looks for an update. */ wait?: (ms: number) => Promise<void> };
 /** What the floats read: every rule on the page, its labels, and whether it is committed. */
-export type RulesNow = { rules: ReadRule[]; items: readonly RulesetItem[]; live: boolean; /** The owner's yeses, oldest first, as last read. */ yeses: readonly Yes[] };
+export type RulesNow = { rules: ReadRule[]; items: readonly RulesetItem[]; live: boolean; /** What the Brief runs. */ brief: BriefAt; /** The owner's yeses, oldest first, as last read. */ yeses: readonly Yes[] };
 export type RulesDoor = RulesetDoor & { rulesNow(): RulesNow; refresh(): Promise<void>; draftsElsewhere(): void };
 
 // One he converted, whose folder is gone, is in no rule file: it shows only once the folder is open.
 const AS_BUILT = "These are your rules as this page was started, and one you converted may not be here.";
 
-export function rulesDoor({ built, me, owner, owners, store, drafter, folder, placeOf, host, reopens = false, inbox, outbox }: Given): RulesDoor {
+export function rulesDoor({ built, me, owner, owners, store, drafter, folder, placeOf, host, reopens = false, inbox, outbox, wait }: Given): RulesDoor {
   const key = (what: string) => `wx.lines.${what}.${me.id}`;
   const drafts = keptDrafts(store, key("ruleset-drafts"), drafter);
   moveOldDrafts(store, me.id, drafts);
@@ -61,14 +65,23 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
       return { key: `sent:${s.id}`, rule, labels, state: "draft", uncommitted: false, waiting: false, off: false, converted: false, noDelete: false, madeUp: false, needs: needsOf(rule, labels), sentBy: s.by };
     });
   const sentOf = (k: string) => (k.startsWith("sent:") ? sentItems().find((i) => i.key === k) : undefined);
-  const inRules = (): RulesetItem[] => rulesOf(read, owner).map((i) => ({ ...i, fileLine: reopens && i.fileLine, ...(i.state === "draft" ? { needs: needsOf(i.rule, i.labels) } : {}) }));
+  // What the running Lines does not have yet, asked again until it does.
+  const live = liveWatch({ seen: { read: () => { try { return JSON.parse(store.getItem(key("seen-merged")) ?? "null"); } catch { return null; } }, keep: (s) => store.setItem(key("seen-merged"), JSON.stringify(s)) }, ask: () => (host?.behind ? host.behind() : Promise.resolve(null)), changed: () => changed(), ...(wait ? { wait } : {}) });
+  const yesAt = (id: string): number | null => {
+    const last = (read.yeses ?? []).findLast((y) => y.rule === id);
+    return last ? Date.parse(last.at) : null;
+  };
+  const inRules = (): RulesetItem[] => rulesOf(read, owner).map((i) => ({ ...i, fileLine: reopens && i.fileLine, ...(i.state === "draft" ? { needs: needsOf(i.rule, i.labels) } : {}), live: live.of(i.rule.id) }));
   // A draft in the folder being written again here shows once: the one being written.
   const items = (): RulesetItem[] => {
     const mine = draftItems();
-    return [...sentItems(), ...mine, ...inRules().filter((i) => i.state !== "draft" || !mine.some((d) => d.rule.id === i.rule.id))];
+    const all = [...sentItems(), ...mine, ...inRules().filter((i) => i.state !== "draft" || !mine.some((d) => d.rule.id === i.rule.id))];
+    return pulls.length ? all.map((i) => ({ ...i, pull: pulls.find((p) => p.rule !== null && p.rule === i.rule.id) })) : all;
   };
+  // The yeses that wait in a pull request, as GitHub last said.
+  let pulls: readonly OpenPull[] = [];
   let reads = 0;
-  const build = (): Ruleset => ({ items: items(), lists: withAdded(read.lists, added()), problems: read.problems, folder: folderNow(), reading: reads > 0 });
+  const build = (): Ruleset => ({ items: items(), lists: withAdded(read.lists, added()), problems: read.problems, folder: folderNow(), briefOf: read.briefOf ?? null, updating: live.updating(), merges: place?.waits?.() ?? false, reading: reads > 0 });
   let now = build();
   const changed = () => {
     now = build();
@@ -87,12 +100,37 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
   // Reads the folder as it is now. One read at a time, and each starts after the one before it ends, so what is read after
   // a write holds what was written.
   let reading: Promise<void> = Promise.resolve();
+  // The drafts here whose yes waits in a pull request. Each is kept, since one may be closed and never merged; and once the branch holds
+  // that rule accepted, word for word, it goes, or the rule would stand twice. One written on since then stays.
+  const pulled = (): string[] => {
+    try {
+      const v: unknown = JSON.parse(store.getItem(key("pulled-drafts")) ?? "[]");
+      return Array.isArray(v) ? v.filter((k) => typeof k === "string") : [];
+    } catch {
+      return [];
+    }
+  };
+  const keepPulled = (keys: readonly string[]) => store.setItem(key("pulled-drafts"), JSON.stringify([...new Set(keys)]));
+  const dropMerged = () => {
+    const waiting = pulled();
+    if (!waiting.length) return;
+    const merged = waiting.filter((k) => {
+      const d = drafts.list().find((x) => x.key === k);
+      return !d || inRules().some((i) => i.state !== "draft" && i.state !== "gone" && i.rule.id === d.rule.id && words(i.rule) === words(d.rule));
+    });
+    if (!merged.length) return;
+    keepPulled(waiting.filter((k) => !merged.includes(k)));
+    for (const k of merged) drafts.remove(k);
+  };
   const readNow = async (from: Place): Promise<void> => {
     reads++;
     changed();
     try {
-      const { files, answers } = await from.read();
+      const { files, answers, behind, pulls: open } = await from.read();
       read = await readRuleset(files, answers, owners ?? owner);
+      pulls = open ?? [];
+      live.read(behind, yesAt, from.waits?.() ?? false);
+      dropMerged();
       trouble = null;
     } catch (e) {
       trouble = host ? `${e instanceof Error && e.message ? e.message : "Your rules could not be read."} These are your rules as last read.` : `Your Lines folder could not be read, so these are your rules as last read${e instanceof Error && e.message ? `: ${e.message}` : "."}`;
@@ -151,7 +189,8 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
     }
   })();
 
-  const words = (r: Pick<Rule, "question" | "options">) => JSON.stringify([r.question, r.options]);
+  // The same words asked another way are other words, so its type counts.
+  const words = (r: Pick<Rule, "question" | "options" | "form">) => JSON.stringify([typeOf(r), r.question, r.options]);
   const convert = converter({
     owner,
     async holds(rule) {
@@ -167,6 +206,7 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
     async write(draft, at) {
       if (!place) throw new Error("your Lines folder is not open");
       const says = await place.convert(draft, at);
+      live.pressed(draft.rule.id);
       await refresh();
       return says;
     },
@@ -182,7 +222,9 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
       if (k.startsWith("rule:")) {
         if (!place) throw new Error("your Lines folder is not open");
         try {
-          return await place.press({ id, state, words: read.rulings[id]?.words ?? null, rule }, what, at);
+          const says = await place.press({ id, state, words: read.rulings[id]?.words ?? null, rule }, what, at);
+          live.pressed(id);
+          return says;
         } finally {
           await refresh();
         }
@@ -213,14 +255,51 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
     readOnly: false,
     // What a race signs is on GitHub at once, so Rules reads it again.
     labels: host?.labels,
-    race: host?.race ? { ...host.race, sign: (...a) => (host.race as RaceDoor).sign(...a).finally(() => void refresh()) } : undefined,
+    race: host?.race ? { ...host.race, run: async (want, how) => {
+      // What is on the branch now may be newer than this page: a pull request just merged, or a yes given elsewhere. So it is read once more
+      // before anything is spent, and a race that would start into a deploy does not start.
+      if (host.behind) await refresh();
+      const until = raceWaitsUntil(live.updating());
+      if (until !== null && Date.now() < until) return { why: "The race did not start, since an update of Lines is on its way. Nothing was called." };
+      return (host.race as RaceDoor).run(want, how);
+    }, sign: async (...a) => {
+      const got = await (host.race as RaceDoor).sign(...a);
+      if (got.outcome === "done") live.pressed(a[0].rule);
+      void refresh();
+      return got;
+    } } : undefined,
     start(rule = emptyRule(drafter), labels = noLabels(), advice) {
       const blank = isBlank({ rule, labels }) ? drafts.list().find(isBlank) : undefined;
-      if (blank) return blank.key;
+      if (blank) {
+        drafts.save({ ...blank, rule, labels, savedAt: localTime() });
+        return blank.key;
+      }
       const k = `draft-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
       drafts.save({ key: k, rule, labels, savedAt: localTime(), advice });
       return k;
     },
+    write: (form, where) => door.start(emptyRule(drafter, form), { ...runAt(noLabels(), where, read.briefOf ?? null, withAdded(read.lists, added())), type: "label" }),
+    // The owner's alone, as a yes is, though it is none: the Brief asks them about every new issue.
+    ...(!outbox
+      ? {
+          where: async (k, to) => {
+            const may = mayAccept(me, owner);
+            if (!may.ok) return { outcome: "refused" as const, why: may.why };
+            const i = inRules().find((x) => x.key === k);
+            if (!i || i.state === "draft" || i.state === "gone") return { outcome: "refused" as const, why: "Only an accepted rule runs anywhere. Nothing changed." };
+            if (!place?.where) return { outcome: "refused" as const, why: place ? `Where it runs is changed on your hosted Lines, or with lines runs ${i.rule.id} ${to}. Nothing changed.` : CLOSED };
+            try {
+              const says = await place.where(i.rule.id, to);
+              live.pressed(i.rule.id);
+              return { outcome: "done" as const, says };
+            } catch (e) {
+              return { outcome: "refused" as const, why: e instanceof Refused ? `${e.message.replace(/ Nothing changed\.$/, "")} Nothing changed.` : `It could not be written${e instanceof Error && e.message ? `: ${e.message}` : ""}. Look in Rules before you press again.` };
+            } finally {
+              await refresh();
+            }
+          },
+        }
+      : {}),
     edit(k) {
       const sent = sentOf(k);
       if (sent) return takeIn(sent);
@@ -244,7 +323,10 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
       if (!d) return { outcome: "refused", why: "That draft is gone. Nothing changed." };
       if (!place && !(await openFolder())) return { outcome: "refused", why: trouble ?? "Convert writes to your Lines folder, and it is not open. Press Convert again to pick it, the one with rules in it. Nothing changed." };
       const got = await convert({ rule: d.rule, labels: d.labels }, me);
-      if (got.outcome === "done" && !place?.waits?.()) drafts.remove(k);
+      if (got.outcome === "done") {
+        if (place?.waits?.()) keepPulled([...pulled(), k]);
+        else drafts.remove(k);
+      }
       return got;
     },
     async change(k, what, yes) {
@@ -272,7 +354,7 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
     viewKey: key("rules-view"),
     rulesNow: () => {
       const items = inRules();
-      return { live: place !== null, items, yeses: read.yeses ?? [], rules: read.rules.map((r) => ("rule" in r ? { ...r, rule: items.find((i) => i.key === `rule:${r.folder}`)?.rule ?? r.rule } : r)) };
+      return { live: place !== null, items, brief: read.briefOf ?? null, yeses: read.yeses ?? [], rules: read.rules.map((r) => ("rule" in r ? { ...r, rule: items.find((i) => i.key === `rule:${r.folder}`)?.rule ?? r.rule } : r)) };
     },
     refresh: () => Promise.all([refresh(), inbox?.refresh()]).then(() => undefined),
     draftsElsewhere: () => drafts.refresh(),

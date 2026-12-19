@@ -3,6 +3,8 @@
 //
 // A yes is only ever the owner's. Nothing gives one for them, and nothing here is called by a model.
 import {
+  doesOf,
+  formOf,
   inOrder,
   MIN_CASES,
   parseLabels,
@@ -10,6 +12,8 @@ import {
   parseLists,
   parseRule,
   parseYeses,
+  typesOf,
+  WAYS,
   wordsFingerprint,
   type Labels,
   type Rule,
@@ -29,6 +33,8 @@ export type Ask =
   /** `words` is the fingerprint of the words the owner read. */
   | { readonly kind: "accept" | "undo" | "delete"; readonly rule: string; readonly words: string }
   | { readonly kind: "sign"; readonly rule: string; readonly line: UnsignedLine }
+  /** A Flag's: the sides the owner signs, one or both, each with its `answer`. They become the rule's lines whole, so a side left out is not signed any more. */
+  | { readonly kind: "sign"; readonly rule: string; readonly lines: readonly UnsignedLine[] }
   | { readonly kind: "off" | "on" | "reopen"; readonly rule: string };
 
 export interface Given {
@@ -61,10 +67,10 @@ function theirs(set: Ruleset, given: Given): { by: string } | { why: string } {
   return { by };
 }
 
-/** Adds a yes at the end of the record. */
-function withYes(files: Files, yes: Yes): NewFiles {
+/** Adds yeses at the end of the record: one, or for a Flag signed on both sides, one for each. */
+function withYes(files: Files, ...yes: Yes[]): NewFiles {
   const kept: Yeses = readAs(files, YESES, parseYeses) ?? { kind: "lines-yeses", version: 1, yeses: [] };
-  return { [YESES]: asText(parseYeses({ ...kept, yeses: [...kept.yeses, yes] })) };
+  return { [YESES]: asText(parseYeses({ ...kept, yeses: [...kept.yeses, ...yes] })) };
 }
 
 /** The change, with the Brief's list written again when this copy has a Brief and the change moves it. */
@@ -75,6 +81,21 @@ async function done(files: Files, change: NewFiles, message: string): Promise<Re
   return { ok: true, files: sameText(listed, source) ? change : { ...change, [GENERATED]: source }, message };
 }
 
+/** The line whose file line the undo guard can shut, and the owner can reopen: a Flag's yes side, since a sure no does nothing. */
+export const fileLineOf = (state: Pick<RuleState, "rule" | "lines">): SignedLine | null => state.lines.find((l) => l.file !== null && l.answer !== "no") ?? null;
+
+/** Why these are not this rule's lines, whole: one for a Sort or a Rate, and for a Flag its yes side, its no side, or both, of one race. */
+function notWhole(state: RuleState, lines: readonly UnsignedLine[]): string | null {
+  const { id, rule } = state;
+  const form = formOf(rule);
+  if (form !== "flag") return lines.length === 1 && lines[0]?.answer === undefined ? null : `${id} has one pair of lines, and no sides.`;
+  if (lines.length === 0) return `Say which side of ${id} you sign: yes, no, or both.`;
+  if (lines.some((l) => l.answer === undefined)) return `${id} is a Flag, so each of its lines says which side it is for: yes or no.`;
+  if (new Set(lines.map((l) => l.answer)).size !== lines.length) return `A side of ${id} is there twice.`;
+  const of = (l: UnsignedLine) => JSON.stringify([l.model, l.evidence.askedAs ?? "choice", l.zeroDataRetention, l.evidence.measuredAt]);
+  return new Set(lines.map(of)).size === 1 ? null : `${id}'s two sides are from two races. One call answers both, so sign them from one.`;
+}
+
 /** Why this line may not be signed, or null. */
 function notSignable(state: RuleState, line: UnsignedLine, given: Given, owners: readonly string[]): Result | null {
   const { id, rule, words } = state;
@@ -82,13 +103,16 @@ function notSignable(state: RuleState, line: UnsignedLine, given: Given, owners:
   if (line.rule !== id) return no(`These lines are ${line.rule}'s, not ${id}'s.`);
   if (line.evidence.questionFingerprint !== words) return staleNow(`${id}'s question or an option's sentence changed after these lines were measured. Race it again.`);
   if (line.evidence.model !== line.model) return no(`These lines are for ${line.model}, and they were measured on ${line.evidence.model}. Race it again.`);
+  if (!WAYS[formOf(rule)].includes(line.evidence.askedAs ?? "choice")) return no(`These lines were measured by asking ${id} in a way its type is never asked. Race it again.`);
+  const side = line.answer === undefined ? "" : `, on the ${line.answer} side`;
   // Below these, the lane would never open the line, so a signature on it would say what is not so.
-  if (line.evidence.aboveCall.cases < MIN_CASES.call) return no(`${line.evidence.aboveCall.cases} cases sit above the call line, and it needs ${MIN_CASES.call}.`);
+  if (line.evidence.aboveCall.cases < MIN_CASES.call) return no(`${line.evidence.aboveCall.cases} cases sit above the call line${side}, and it needs ${MIN_CASES.call}.`);
   if (line.file !== null) {
-    if (!rule.undo) return no(`${id} cannot be undone, so it never files, and it can have no file line.`);
-    if (rule.outsideEffect) return no(`${id} reaches outside, so it never files, and it can have no file line.`);
+    // A sure no does nothing, so it needs no undo, and reaches nothing.
+    if (line.answer !== "no" && !rule.undo) return no(`${id} cannot be undone, so it never files, and it can have no file line.`);
+    if (line.answer !== "no" && rule.outsideEffect) return no(`${id} reaches outside, so it never files, and it can have no file line.`);
     const above = line.evidence.aboveFile?.cases ?? 0;
-    if (above < MIN_CASES.file) return no(`${above} cases sit above the file line, and it needs ${MIN_CASES.file}.`);
+    if (above < MIN_CASES.file) return no(`${above} cases sit above the file line${side}, and it needs ${MIN_CASES.file}.`);
   }
   // The exception is the owner's in any form they are known by: one made as their Lines account counts when they sign by GitHub.
   if (!line.zeroDataRetention && !isOwner(line.exemptionSignedBy ?? null, owners)) return no(`${line.model} keeps what it is sent. It runs only by an exception the owner makes: lines except ${line.rule} --model ${line.model}.`);
@@ -126,7 +150,7 @@ export async function giveYes(files: Files, ask: Ask, given: Given): Promise<Res
     const before = inOrder(set.yeses.yeses.filter((y) => y.rule === id && isOwner(y.by, set.ownerSigners) && kin.includes(y.kind))).at(-1);
     if (before && Date.parse(given.at) < Date.parse(before.at)) return no(`This yes is from before your last one, at ${before.at}. Check this computer's clock, and give it again.`);
     const base = { rule: id, by, at: given.at, ...(given.via ? { via: given.via } : {}), ...(given.answer ? { answer: given.answer } : {}) };
-    const put = (change: NewFiles, yes: Yes, what: string) => done(files, { ...withYes(files, yes), ...change }, `rules/${id}: ${what}, by ${by} at ${given.at}`);
+    const put = (change: NewFiles, yes: Yes | Yes[], what: string) => done(files, { ...withYes(files, ...[yes].flat()), ...change }, `rules/${id}: ${what}, by ${by} at ${given.at}`);
 
     switch (ask.kind) {
       case "accept": {
@@ -138,13 +162,20 @@ export async function giveYes(files: Files, ask: Ask, given: Given): Promise<Res
       }
       case "sign": {
         if (draft) return no(`${id} is a draft. Accept it before you sign its lines.`);
-        const why = notSignable(state, ask.line, given, set.ownerSigners);
-        if (why) return why;
-        if (state.line && sameLine(state.line, ask.line)) return no(`${id}'s lines are signed already, these ones.`);
-        const line: SignedLine = { ...ask.line, signedBy: by, signedAt: new Date(given.at).toISOString() };
-        const { model, call, file } = line;
-        const next = parseLines({ version: 1, lines: [line] });
-        return await put({ [ruleFile(id, "lines.json")]: asText(next) }, { kind: "sign", ...base, line: { model, call, file, words: state.words } }, `signed for ${model}, a call line at ${call}, ${file === null ? "no file line" : `a file line at ${file}`}`);
+        // Yes first, as the files and the screens have it.
+        const asked = [...("lines" in ask ? ask.lines : [ask.line])].sort((a, b) => Number(a.answer === "no") - Number(b.answer === "no"));
+        for (const line of asked) {
+          const why = notSignable(state, line, given, set.ownerSigners);
+          if (why) return why;
+        }
+        const part = notWhole(state, asked);
+        if (part) return no(part);
+        if (state.lines.length === asked.length && asked.every((l, i) => sameLine(state.lines[i] as SignedLine, l))) return no(`${id}'s lines are signed already, these ones.`);
+        const signed = asked.map((l): SignedLine => ({ ...l, signedBy: by, signedAt: new Date(given.at).toISOString() }));
+        const next = parseLines({ version: 1, lines: signed });
+        const says = (l: SignedLine) => `${l.answer === undefined ? "" : `on ${l.answer}, `}a call line at ${l.call}, ${l.file === null ? "no file line" : `a file line at ${l.file}`}`;
+        const yeses = signed.map(({ answer, model, call, file }): Yes => ({ kind: "sign", ...base, line: { model, call, file, words: state.words, ...(answer === undefined ? {} : { answer }) } }));
+        return await put({ [ruleFile(id, "lines.json")]: asText(next) }, yeses, `signed for ${signed[0]?.model}, ${signed.map(says).join("; ")}`);
       }
       case "off":
         if (draft) return no(`${id} is a draft. Nothing runs it, so there is nothing to turn off.`);
@@ -154,7 +185,7 @@ export async function giveYes(files: Files, ask: Ask, given: Given): Promise<Res
         if (!state.off) return no(`${id} is on already.`);
         return await put({}, { kind: "on", ...base }, "on");
       case "reopen":
-        if (state.line === null || state.line.file === null) return no(`${id} has no signed file line to reopen.`);
+        if (fileLineOf(state) === null) return no(`${id} has no signed file line to reopen.`);
         return await put({}, { kind: "reopen", ...base }, "its file line reopened");
       case "undo":
         if (draft) return no(`${id} is a draft already.`);
@@ -179,7 +210,7 @@ function wordsFor(error: unknown): string {
   throw error;
 }
 
-const EMPTY_LISTS = { kind: "lines-lists", version: 1, about: "Each rule's labels.json picks its project, workflow, and type from these.", projects: [], workflows: [], types: ["label", "route", "flag"] };
+const EMPTY_LISTS = { kind: "lines-lists", version: 1, about: "Each rule's labels.json picks its project, workflow, and type from these.", projects: [], workflows: [], types: ["label", "route", "mark"] };
 
 /**
  * A rule's words and labels, saved as a draft. A new project, workflow, or type goes on the lists. Saving over an
@@ -199,7 +230,8 @@ export async function saveDraft(files: Files, { rule, labels }: { readonly rule:
       ...lists,
       projects: [...new Set([...lists.projects, beside.project])],
       workflows: [...new Set([...lists.workflows, beside.workflow])],
-      types: [...new Set([...lists.types, beside.type])],
+      // "flag" on a list from before is "mark", so neither is added beside the other.
+      types: typesOf(lists).includes(doesOf(beside.type)) ? lists.types : [...lists.types, beside.type],
     });
     const change: Record<string, string> = { [ruleFile(draft.id, "rule.json")]: asText(same ? before : draft), [ruleFile(draft.id, "labels.json")]: asText(beside) };
     if (JSON.stringify(next) !== JSON.stringify(lists) || textOf(files, LISTS) === undefined) change[LISTS] = asText(next);

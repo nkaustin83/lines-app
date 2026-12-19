@@ -46,6 +46,10 @@ export const DOORS = [
   { name: "A yes to someone, from a page on another site", path: "/eve/v1/lines/people", body: { do: "admin", id: "made-up-id" }, refuses: shut },
   // The last Brief's counts and issues, for a member, Nate's shell order of Dec 16, Part 2. No one else reads them.
   { name: "The last Brief, with no sign-in", path: "/eve/v1/lines/brief-today", method: "GET", refuses: shut },
+  // Which rules the running build does not hold yet, for an admin, and which real yeses a race's sure no let past, by issue
+  // number, for the owner alone, Phase H.
+  { name: "Which rules are still updating, with no sign-in", path: "/eve/v1/lines/running", method: "GET", refuses: shut },
+  { name: "The yeses a race let past, with no sign-in", path: "/eve/v1/lines/race/missed?race=1&model=made-up%2Fmodel-1", method: "GET", refuses: shut },
   { name: "A sign-out, from a page on another site", path: "/eve/v1/lines/sign-out", body: {}, refuses: [403] },
   { name: "A sign-in, begun by a page on another site", path: "/eve/v1/lines/sign-in", method: "GET", refuses: [403, 404] },
   { name: "A sign-in no one began", path: "/eve/v1/lines/auth/callback/github?code=made-up&state=made-up", method: "GET", refuses: [302, 404, 429] },

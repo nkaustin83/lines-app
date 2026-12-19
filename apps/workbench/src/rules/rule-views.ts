@@ -3,6 +3,7 @@
 // action. The words are the rule's own, as its file holds them, and plain words about its fields.
 import type { EntityView, Evidence, Pointer, Ref, Row } from "@wxbase/contracts";
 
+import { OPTION_WORDS, TYPE_WORDS, typeOf } from "../ruleset/types.ts";
 import type { ReadRule } from "./read-rules.ts";
 
 const APP = "lines";
@@ -10,6 +11,12 @@ export const RULES_LIST: Ref = { app: APP, type: "rules", id: "all", label: "Rul
 
 const ruleRef = (r: ReadRule): Ref => ({ app: APP, type: "rule", id: r.folder, label: "rule" in r ? r.rule.id : r.file });
 const optionRef = (folder: string, option: string): Ref => ({ app: APP, type: "rule-option", id: `${folder}/${option}`, label: option });
+
+/** Where a level sits on its scale: "2 of 3", and which end it is. */
+const levelOf = ({ options }: { options: readonly { id: string }[] }, id: string): string => {
+  const at = options.findIndex((o) => o.id === id);
+  return `${at + 1} of ${options.length}${at === 0 ? ", the lowest" : at === options.length - 1 ? ", the highest" : ""}`;
+};
 
 const yesNo = (b: boolean) => (b ? "Yes" : "No");
 
@@ -20,8 +27,8 @@ function rowOf(r: ReadRule): Row {
   return { label: rule.id, value: rule.acceptedBy ? `Accepted by ${rule.acceptedBy}` : "A draft, not accepted", opens: ruleRef(r) };
 }
 
-/** What a rule's file does not hold: its labels, whether its acceptance is in the engine's commit yet, and whether it is off. */
-export type More = (id: string) => { labels: { label: string; value: string }[]; uncommitted: boolean; off: boolean } | undefined;
+/** What a rule's file does not hold: where it runs and its signed lines, its labels, whether its acceptance is in the engine's commit yet, and whether it is off. */
+export type More = (id: string) => { /** It runs only when asked. */ asked?: boolean; about?: { label: string; value: string }[]; labels: { label: string; value: string }[]; uncommitted: boolean; off: boolean } | undefined;
 
 /** Read the rule files with this time, and answer the base's resolve for Rules, a rule, or an option. */
 export function ruleViews(read: readonly ReadRule[], readAt: string, more: More = () => undefined, how = "as the page was built") {
@@ -52,6 +59,8 @@ export function ruleViews(read: readonly ReadRule[], readAt: string, more: More 
       };
     }
     const x = r.rule;
+    const form = typeOf(x);
+    const { many } = OPTION_WORDS[form];
     return {
       ref: me,
       title: x.question,
@@ -64,15 +73,17 @@ export function ruleViews(read: readonly ReadRule[], readAt: string, more: More 
         ...(x.outsideEffect ? [{ label: "Reaches outside the app", tone: "caution" } as const] : []),
       ],
       sections: [
-        { label: "Options", rows: x.options.map((o) => ({ label: o.id, value: o.sentence, opens: optionRef(r.folder, o.id) })) },
+        { label: form === "flag" ? "What each answer means" : form === "rate" ? "Levels, lowest first" : "Options", rows: x.options.map((o) => ({ label: o.id, value: o.sentence, opens: optionRef(r.folder, o.id) })) },
         {
           label: "About the rule",
           rows: [
-            { label: "Its id", value: x.id, opens: me },
+            { label: "Type", value: TYPE_WORDS[form], opens: me },
+            { label: "Its name", value: x.id, opens: me },
+            ...(more(r.folder)?.about ?? []).map((l) => ({ ...l, opens: me })),
             ...(more(r.folder)?.labels ?? []).map((l) => ({ ...l, opens: me })),
-            { label: "With no signed line", value: x.floor === "ask" ? "It asks about every case." : "It adds nothing.", opens: me },
-            { label: "The way out", value: x.wayOut ?? "None", opens: x.wayOut ? optionRef(r.folder, x.wayOut) : me },
-            { label: "Only asks", value: x.askOnly.length ? x.askOnly.join(", ") : "None", opens: me },
+            { label: "With no signed line", value: more(r.folder)?.asked ? "Nothing runs it, and your coding agent cannot ask it yet." : x.floor === "ask" ? "It asks about every case." : "It adds nothing.", opens: me },
+            ...(form === "sort" ? [{ label: "The way out", value: x.wayOut ?? "None", opens: x.wayOut ? optionRef(r.folder, x.wayOut) : me }] : []),
+            { label: `${many.replace(/^./, (c) => c.toUpperCase())} that only ask`, value: x.askOnly.length ? x.askOnly.join(", ") : "None", opens: me },
             { label: "Can be undone", value: yesNo(x.undo), opens: me },
             { label: "Reaches outside the app", value: yesNo(x.outsideEffect), opens: me },
             { label: "Drafted by", value: x.draftedBy, opens: me },
@@ -99,7 +110,8 @@ export function ruleViews(read: readonly ReadRule[], readAt: string, more: More 
       sections: [
         {
           rows: [
-            { label: "Its sentence", value: o.sentence, opens: me },
+            { label: typeOf(r.rule) === "flag" ? `What ${o.id} means` : "Its sentence", value: o.sentence, opens: me },
+            ...(typeOf(r.rule) === "rate" ? [{ label: "Its level", value: levelOf(r.rule, o.id), opens: me }] : []),
             { label: "In the rule", value: r.rule.question, opens: ruleRef(r) },
           ],
         },

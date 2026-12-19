@@ -116,7 +116,7 @@ test("an eve draft is a run of this page: the rule as eve wrote it, a draft unti
   const events: ProgressEvent[] = [];
   book.events(run!.id, (e) => events.push(e))();
   assert.equal(events[0]!.says, "eve drafted stale. It is in Rules, a draft, and nothing changes until the owner presses Convert.");
-  assert.equal((book.outputs(run!.id)[0]!.finish as { text: string }).text, "Is this issue stale?\nstale: It is stale.\nfresh: It is not.");
+  assert.equal((book.outputs(run!.id)[0]!.finish as { text: string }).text, "A Sort.\nIs this issue stale?\nstale: It is stale.\nfresh: It is not.");
 });
 
 test("a yes that becomes a pull request: its output names the pull request's address; a yes by commit names the commit", () => {

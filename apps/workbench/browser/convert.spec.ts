@@ -5,10 +5,12 @@ import { readFileSync } from "node:fs";
 
 import { expect, type Page, test } from "@playwright/test";
 
+import { newRule } from "./new-rule.ts";
+
 const ROOT = new URL("../../../", import.meta.url);
 const text = (path: string) => readFileSync(new URL(path, ROOT), "utf8");
 const owner = JSON.parse(text("config/owner.json")) as { github: string };
-const FILES: Record<string, string> = { "rules/lists.json": text("rules/lists.json"), "sheets/data/answers.json": `${JSON.stringify({ kind: "lines-answers", about: "Made up, for a check.", answers: [{ question: "made-up", shown: "0123456789ab", choice: "a", choiceText: "A", notes: "", answeredAt: "2026-12-09T10:00:00-06:00", via: "save" }] }, null, 2)}\n` };
+const FILES: Record<string, string> = { "rules/lists.json": text("rules/lists.json"), "rules/brief.json": text("rules/brief.json"), "sheets/data/answers.json": `${JSON.stringify({ kind: "lines-answers", about: "Made up, for a check.", answers: [{ question: "made-up", shown: "0123456789ab", choice: "a", choiceText: "A", notes: "", answeredAt: "2026-12-09T10:00:00-06:00", via: "save" }] }, null, 2)}\n` };
 // The four rules Lines began with, whatever Nate has converted since: a press of Nate's must never fail a check.
 for (const id of ["area", "has-proof", "priority", "type"]) for (const f of ["rule.json", "labels.json"]) FILES[`rules/${id}/${f}`] = text(`rules/${id}/${f}`);
 
@@ -44,15 +46,12 @@ const open = async (page: Page, files = FILES) => {
 const row = (page: Page, id: string) => page.locator(`[data-rule-row="${id}"]`);
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const write = async (page: Page, id = "stale") => {
-  await button(page, "New rule").click();
-  const labels = page.locator("[data-rule-labels]");
-  await labels.getByLabel("Project").selectOption("eve");
-  await labels.getByLabel("Workflow").selectOption("new-issues");
-  await labels.getByLabel("Rule type").selectOption("flag");
+  await newRule(page);
+  await page.locator("[data-rule-labels]").getByRole("combobox", { name: "Does", exact: true }).selectOption("mark");
   await page.locator("[data-rule-id]").fill(id);
   await page.locator("[data-rule-question]").fill("Pick whether this GitHub issue is stale.");
   for (const [k, [o, s]] of [["stale", "Nothing new in a year."], ["not-stale", "Something new."]].entries()) {
-    await page.locator(`[data-rule-option="${k}"]`).getByLabel("Id", { exact: true }).fill(o ?? "");
+    await page.locator(`[data-rule-option="${k}"]`).getByLabel("Name", { exact: true }).fill(o ?? "");
     await page.locator(`[data-rule-option="${k}"]`).getByLabel("Sentence").fill(s ?? "");
   }
 };
@@ -65,11 +64,11 @@ test("one press of Convert, and Rules shows the rule accepted and not committed 
   await button(page, "Convert").click();
   await expect(row(page, "stale")).toContainText("Accepted");
   await expect(row(page, "stale")).toContainText("Not committed yet");
-  await expect(page.locator('[data-rules-section="eve"] [data-rules-group="flag"]').locator('[data-rule-row="stale"]')).toBeVisible();
+  await expect(page.locator('[data-rules-section="eve"] [data-rules-group="mark"]').locator('[data-rule-row="stale"]')).toBeVisible();
   // In the folder: the rule, with no one who accepted it, its labels, and Nate's yes after the answers already there.
   const rule = await json(page, "rules/stale/rule.json");
   expect([rule["acceptedBy"], rule["acceptedAt"], rule["question"]]).toEqual([null, null, "Pick whether this GitHub issue is stale."]);
-  expect(await json(page, "rules/stale/labels.json")).toEqual({ kind: "lines-rule-labels", version: 1, project: "eve", workflow: "new-issues", type: "flag", tags: [] });
+  expect(await json(page, "rules/stale/labels.json")).toEqual({ kind: "lines-rule-labels", version: 1, project: "eve", workflow: "new-issues", type: "mark", tags: [] });
   const { answers } = await json(page, "sheets/data/answers.json");
   expect(answers.map((a: any) => [a.question, a.choice])).toEqual([["made-up", "a"], ["convert-stale", "accept"]]);
   // Its float says both too, and it is all still there after a reload, with no press.
@@ -179,7 +178,7 @@ test("a stranger's own folder, with rules/ and no sheet: Convert and Turn off ar
   await row(page, "stale").getByRole("button", { name: "Turn off" }).click();
   await page.waitForTimeout(600);
   await button(page, "Turn it off").click();
-  await expect(row(page, "stale")).toContainText(/\bOff\b/);
+  await expect(row(page, "stale").getByText("Off", { exact: true })).toBeVisible();
   expect((await json(page, "rules/yeses.json"))["yeses"].map((y: any) => [y.kind, y.rule, y.by])).toEqual([["accept", "stale", owner.github], ["off", "stale", owner.github]]);
   expect((await json(page, "rules/stale/rule.json"))["acceptedBy"]).toBe(owner.github);
   expect(await get(page, "sheets/data/answers.json").catch(() => "not there")).toBe("not there");
@@ -199,12 +198,14 @@ test("the drafts saved before are in Rules, and a ready one converts from its ro
   const rule = { kind: "lines-rule", version: 1, id: "stale-issues", question: "Pick whether it is stale.", options: [{ id: "stale", sentence: "Old." }, { id: "not-stale", sentence: "New." }], wayOut: null, floor: "ask", undo: true, outsideEffect: false, askOnly: [], draftedBy: "eve, a model, in the workbench", acceptedBy: null, acceptedAt: null };
   await page.addInitScript(([key, value]) => localStorage.setItem(key as string, value as string), [`wx.lines.rule-drafts.${owner.github}`, JSON.stringify([{ rule, savedAt: "2026-12-09T18:51:39Z" }])]);
   await open(page);
-  await expect(page.locator('[data-rules-section=""]').locator('[data-rule-row="stale-issues"]')).toContainText("Before it can be converted, it needs a project.");
+  await expect(page.locator('[data-rules-section=""]').locator('[data-rule-row="stale-issues"]')).toContainText("Before it can be converted, say where it runs.");
   await row(page, "stale-issues").getByRole("button", { name: "Keep writing" }).click();
   const labels = page.locator("[data-rule-labels]");
-  await labels.getByLabel("Project").selectOption("eve");
-  await labels.getByLabel("Workflow").selectOption("new-issues");
-  await labels.getByLabel("Rule type").selectOption("flag");
+  // Where it runs brings the Brief's own project and workflow with it.
+  await labels.getByLabel("Where it runs").selectOption("brief");
+  await expect(labels.getByLabel("Project")).toHaveValue("eve");
+  await expect(labels.getByLabel("Workflow")).toHaveValue("new-issues");
+  await labels.getByRole("combobox", { name: "Does", exact: true }).selectOption("mark");
   await button(page, "Back to Rules").first().click();
   await row(page, "stale-issues").getByRole("button", { name: "Convert" }).click();
   await expect(row(page, "stale-issues")).toContainText("Not committed yet");

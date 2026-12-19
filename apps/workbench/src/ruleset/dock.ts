@@ -10,6 +10,7 @@ import type { EveDrafts } from "../agent/eve-plug.ts";
 import { formOf } from "./drafts.ts";
 import { insightsOf } from "./insight.ts";
 import { noLabels, type RulesetItem } from "./ruleset.ts";
+import { TYPE_WORDS, typeOf } from "./types.ts";
 
 const ASKS_TO_ACCEPT = /^\s*(please\s+|can you\s+|could you\s+|would you\s+|now\s+)*(accept|convert|approve|sign)\b/i;
 
@@ -38,7 +39,7 @@ export const rulesThink = ({ eve, drafts, start, eveSays }: Given): Think => asy
   const rule = formOf(got.fields, EVE_DRAFTED_BY);
   const advice = eveSays ? got.advice : [];
   start(rule, advice);
-  const again = insightsOf(rule, noLabels()).filter((i) => i.rethink);
+  const again = insightsOf(rule, noLabels(), null).filter((i) => i.rethink);
   const lines = `${again.length ? ` Think about this first. ${again.map((i) => i.says).join(" ")}` : ""}${advice.length ? ` eve says: ${advice.join(" ")}` : ""}`;
-  return { says: `I drafted ${rule.id || "a rule"}. It is in Rules, a draft, and nothing changes until you press Convert.${lines}` };
+  return { says: `I drafted ${rule.id || "a rule"}, a ${TYPE_WORDS[typeOf(rule)]}. It is in Rules, a draft, and nothing changes until you press Convert.${lines}` };
 };

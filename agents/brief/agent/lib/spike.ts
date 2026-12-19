@@ -1,15 +1,21 @@
 // Spike only: a scripted decision model, its test line, and synthetic issues.
 // None of this runs unless LINES_DECISION_MODEL=mock. Remove with the spike route in step 3.
-import { questionFingerprint, type Job, type Line } from "@eve-lines/lane";
+import { questionFingerprint, type FlagLines, type Job, type Line } from "@eve-lines/lane";
 import type { Experimental_DecisionModel as DecisionModel } from "ai";
 
 export const MOCK_MODEL_ID = "mock/decision-1";
 
 /**
  * A test line, signed "test-fixture", and never by anyone. Only a spike uses one, and the one door lets nothing out of
- * a spike.
+ * a spike. A Flag's is by side, both signed.
  */
-export function spikeLine(job: Job, model: string): Line {
+export function spikeLine(job: Job, model: string): Line | FlagLines {
+  if (job.form !== "flag") return oneLine(job, model);
+  const side = (answer: "yes" | "no"): Line => ({ ...oneLine(job, model), answer });
+  return { job: job.id, model, zeroDataRetention: true, askedAs: "boolean", yes: side("yes"), no: side("no") };
+}
+
+function oneLine(job: Job, model: string): Line {
   return {
     job: job.id,
     model,
@@ -26,6 +32,7 @@ export function spikeLine(job: Job, model: string): Line {
       aboveCall: { cases: 400, right: 400 },
       aboveFile: { cases: 100, right: 100 },
       askedWith: [],
+      ...(job.form === undefined || job.form === "sort" ? {} : { askedAs: job.form === "flag" ? "boolean" : "score" }),
       report: "spike/run-proofs.mjs",
       measuredAt: "2026-12-07T00:00:00.000Z",
     },
@@ -41,6 +48,19 @@ export async function mockDecisionModel(): Promise<DecisionModel> {
     doDecide: async ({ state, questions }) => {
       const text = JSON.stringify(state).toLowerCase();
       const pick = questions.pick;
+      const answered = { usage: { inputTokens: 120, outputTokens: 0 }, warnings: [], response: { modelId: MOCK_MODEL_ID } };
+      // A yes or no: a sure yes on the docs, a sure no on a crash, a likely no on a theme, and unsure of anything else.
+      if (pick?.type === "boolean") {
+        const yes = text.includes("docs") ? 0.95 : text.includes("crash") ? 0.04 : text.includes("theme") ? 0.3 : 0.55;
+        return { answers: { pick: { type: "boolean", probability: yes } }, ...answered };
+      }
+      // A scale: surely the top level for a rewrite, likely the second for a theme, and unsure at the lowest for the rest.
+      if (pick?.type === "score") {
+        const last = pick.criteria.length - 1;
+        const [level, p] = text.includes("rewrite") ? [last, 0.9] : text.includes("theme") ? [1, 0.7] : [0, 0.41];
+        const each = pick.criteria.map((_, i) => (i === level ? p : (1 - p) / last));
+        return { answers: { pick: { type: "score", score: each.reduce((sum, q, i) => sum + q * i, 0), probabilities: Object.fromEntries(each.map((q, i) => [String(i), q])) } }, ...answered };
+      }
       const asked = pick?.type === "choice" ? Object.keys(pick.criteria) : [];
       // Any rule but a bug-or-enhancement one: its first option, unsure, so the spike shows its card with a short list.
       if (!["bug", "enhancement", "registry-request"].every((option) => asked.includes(option))) {

@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "lines": [
+    {
+      "rule": "is-bug",
+      "answer": "yes",
+      "model": "typesafe-ai/jev-1.16.0",
+      "file": 0.76,
+      "call": 0.5,
+      "zeroDataRetention": true,
+      "signedBy": "nkaustin83",
+      "signedAt": "2026-12-19T05:26:03.160Z",
+      "evidence": {
+        "model": "typesafe-ai/jev-1.16.0",
+        "questionFingerprint": "sha256:3055aadc6c16f51f56a45ecbe0241b6cb3e631140a14cb88b7b5346afa5c0f8f",
+        "cases": 543,
+        "rightRate": 0.9484,
+        "aboveCall": {
+          "cases": 543,
+          "right": 515
+        },
+        "aboveFile": {
+          "cases": 519,
+          "right": 503
+        },
+        "askedWith": [],
+        "askedAs": "boolean",
+        "report": "lines_races 871fde39-9d36-411a-84a2-3aba181ebafd",
+        "measuredAt": "2026-12-19T05:24:22.950Z"
+      }
+    },
+    {
+      "rule": "is-bug",
+      "answer": "no",
+      "model": "typesafe-ai/jev-1.16.0",
+      "file": 0.68,
+      "call": 0.5,
+      "zeroDataRetention": true,
+      "signedBy": "nkaustin83",
+      "signedAt": "2026-12-19T05:26:03.160Z",
+      "evidence": {
+        "model": "typesafe-ai/jev-1.16.0",
+        "questionFingerprint": "sha256:3055aadc6c16f51f56a45ecbe0241b6cb3e631140a14cb88b7b5346afa5c0f8f",
+        "cases": 207,
+        "rightRate": 0.9565,
+        "aboveCall": {
+          "cases": 207,
+          "right": 198
+        },
+        "aboveFile": {
+          "cases": 185,
+          "right": 182
+        },
+        "askedWith": [],
+        "askedAs": "boolean",
+        "report": "lines_races 871fde39-9d36-411a-84a2-3aba181ebafd",
+        "measuredAt": "2026-12-19T05:24:22.950Z"
+      }
+    }
+  ]
+}

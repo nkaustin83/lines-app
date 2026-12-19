@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { parseLines, parseRule, parseYeses, wordsFingerprint } from "@eve-lines/shapes";
 
-import { briefRuleIds, briefRulesSource, convert, GENERATED, giveYes, readRuleset, saveDraft, type Ask, type Files, type Given, type Result } from "../src/index.ts";
+import { askedRuleIds, briefRuleIds, briefRulesSource, convert, GENERATED, giveYes, readRuleset, saveDraft, type Ask, type Files, type Given, type Result } from "../src/index.ts";
 import { withChange } from "../src/files.ts";
 import { accepted, AT, files, given, json, labelsOf, lineOf, OWNER, ruleOf } from "./made-up.ts";
 
@@ -260,7 +260,7 @@ test("one press saves a rule and accepts it, in one change, in a copy with nothi
   assert.equal(r.message, `rules/size: accepted, by ${OWNER} at ${AT}`);
 });
 
-test("the Brief's list: its project and workflow, the order file, then what a rule does, then its id; and the code it writes runs", async () => {
+test("the one list: the Brief's rules first, by the order file, then what a rule does, then its id, then the rest, marked; and the code it writes runs", async () => {
   const at = files(
     { "a-1": accepted("a-1"), a1: accepted("a1"), zed: accepted("zed"), other: accepted("other"), elsewhere: accepted("elsewhere"), draft: ruleOf("draft") },
     {
@@ -272,8 +272,11 @@ test("the Brief's list: its project and workflow, the order file, then what a ru
   );
   assert.deepEqual(await briefRuleIds(at), ["zed", "a-1", "a1"]);
   const source = await briefRulesSource(at);
-  assert.match(source, /briefRuleFiles: readonly unknown\[\] = \[rule_zed, rule_a_1, rule_a1\]/, "a-1 and a1 do not collide");
-  assert.equal(new Set(source.match(/import (\w+)/g)).size, 3);
+  assert.match(source, /export const ruleFiles: readonly unknown\[\] = \[rule_zed, rule_a_1, rule_a1, rule_elsewhere, rule_other\]/, "a-1 and a1 do not collide, and the Brief's come first");
+  assert.match(source, /export const briefRules: readonly string\[\] = \["zed","a-1","a1"\]/);
+  assert.match(source, /"a1": "mark"/, "an old labels file's flag is mark");
+  assert.deepEqual(await askedRuleIds(at), ["elsewhere", "other"]);
+  assert.equal(new Set(source.match(/import (\w+)/g)).size, 5);
   // A yes given where there is no Brief writes no list of one.
   const { [GENERATED]: _g, ...noBrief } = at;
   const r = await giveYes(noBrief, { kind: "off", rule: "zed" }, given());
@@ -281,7 +284,7 @@ test("the Brief's list: its project and workflow, the order file, then what a ru
   assert.deepEqual(Object.keys(r.files), ["rules/yeses.json"]);
   // A yes that leaves the list as it was leaves the file out, whatever its line ends.
   const fresh = { ...at, [GENERATED]: source.replaceAll("\n", "\r\n") };
-  const same = await giveYes(fresh, { kind: "off", rule: "other" }, given());
+  const same = await giveYes(fresh, { kind: "delete", rule: "draft", words: await words(ruleOf("draft")) }, given());
   assert.ok(same.ok);
-  assert.deepEqual(Object.keys(same.files), ["rules/yeses.json"]);
+  assert.deepEqual(Object.keys(same.files).sort(), ["rules/draft/labels.json", "rules/draft/rule.json", "rules/yeses.json"]);
 });

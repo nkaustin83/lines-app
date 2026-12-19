@@ -19,6 +19,13 @@
             "type": "string",
             "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
           },
+          "answer": {
+            "type": "string",
+            "enum": [
+              "yes",
+              "no"
+            ]
+          },
           "model": {
             "type": "string",
             "pattern": "^[a-z0-9-]+\\/[a-z0-9.-]+$"
@@ -130,6 +137,14 @@
                   "type": "string",
                   "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
                 }
+              },
+              "askedAs": {
+                "type": "string",
+                "enum": [
+                  "choice",
+                  "boolean",
+                  "score"
+                ]
               },
               "report": {
                 "type": "string",

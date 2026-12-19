@@ -150,7 +150,7 @@ test.beforeEach(async () => {
   models = [{ id: "made-up/swift-1", usdPerInputToken: 1e-7, usdPerCall: 0, zeroDataRetention: "all" }];
   // Each check signs in afresh, as hosted.spec.ts's do: the sign-in limit starts again for each, so ten checks never meet it.
   for (const t of ["lines_races", "lines_rate_limit"]) await made.db.query(`delete from "${t}"`);
-  const files: Record<string, string> = { "rules/lists.json": text("rules/lists.json"), "config/owner.json": text("config/owner.json") };
+  const files: Record<string, string> = { "rules/lists.json": text("rules/lists.json"), "rules/brief.json": text("rules/brief.json"), "config/owner.json": text("config/owner.json") };
   for (const id of ["area", "has-proof", "priority", "type"]) for (const f of ["rule.json", "labels.json"]) files[`rules/${id}/${f}`] = text(`rules/${id}/${f}`);
   Object.assign(files, await yesesFor(...["area", "has-proof", "priority", "type"].map((id) => text(`rules/${id}/rule.json`))));
   gitHub = standInGitHub(files, { token: TOKEN, owner, repo: "lines" });

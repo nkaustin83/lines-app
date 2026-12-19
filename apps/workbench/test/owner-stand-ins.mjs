@@ -4,12 +4,13 @@
 // with a made-up model: it has a price, as a race needs, and nothing is spent, since nothing reaches the Gateway. No key is real, and nothing here is reached by a deployed app: no file of it is loaded
 // there. Each answer is written down in OWNER_STAND_IN's folder, for the proof to read.
 import { generateKeyPairSync } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const { standInGitHub } = await import(new URL("../../../packages/rules/test/stand-in-github.ts", import.meta.url).href);
+const { withPulls } = await import(new URL("./stand-in-pulls.ts", import.meta.url).href);
 
-/** { dir, person: { login, id } | null, rulesRepo, issuesRepo, model, options } */
+/** { dir, person: { login, id } | null, rulesRepo, issuesRepo, model, options, levels } */
 const how = JSON.parse(process.env.OWNER_STAND_IN ?? "{}");
 const note = (file, value) => appendFileSync(join(how.dir, file), `${JSON.stringify(value)}\n`);
 const json = (body, status = 200) => Response.json(body, { status });
@@ -22,6 +23,9 @@ const KEY = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.expor
 const kept = join(how.dir, "repo.json");
 const [owner, repo] = how.rulesRepo.split("/");
 const gh = standInGitHub(JSON.parse(readFileSync(existsSync(kept) ? kept : join(how.dir, "seed.json"), "utf8")).files, { token: INSTALLATION, owner, repo });
+// Its pull requests, listed, and merged as the owner would on GitHub's own page: the proof writes the number of one to merge.
+const pulls = withPulls(gh, { token: INSTALLATION, owner, repo });
+const toMerge = join(how.dir, "merge.txt");
 let known = gh.messages().length;
 let before = gh.files();
 /** Each new commit, with the files it changed, and the repo as it is now. */
@@ -37,8 +41,16 @@ const keep = () => {
   writeFileSync(kept, JSON.stringify({ files: now }));
 };
 
-// The closed issues a race measures on: each one labeled with one of the rule's options, and saying which in its title.
-const issues = how.options.flatMap((option, k) => Array.from({ length: 30 }, (_, n) => ({ number: 1 + k * 30 + n, title: `Made-up issue ${n + 1}, a ${option}`, body: `It reads as [${option}].`, state: "closed", labels: [{ name: option }] })));
+// The closed issues a race measures on: each one labeled with one of the rule's options, yes or no for the walk's Flag, and a level for its
+// Rate, and saying each in its words. A line where a Flag takes an answer by itself rests on 100 cases answered that way, so there are 120 of each.
+const PER = 80;
+const issues = how.options.flatMap((option, k) =>
+  Array.from({ length: PER }, (_, n) => {
+    const at = k * PER + n;
+    const [answer, level] = [at % 2 ? "no" : "yes", how.levels[at % how.levels.length]];
+    return { number: 1 + at, title: `Made-up issue ${at + 1}, a ${option}`, body: `It reads as [${option}]. Asked yes or no: [[${answer}]]. Its level: [[${level}]].`, state: "closed", labels: [{ name: option }, { name: answer }, { name: level }] };
+  }),
+);
 
 const real = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
@@ -83,7 +95,13 @@ globalThis.fetch = async (input, init) => {
       if (token !== INSTALLATION && token !== PERSON) return json({ message: "Bad credentials" }, 401);
       const headers = new Headers(request.headers);
       headers.set("authorization", `Bearer ${INSTALLATION}`);
-      const answered = await gh.send(new Request(request, { headers }));
+      if (existsSync(toMerge)) {
+        const n = Number(readFileSync(toMerge, "utf8"));
+        rmSync(toMerge);
+        await pulls.merge(n);
+        keep();
+      }
+      const answered = await pulls.send(new Request(request, { headers }));
       if (request.method !== "GET") keep();
       return answered;
     }
@@ -93,11 +111,20 @@ globalThis.fetch = async (input, init) => {
     note("gateway.jsonl", `${request.method} ${path}`);
     if (path === "/v1/models") return json({ data: [{ id: how.model, type: "evaluation", pricing: { input: "0.0000001", request: "0" }, zdr: "all" }] });
     if (path.endsWith("/decision-model")) {
-      // The made-up model reads which option the issue names, and is sure of it.
+      // The made-up model reads what the issue names, and is sure of it, each type of rule asked its own way: a Flag how likely yes is, a Rate how
+      // likely each level is, and a Sort which option.
       const asked = JSON.stringify(await request.json());
+      const told = (pick) => json({ answers: { pick }, model: how.model, usage: { inputTokens: 100, outputTokens: 1 }, providerMetadata: { gateway: { cost: "0" } } });
+      if (/"type":"boolean"/.test(asked)) return told({ type: "boolean", probability: asked.includes("[[yes]]") ? 0.97 : 0.03 });
+      if (/"type":"score"/.test(asked)) {
+        const at = Math.max(0, how.levels.findIndex((l) => asked.includes(`[[${l}]]`)));
+        const likely = how.levels.map((_, i) => (i === at ? 0.96 : 0.04 / (how.levels.length - 1)));
+        // Its place is where its own likelihoods put it: the AI SDK refuses an answer whose two do not agree.
+        return told({ type: "score", score: likely.reduce((sum, p, i) => sum + i * p, 0), probabilities: Object.fromEntries(likely.map((p, i) => [i, p])) });
+      }
       const choice = how.options.find((o) => asked.includes(`[${o}]`)) ?? how.options[0];
       const probabilities = Object.fromEntries(how.options.map((o) => [o, o === choice ? 0.97 : 0.03 / (how.options.length - 1)]));
-      return json({ answers: { pick: { type: "choice", choice, probabilities } }, model: how.model, usage: { inputTokens: 100, outputTokens: 1 }, providerMetadata: { gateway: { cost: "0" } } });
+      return told({ type: "choice", choice, probabilities });
     }
     return json({ error: { message: "not in the stand-in" } }, 404);
   }

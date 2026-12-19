@@ -12,7 +12,7 @@ import { wordsFingerprint } from "@eve-lines/shapes";
 import { type StandIn, standInGitHub } from "../../../packages/rules/test/stand-in-github.ts";
 import { hostedRoutes } from "./hosted.ts";
 import { poolOver, TOKEN } from "./made-up-auth.mjs";
-import { capOf, LABELS, leftOf, RACE, type RaceKit } from "./race.ts";
+import { atMostEvery, capOf, LABELS, leftOf, RACE, type RaceKit } from "./race.ts";
 import type { Auth, Env } from "./sign-in.ts";
 
 // The engine's own code, checked by its own type check, which is not this one's.
@@ -492,6 +492,50 @@ test("a race keeps its progress on its row as calls come back, numbers only, and
   assert.ok(!JSON.stringify(p).includes(SECRET_WORDS) && !JSON.stringify(p).includes("ana/shop#"));
 });
 
+/** A clock of its own, and timers on it. With `drift`, time moves a little between any two reads; with `early`, a timer fires before its time. */
+function madeUpClock({ drift = 0, early = 0 } = {}) {
+  let t = 1_000;
+  const timers: { at: number; f: () => void }[] = [];
+  const run = (to: number) => {
+    for (let next = timers.sort((a, b) => a.at - b.at)[0]; next && next.at <= to; next = timers.sort((a, b) => a.at - b.at)[0]) {
+      timers.splice(timers.indexOf(next), 1);
+      t = Math.max(t, next.at);
+      next.f();
+    }
+    t = Math.max(t, to);
+  };
+  return {
+    now: () => (t += drift) - drift,
+    later: (f: () => void, wait: number) => {
+      const timer = { at: t + (wait > early ? wait - early : wait), f };
+      timers.push(timer);
+      return () => void (timers.includes(timer) && timers.splice(timers.indexOf(timer), 1));
+    },
+    run,
+    waiting: () => timers.length,
+  };
+}
+
+test("a write comes at once, then as soon as 250 ms has passed and never sooner, whatever the clock and the timers do", () => {
+  for (const how of [{}, { drift: 1 }, { early: 1 }, { drift: 1, early: 2 }]) {
+    const clock = madeUpClock(how);
+    const at: number[] = [];
+    const { soon, stop } = atMostEvery(250, (t) => at.push(t), clock);
+    // A call back every 10 ms, for two seconds.
+    for (let t = 1_000; t <= 3_000; t += 10) {
+      clock.run(t);
+      soon();
+    }
+    const gaps = at.slice(1).map((t, i) => t - at[i]!);
+    assert.equal(at[0], 1_000, "the first at once");
+    assert.ok(gaps.every((g) => g >= 250), `${JSON.stringify(how)}: ${gaps}`);
+    assert.ok(gaps.every((g) => g <= 260), `as soon as it may, ${JSON.stringify(how)}: ${gaps}`);
+    assert.ok(at.length >= 7, `${JSON.stringify(how)}: ${at.length} writes`);
+    stop();
+    assert.equal(clock.waiting(), 0);
+  }
+});
+
 // Nate's "now" order of Dec 17, part 3: "the server writes progress as calls come back, at most every 250 ms".
 test("progress is written as calls come back, the first at once, then at most every 250 ms, each numbered and timed", async () => {
   const writes: { seq: number; at: number; back: number; last: boolean }[] = [];
@@ -503,27 +547,31 @@ test("progress is written as calls come back, the first at once, then at most ev
       return pool.query(sql, values);
     },
   };
-  const started = Date.now();
-  // 200 calls back over about 1.2 s, steadily.
+  // 200 calls back over 1.2 s, steadily, by the clock: the nth is back no sooner than 6n ms after the first was asked. Waits added up do not
+  // hold it, since a short one takes 6 ms or 16 by what else this machine runs, and then the race was over before a third write.
+  let [began, nth] = [0, 0];
   const { ask } = setUp({
     ask: async (...a: any[]) => {
-      await new Promise((r) => setTimeout(r, 6 + Math.random() * 6));
+      began ||= Date.now();
+      const due = began + ++nth * 6;
+      do await new Promise((r) => setTimeout(r, Math.max(1, due - Date.now())));
+      while (Date.now() < due);
       return mockAsk!(...a).then((r: object) => ({ ...r, costUsd: 0.00002 }));
     },
     kit: { pool: () => spy as never },
   });
   const done = await race(ask);
   assert.equal(done.status, 200);
-  const ran = Date.now() - started;
   // Numbered from 0 with no gap, so the Work pane can read them as one run's events.
   assert.deepEqual(writes.map((w) => w.seq), writes.map((_, i) => i));
   assert.deepEqual([writes[0]!.back, writes.at(-1)!.last, writes.at(-1)!.back], [0, true, 200]);
   // Each names when the first was written, at the grid.
   assert.ok(writes.every((w) => (w as { from?: number }).from === writes[0]!.at));
-  // While it runs, never two writes closer than 250 ms; and about one for each 250 ms the race ran.
+  // While it runs, never two writes closer than 250 ms. That one always comes as soon as it may is held by the test above, on a clock of
+  // its own: here the machine may be busy, and a busy machine writes late.
   const going = writes.filter((w) => !w.last);
   for (const [i, w] of going.entries()) if (i > 0) assert.ok(w.at - going[i - 1]!.at >= 250, `writes ${i - 1} and ${i} were ${w.at - going[i - 1]!.at} ms apart`);
-  assert.ok(going.length >= Math.floor(ran / 250) - 1, `${going.length} writes in ${ran} ms`);
+  assert.ok(going.length > 2, `${going.length} writes while it ran`);
   assert.ok(going.every((w, i) => i === 0 || w.back >= going[i - 1]!.back));
   assert.equal(done.body.progress.seq, writes.length - 1);
 });

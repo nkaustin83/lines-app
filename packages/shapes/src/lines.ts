@@ -5,10 +5,15 @@
 // A frozen shape changes only by the engine lane, in one commit, with one line in that commit that says what
 // changed and which lane follows. The test holds it: frozen/lines.schema.json must equal this schema.
 //
+// Changed Dec 18, 2026, by Nate's order of that day, Phase H: a line's optional `answer`, the side of a Flag it is for, and
+// its evidence's optional `askedAs`, how the model was asked. A line without them reads as it did. The runs and workbench
+// lanes follow.
+//
 // lines.json is an export file, so it says rule, never job. Inside the lane a line's rule is its job, and the lane's
 // parseLinesFile is the one place a line from this file becomes one.
 import { z } from "zod";
 
+import type { Form } from "./rule.ts";
 import { signer } from "./signer.ts";
 
 /** Lowercase words joined by dashes: a rule's id. */
@@ -22,7 +27,18 @@ export const AboveLineSchema = z
   .strict()
   .refine((a) => a.right <= a.cases, { message: "More right than cases." });
 
-/** What a line was measured on. Nate reads it before he signs. */
+/**
+ * How a model is asked a rule. choice: pick one option, as every Sort is. boolean: how likely yes is, a Flag's own way.
+ * score: how likely each level is, a Rate's own way. A Flag or a Rate is asked as a choice of a model that does not answer
+ * its own way.
+ */
+export const ASKED_AS = ["choice", "boolean", "score"] as const;
+export type AskedAs = (typeof ASKED_AS)[number];
+
+/** The ways each type of rule may be asked, its own way first. A choice is what a model that has not that way is asked. */
+export const WAYS: Readonly<Record<Form, readonly AskedAs[]>> = { sort: ["choice"], flag: ["boolean", "choice"], rate: ["score", "choice"] };
+
+/** What a line was measured on. Nate reads it before he signs. For one side of a Flag, only the cases it answered that way. */
 export const EvidenceSchema = z
   .object({
     /** The model measured. It must be the line's model. */
@@ -39,6 +55,8 @@ export const EvidenceSchema = z
     askedWith: z
       .array(slug)
       .refine((ids) => new Set(ids).size === ids.length, { message: "A rule is named twice in the way it was asked." }),
+    /** How the model was asked. Absent means as a choice. A line opens only for a rule asked the same way. */
+    askedAs: z.enum(ASKED_AS).optional(),
     /** Where the report is. */
     report: z.string().min(1),
     measuredAt: z.iso.datetime(),
@@ -49,6 +67,8 @@ export const EvidenceSchema = z
 export const LineSchema = z
   .object({
     rule: slug,
+    /** The side of a Flag this line is for. A Flag has a line for each side the owner signed. A Sort and a Rate have none. */
+    answer: z.enum(["yes", "no"]).optional(),
     model: modelId,
     /** At or above: sure, and a rule that can file files. Null where the rule has no file line. */
     file: share.nullable(),
@@ -69,6 +89,9 @@ export const LineSchema = z
   })
   .refine((line) => line.zeroDataRetention || line.exemptionSignedBy !== undefined, {
     message: "Zero retention is off, so the line needs a signed exemption.",
+  })
+  .refine((line) => line.evidence.askedAs !== (line.answer === undefined ? "boolean" : "score"), {
+    message: "A yes or no is asked of a Flag, whose line says which side it is for, and a scale only of a Rate.",
   })
   .refine((line) => (line.file === null) === (line.evidence.aboveFile === null), {
     message: "A file line needs its cases above the line, and only a file line has them.",

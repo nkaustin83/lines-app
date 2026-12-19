@@ -16,7 +16,7 @@ import { advance, CATCH_UP_MS, countOf, type Motion, onRead, placeOf } from "./r
  * A race as it goes, as the server keeps it on the race's row. `seq` numbers each write from 0, `at` is when it was written, and
  * `from` when the first was, at the grid: by the server's clock, in ms. A row written before they were kept has none of the three.
  */
-export type RaceProgress = { calls: number; back: number; spentUsd: number; capUsd: number; seq?: number; at?: number; from?: number; /** Each model the plan left out, and why. */ left?: readonly { id: string; why: string }[]; models: readonly { id: string; calls: number; back: number; right: number; failed: number; spentUsd: number; dropped: boolean }[] };
+export type RaceProgress = { calls: number; back: number; spentUsd: number; capUsd: number; seq?: number; at?: number; from?: number; /** Each model the plan left out, and why. */ left?: readonly { id: string; why: string }[]; /** How another rule's answers were read as this one's, where they were. */ read?: Readonly<Record<string, string>>; models: readonly { id: string; calls: number; back: number; right: number; failed: number; spentUsd: number; dropped: boolean }[] };
 
 /** The race surface's own motion, and its stillness when a person asks for less. */
 export const RACE_CSS = `

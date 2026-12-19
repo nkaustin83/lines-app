@@ -218,7 +218,7 @@ test("the workbench reaches the one repo its rules are in, and reads the Brief's
   const api = "https://api.github.com";
   const repo = `${api}/repos/made-up/rules`;
   const read = [["GET", `${api}/repos/made-up/sandbox`], ["GET", `${api}/repos/made-up/sandbox/issues?state=closed&per_page=100&page=2`]] as const;
-  const rules = [["GET", `${repo}/git/ref/heads/main`], ["GET", `${repo}/git/commits/${sha}`], ["GET", `${repo}/git/trees/${sha}?recursive=1`], ["GET", `${repo}/git/blobs/${sha}`], ["POST", `${repo}/git/trees`], ["POST", `${repo}/git/commits`], ["PATCH", `${repo}/git/refs/heads/main`], ["POST", `${repo}/git/refs`], ["POST", `${repo}/pulls`], ["GET", `${repo}/installation`], ["POST", `${api}/app/installations/123456/access_tokens`]] as const;
+  const rules = [["GET", `${repo}/git/ref/heads/main`], ["GET", `${repo}/git/commits/${sha}`], ["GET", `${repo}/git/trees/${sha}?recursive=1`], ["GET", `${repo}/git/blobs/${sha}`], ["POST", `${repo}/git/trees`], ["POST", `${repo}/git/commits`], ["PATCH", `${repo}/git/refs/heads/main`], ["POST", `${repo}/git/refs`], ["POST", `${repo}/pulls`], ["GET", `${repo}/pulls?state=open&per_page=100`], ["GET", `${repo}/installation`], ["POST", `${api}/app/installations/123456/access_tokens`]] as const;
   for (const [method, url] of [...read, ...rules]) {
     assert.equal(await ask(method, url), true, `${method} ${url}`);
     for (const VERCEL_ENV of ["preview", undefined]) assert.equal(await ask(method, url, { env: { VERCEL_ENV } }), false, `${VERCEL_ENV} ${url}`);
@@ -247,6 +247,12 @@ test("the workbench reaches the one repo its rules are in, and reads the Brief's
   for (const [method, url] of read) assert.equal(await ask(method, url, { issues: null }), false, "no issues to read");
   assert.equal(await ask("GET", `${api}/repos/null`, { issues: null }), false, "nor a repo by the name of none");
   for (const method of ["POST", "PATCH", "DELETE"]) for (const [, url] of read) assert.equal(await ask(method, url), false, `${method} ${url}`);
+  // The open pull requests are read by that one question: no other query, no one pull request, no merge, and no other repo's.
+  for (const [method, url] of [
+    ...["", "?state=closed&per_page=100", "?state=all&per_page=100", "?state=open", "?per_page=100", "?per_page=100&state=open", "?state=open&per_page=100&page=2", "?state=open&per_page=100&head=made-up:x", "?state=open&per_page=1000", "/1", "/1/files", "/comments"].map((more) => ["GET", `${repo}/pulls${more}`] as const),
+    ["POST", `${repo}/pulls?state=open&per_page=100`], ["PATCH", `${repo}/pulls/1`], ["PUT", `${repo}/pulls/1/merge`], ["DELETE", `${repo}/pulls?state=open&per_page=100`],
+    ...["made-up/sandbox", "made-up/other", "made-up/rules-2"].map((name) => ["GET", `${api}/repos/${name}/pulls?state=open&per_page=100`] as const),
+  ] as const) assert.equal(await ask(method, url), false, `${method} ${url}`);
   for (const [method, url] of [["GET", `${api}/repos/made-up/other/git/ref/heads/main`], ["GET", `${api}/repos/made-up/rules-2/git/ref/heads/main`], ["PATCH", `${repo}/git/refs/heads/other`], ["DELETE", `${repo}/git/refs/heads/main`], ["DELETE", repo], ["PUT", `${repo}/contents/x`], ["GET", `${repo}/../other/git/ref/heads/main`], ["GET", `${api}/user`], ["POST", "https://github.com/login/oauth/access_token"], ["POST", `${api}/repos/made-up/sandbox/issues`], ["GET", `${api}/repos/made-up/sandbox-2`], ["GET", `${api}/repos/made-up/sandbox/issues?state=open&per_page=100&page=2`], ["GET", `${api}/repos/null`], ["POST", `${repo}/actions/workflows/1/dispatches`], ["GET", "https://api.github.com.evil.example/user"], ["GET", "http://api.github.com/user"],
     // The App's two calls, and their neighbours: another repo's installation, the token by GET, a number that is not one, the
     // installation itself, every installation, another host, a query, and the App's other doors.
@@ -254,6 +260,113 @@ test("the workbench reaches the one repo its rules are in, and reads the Brief's
     ["GET", `${api}/app/installations/123456/access_tokens`], ["PUT", `${api}/app/installations/123456/access_tokens`], ["POST", `${api}/app/installations/abc/access_tokens`], ["POST", `${api}/app/installations/123456`], ["DELETE", `${api}/app/installations/123456`],
     ["POST", `${api}/app/installations/123456/access_tokens/extra`], ["POST", `${api}/app/installations/123456/access_tokens?repositories=other`], ["POST", "https://api.github.com.evil.example/app/installations/123456/access_tokens"], ["POST", "http://api.github.com/app/installations/123456/access_tokens"],
     ["GET", `${api}/app`], ["POST", `${api}/installation/token`]] as const) assert.equal(await ask(method, url), false, `${method} ${url}`);
+});
+
+test("the door lets one question of GitHub's GraphQL through: the words of the cases repo's issues, by number, with the person's sign-in", async () => {
+  const PLACE = { owner: "made-up", repo: "rules", branch: "main" };
+  const CASES = "made-up/cases";
+  type Sent = { url: string; method: string; auth: string | null; body: string };
+  const through = async (input: string | Request, init?: RequestInit, more: { issues?: string | null; env?: Env; place?: typeof PLACE | null } = {}): Promise<Sent | null> => {
+    const sent: Sent[] = [];
+    const send = (async (url: RequestInfo | URL, how?: RequestInit) => {
+      const request = new Request(url, how);
+      sent.push({ url: request.url, method: request.method, auth: request.headers.get("authorization"), body: await request.text() });
+      return Response.json({ data: { repository: { isPrivate: false, i12: { number: 12, title: "Made-up title", body: "Made-up body" } } } });
+    }) as typeof fetch;
+    const door = rulesFetch(() => (more.place === undefined ? PLACE : more.place), () => (more.issues === undefined ? CASES : more.issues), () => more.env ?? PRODUCTION, send);
+    try {
+      await door(input, init);
+    } catch (error) {
+      assert.ok(error instanceof OutsideRefusedError, String(error));
+      assert.deepEqual(sent, [], "a refused call still went out");
+      return null;
+    }
+    return sent[0]!;
+  };
+
+  // The real reader, through the door: what it asks is what the door knows, for one issue, and for 250, a hundred at a time.
+  const { issuesByNumber } = await import("@eve-lines/race");
+  const bodies: string[] = [];
+  const real = rulesFetch(() => PLACE, () => CASES, () => PRODUCTION, (async (_: unknown, how?: RequestInit) => {
+    bodies.push(String(how!.body));
+    const asked = [...String(how!.body).matchAll(/number: (\d+)/g)].map((m) => Number(m[1]));
+    return Response.json({ data: { repository: { isPrivate: false, ...Object.fromEntries(asked.map((n) => [`i${n}`, { number: n, title: "Made-up title", body: null }])) } } });
+  }) as typeof fetch);
+  const { from, words } = await issuesByNumber([`${CASES}#12`], { token: "theirs", send: real });
+  assert.deepEqual([from, [...words]], ["public", [[`${CASES}#12`, { title: "Made-up title", body: "" }]]]);
+  await issuesByNumber(Array.from({ length: 250 }, (_, i) => `${CASES}#${i + 1}`), { token: "theirs", send: real });
+  assert.equal(bodies.length, 4);
+  // Where GitHub refuses that question, the reader reads the closed list instead, by the GETs the door already knew.
+  const gets: string[] = [];
+  const refusing = rulesFetch(() => PLACE, () => CASES, () => PRODUCTION, (async (to: string, how?: RequestInit) => {
+    if (how?.method === "POST") return new Response("", { status: 403 });
+    gets.push(String(to));
+    return Response.json(String(to).endsWith(CASES) ? { private: false } : String(to).endsWith("page=1") ? [{ number: 12, title: "Made-up title", body: null, labels: [] }] : []);
+  }) as unknown as typeof fetch);
+  assert.deepEqual([...(await issuesByNumber([`${CASES}#12`], { token: "theirs", send: refusing })).words], [[`${CASES}#12`, { title: "Made-up title", body: "" }]]);
+  assert.equal(gets[0], `https://api.github.com/repos/${CASES}`);
+  assert.ok(gets.length > 1 && gets.slice(1).every((to, i) => to === `https://api.github.com/repos/${CASES}/issues?state=closed&per_page=100&page=${i + 1}`), gets.join());
+  // One GitHub never answers is stopped when the reader gives up on it, and the list is read all the same.
+  let stopped = false;
+  const hanging = rulesFetch(() => PLACE, () => CASES, () => PRODUCTION, ((to: string, how?: RequestInit) =>
+    how?.method === "POST"
+      ? new Promise((_, no) => how.signal?.addEventListener("abort", () => ((stopped = true), no(new Error("stopped")))))
+      : Promise.resolve(Response.json(String(to).endsWith(CASES) ? { private: false } : String(to).endsWith("page=1") ? [{ number: 12, title: "Made-up title", body: null, labels: [] }] : []))) as unknown as typeof fetch);
+  assert.equal((await issuesByNumber([`${CASES}#12`], { token: "theirs", send: hanging }, { question: 20 })).words.size, 1);
+  assert.equal(stopped, true, "the door passes the stop on");
+  const good = JSON.parse(bodies[0]!) as { query: string; variables: { owner: string; name: string } };
+
+  const url = "https://api.github.com/graphql";
+  const ask = (body: unknown, more: { method?: string; url?: string; auth?: string | null } = {}) =>
+    [more.url ?? url, { method: more.method ?? "POST", headers: { "content-type": "application/json", ...(more.auth === null ? {} : { authorization: more.auth ?? "Bearer theirs" }) }, body: typeof body === "string" ? body : JSON.stringify(body) }] as const;
+  const got = await through(...ask(good));
+  assert.deepEqual([got?.url, got?.method, got?.auth, JSON.parse(got!.body)], [url, "POST", "Bearer theirs", good], "as it was asked, with their own sign-in");
+  assert.ok(await through(new Request(...ask(good))), "and as a Request of its own");
+
+  const { query, variables } = good;
+  const refused: Record<string, readonly [string, RequestInit]> = {
+    "a mutation": ask({ query: 'mutation { addComment(input: {subjectId: "x", body: "y"}) { clientMutationId } }', variables }),
+    "a mutation after the question": ask({ query: `${query} mutation M { deleteIssue(input: {issueId: "x"}) { clientMutationId } }`, variables }),
+    "another field of an issue": ask({ query: query.replace("title body", "title body author { login }"), variables }),
+    "another field of the repo": ask({ query: query.replace("isPrivate", "isPrivate viewerPermission"), variables }),
+    "another question": ask({ query: "query { viewer { login email } }", variables }),
+    "the question with a comment in it": ask({ query: `${query} # more`, variables }),
+    "a number under another's name": ask({ query: query.replace("i12:", "i13:"), variables }),
+    "no issue at all": ask({ query: query.replace(/i12:.*?\} /, ""), variables }),
+    "more than a hundred": ask({ query: query.replace(/i12: .*?body \}/, Array.from({ length: 101 }, (_, i) => `i${i + 1}: issue(number: ${i + 1}) { number title body }`).join(" ")), variables }),
+    "a renamed repo followed": ask({ query: query.replace("followRenames: false", "followRenames: true"), variables }),
+    "another repo": ask({ query, variables: { owner: "made-up", name: "other" } }),
+    "another owner": ask({ query, variables: { owner: "someone", name: "cases" } }),
+    "the rules repo": ask({ query, variables: { owner: "made-up", name: "rules" } }),
+    "a variable more": ask({ query, variables: { ...variables, also: "x" } }),
+    "a name for the operation": ask({ query, variables, operationName: "M" }),
+    "a list of questions": ask([good, good]),
+    "not JSON": ask("query"),
+    "no sign-in": ask(good, { auth: null }),
+    "a sign-in that is no one's": ask(good, { auth: "Bearer " }),
+    "a PUT": ask(good, { method: "PUT" }),
+    "a query on its address": ask(good, { url: `${url}?x=1` }),
+    "another host": ask(good, { url: "https://api.github.com.evil.example/graphql" }),
+    "plain http": ask(good, { url: "http://api.github.com/graphql" }),
+  };
+  for (const [what, [to, how]] of Object.entries(refused)) for (const place of [PLACE, null]) assert.equal(await through(to, how, { place }), null, what);
+  // A body that says one thing twice: what goes out is what was checked, never the text as it came.
+  const twice = bodies[0]!.replace('"variables":', '"variables":{"owner":"someone","name":"else"},"variables":');
+  assert.deepEqual(JSON.parse((await through(...ask(twice)))!.body), good);
+  assert.doesNotMatch((await through(...ask(twice)))!.body, /someone/);
+  // No cases repo set, and anywhere but production: nothing.
+  assert.equal(await through(...ask(good), { issues: null }), null);
+  for (const env of [{ ...PRODUCTION, VERCEL_ENV: "preview" }, { ...PRODUCTION, VERCEL_ENV: undefined }, { ...PRODUCTION, LINES_SPIKE: "1" }]) assert.equal(await through(...ask(good), { env }), null);
+  // The Brief's own way to GitHub never asks it.
+  await assert.rejects(callGitHub("POST", "/graphql", good, { ...PRODUCTION, GITHUB_SANDBOX_TOKEN: "made-up" }, (async () => assert.fail("it went out")) as unknown as typeof fetch), OutsideRefusedError);
+});
+
+test("what the workbench is handed for Phase H: each by its name, GitHub by the door, and the rules this build holds as the list has them", () => {
+  const text = readFileSync(new URL("channels/lines.ts", AGENT), "utf8");
+  for (const name of ["casesOfRace", "raceCases", "linesToSign", "lineToSign", "missedYesesOf"]) assert.match(text, new RegExp(`const kit = \\{[\\s\\S]*\\b${name}\\b[\\s\\S]*\\n\\};`), name);
+  assert.match(text, /\n  running: \(\) => \(\{ ruleFiles, briefRules, briefLines \}\),\n/);
+  assert.match(text, /import \{ briefLines, briefRules, ruleFiles, rulesOwner \} from "\.\.\/lib\/brief-rules\.generated\.ts";/);
+  assert.match(text, /const rules = \{ buildHolds, convert, giveYes, ownerChange, saveDraft, /);
 });
 
 test("nothing in the agent goes around the door", () => {
@@ -279,7 +392,7 @@ test("nothing in the agent goes around the door", () => {
       const made = readFileSync(new URL("lib/sign-in.ts", AGENT), "utf8");
       assert.match(made, /^export const door = rulesFetch\(/m);
       assert.match(made, /^export const outside = \{ env, auth, send: door \};$/m);
-      for (const name of ["githubRepo", "race\\.closedIssues"]) for (const call of text.matchAll(new RegExp(`(?<!typeof )\\b${name}\\([^)]*`, "g"))) assert.match(call[0], /send: door/, `${file} calls GitHub around the door`);
+      for (const name of ["githubRepo", "race\\.closedIssues", "race\\.issuesByNumber"]) for (const call of text.matchAll(new RegExp(`(?<!typeof )\\b${name}\\([^)]*`, "g"))) assert.match(call[0], /send: door/, `${file} calls GitHub around the door`);
       assert.match(text, /\bask: whyNotReal\(process\.env\) === null \? race\.gatewayAsk\(\) : null,/, `${file} lets a race call a model somewhere else`);
       assert.equal([...text.matchAll(/gatewayAsk/g)].length, 1, file);
     }

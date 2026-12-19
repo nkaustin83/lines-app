@@ -9,7 +9,8 @@ import { DRAFTS } from "../../server/drafts.ts";
 import { KEPT } from "../../server/kept.ts";
 import { COMMENTS } from "../../server/comments.ts";
 import { AGENTS } from "../../server/agent-routes.ts";
-import { LABELS, RACE } from "../../server/race.ts";
+import { LABELS, MISSED, RACE } from "../../server/race.ts";
+import { RUNNING } from "../../server/running.ts";
 import { ROUTES } from "../../server/sign-in.ts";
 import { type Host, Refused } from "../ruleset/place.ts";
 import { AT, hostedPlace, whoIsIn } from "./hosted-place.ts";
@@ -39,13 +40,13 @@ const setUp = (how: { at?: string; runs?: string; via?: "commit" | "pr"; status?
 };
 
 test("the page and the server name the same routes", () => {
-  assert.deepEqual(AT, { rules: RULES, race: RACE, who: ROUTES.who, in: ROUTES.in, another: `${ROUTES.in}?another`, create: `${ROUTES.in}?create`, google: `${ROUTES.in}?with=google`, createGoogle: `${ROUTES.in}?with=google&create`, code: ROUTES.code, enter: ROUTES.enter, link: ROUTES.link, unlink: ROUTES.unlink, drafts: DRAFTS, labels: LABELS, kept: KEPT, comments: COMMENTS, agents: AGENTS, out: ROUTES.out });
+  assert.deepEqual(AT, { rules: RULES, race: RACE, missed: MISSED, running: RUNNING, who: ROUTES.who, in: ROUTES.in, another: `${ROUTES.in}?another`, create: `${ROUTES.in}?create`, google: `${ROUTES.in}?with=google`, createGoogle: `${ROUTES.in}?with=google&create`, code: ROUTES.code, enter: ROUTES.enter, link: ROUTES.link, unlink: ROUTES.unlink, drafts: DRAFTS, labels: LABELS, kept: KEPT, comments: COMMENTS, agents: AGENTS, out: ROUTES.out });
 });
 
 test("it reads the rules from the server, and says who is signed in and where a change goes", async () => {
   const { host } = setUp();
   assert.deepEqual(host.line(null), { says: "", press: "Sign out", bar: [{ about: "Signed in as", words: "ana" }] });
-  assert.deepEqual(await host.place.read(), { files: { "rules/a.json": "{}" }, answers: null });
+  assert.deepEqual(await host.place.read(), { files: { "rules/a.json": "{}" }, answers: null, behind: undefined });
   assert.deepEqual(tags(host), ["ana", "ana/lines", "main"]);
   assert.deepEqual(host.line("GitHub said no.").says, "GitHub said no.");
   // The commit on the branch is the one running.

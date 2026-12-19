@@ -1,5 +1,5 @@
 import * as race from "@eve-lines/race";
-import { convert, giveYes, ownerChange, readRuleset } from "@eve-lines/rules";
+import { buildHolds, convert, giveYes, ownerChange, readRuleset, saveDraft } from "@eve-lines/rules";
 import { parseLines, parseRule } from "@eve-lines/shapes";
 import { githubRepo } from "@eve-lines/rules/github";
 import { defineChannel, GET, POST } from "eve/channels";
@@ -12,7 +12,7 @@ import { askTheAgent, chatRoutes } from "../lib/chat";
 import { CHAT_INSTRUCTIONS } from "../lib/chat-instructions.generated.ts";
 import { linesState, rulesAsBuilt, rulesNow } from "../lib/chat-state";
 import { briefToday } from "../lib/brief-today";
-import { briefLines, briefRuleFiles, rulesOwner } from "../lib/brief-rules.generated.ts";
+import { briefLines, briefRules, ruleFiles, rulesOwner } from "../lib/brief-rules.generated.ts";
 import { noSuchRoute } from "../lib/gone";
 import { base, door, env, outside } from "../lib/sign-in";
 import { createLink } from "../lib/slack-link";
@@ -22,19 +22,25 @@ import { whyNotReal } from "../lib/where";
 // The hosted workbench: its sign-in, its rules, its races, and its chat. Each route is handed the request alone: eve's own ways
 // to run a tool or start a session are never passed on. Each call to the admin's GitHub goes through the one door.
 // Better Auth's own calls, to GitHub's sign-in, are the one thing here that cannot: it takes no fetch of ours.
-// A race reads the closed issues of its cases repo, LINES_CASES_REPO or else LINES_REPO, by GET alone.
+// A race reads the closed issues of its cases repo, LINES_CASES_REPO or else LINES_REPO, by GET, or many at once by number.
 //
 // What it reads, Phase D: a Vercel variable that is set, else what the setup page kept, sealed, in Postgres, read before each
 // request. Nothing waits on a redeploy. Each route below reads the settings first, and what was made from them is made again
 // when one changes.
 // The sign-in itself is lib/sign-in.ts, which the MCP channel shares.
 
-const rules = { convert, giveYes, ownerChange, githubRepo: (place: Parameters<typeof githubRepo>[0]) => githubRepo({ ...place, send: door }) };
-const { casesFor, lineToSign, listModels, parseRaceRun, planRace, runRace } = race;
+// `saveDraft` moves a rule in or out of the Brief: a label, not a word, so it stays accepted and signed.
+const rules = { buildHolds, convert, giveYes, ownerChange, saveDraft, githubRepo: (place: Parameters<typeof githubRepo>[0]) => githubRepo({ ...place, send: door }) };
+const { casesFor, casesOfRace, linesToSign, lineToSign, listModels, missedYesesOf, parseRaceRun, planRace, raceCases, runRace } = race;
 const kit = {
-  casesFor, lineToSign, listModels, parseRaceRun, planRace, runRace, readRuleset, pool: thePool,
+  casesFor, casesOfRace, linesToSign, lineToSign, missedYesesOf, raceCases, listModels, parseRaceRun, planRace, runRace, readRuleset, pool: thePool,
   // `most` is how many closed issues to read, at most: a page that needs few asks for few.
   closedIssues: (repo: string, reader: { token: string }, most?: number) => race.closedIssues(repo, { ...reader, send: door }, most),
+  // The words of the issues another race used, read again by number, with the person's own sign-in: the door lets that one question through.
+  issuesByNumber: (ids: readonly string[], reader: { token: string }) => race.issuesByNumber(ids, { ...reader, send: door }),
+  // The rules this build holds, handed over as the list says them. The workbench compares them with the repo by the engine's
+  // buildHolds, to say when Lines has finished updating after a yes.
+  running: () => ({ ruleFiles, briefRules, briefLines }),
   // A race asks models in production alone, for an admin who is signed in: its cost first, then a cap, and a typed yes
   // to go over it. Every race route is made with the workbench's one guard, so a visitor starts nothing.
   ask: whyNotReal(process.env) === null ? race.gatewayAsk() : null,
@@ -64,7 +70,7 @@ const chat = () => {
             } catch {
               // As they were deployed, then.
             }
-            return rulesAsBuilt(briefRuleFiles.map((file) => parseRule(file)), parseLines(briefLines).lines, rulesOwner);
+            return rulesAsBuilt(ruleFiles.map((file) => parseRule(file)), parseLines(briefLines).lines, rulesOwner, briefRules);
           },
           races: async () => (await thePool().query("select rule, started_at, ended_at, why, run - 'rows' as run from lines_races order by started_at desc limit 5")).rows,
           store: theStore,

@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { TicketStore } from "@eve-lines/lane";
+import { jobFromRule, loadLines, TicketStore } from "@eve-lines/lane";
 import { GENERATED } from "@eve-lines/rules";
 import { parseLines, parseRule, parseYeses } from "@eve-lines/shapes";
 
@@ -92,7 +92,7 @@ test("a stranger's whole path: it is theirs, a rule written, accepted, raced, si
   assert.equal(JSON.parse(c.read("config/owner.json")).github, "Made-Up-Owner");
   assert.match(c.read(GENERATED), /rulesOwner: string \| null = "Made-Up-Owner"/);
 
-  r = await c.lines("new size", ["How big is it?", "big: It is big.", "not an option", "small: It is small.", "", "", "yes", "label"]);
+  r = await c.lines("new size", ["", "", "How big is it?", "big: It is big.", "not an option", "small: It is small.", "", "", "yes", "label"]);
   assert.equal(r.code, 0, r.said);
   const written = parseRule(JSON.parse(c.read("rules/size/rule.json")));
   assert.deepEqual([written.acceptedBy, written.options.map((o) => o.id), written.undo], [null, ["big", "small"], true]);
@@ -343,6 +343,142 @@ test("a copy that was someone else's: their rules are drafts, and their lines ne
   for (const bad of ["", "not a handle", "-x"]) assert.equal((await copy().lines("init", [bad])).code, 1, bad);
 });
 
+/** Cases the mock answers as told: it says yes, no, or a level where the word stands alone, and guesses the first where none does. */
+const told = (rule: string, groups: readonly (readonly [n: number, title: string, truth: string])[]) =>
+  json({ kind: "lines-cases", from: "made-up", cases: groups.flatMap(([n, title, truth], g) => Array.from({ length: n }, (_, i) => ({ id: `made-up/repo#${g}${i}`, title, body: SECRET, picks: { [rule]: truth } }))) });
+
+test("a Flag's whole path: written, kept for when asked, accepted, raced, signed on both sides, then one, off, on, undone, deleted", async () => {
+  const c = owned(draft("size"));
+  let r = await c.lines("new is-bug", ["flag", "asked", "Is it a bug?", "Something is broken.", "Nothing is broken.", "yes", "label"]);
+  assert.equal(r.code, 0, r.said);
+  assert.ok(!r.asked.some((q) => /none of the others fits/.test(q)), "a Flag has no way out, so it is not asked for one");
+  const written = parseRule(JSON.parse(c.read("rules/is-bug/rule.json")));
+  assert.deepEqual([written.form, written.options.map((o) => o.id), JSON.parse(c.read("rules/is-bug/labels.json")).runs], ["flag", ["yes", "no"], "asked"]);
+  await c.lines("accept is-bug", ["is-bug"]);
+  assert.match((await c.lines("status")).said, /The Brief runs: no rule yet\.\nOnly when asked: is-bug\./);
+
+  // 40 cases say nothing the mock knows, so it guesses yes, wrongly. Five real yeses it is sure are no.
+  c.put("cases/mine.json", told("is-bug", [[150, "I say yes", "yes"], [300, "I say no", "no"], [5, "a no from me", "yes"], [40, "who can tell", "no"]]));
+  r = await c.lines("race is-bug --cases mine --go --cap 1");
+  assert.match(r.said, /is-bug, on 495 cases from cases\/mine\.json: yes 155, no 340\./);
+  assert.match(r.said, /On yes: right 150 of 190.*It would suggest at 0\.\d+, and file at 0\.\d+\./);
+  assert.match(r.said, /On no: right 300 of 305.*and do nothing, without asking, at 0\.\d+\./);
+  assert.match(r.said, /A sure no would have let 5 real yeses past\.\n/);
+  assert.match(r.said, /To sign: lines sign is-bug/);
+  assert.ok(!r.said.includes(SECRET));
+
+  r = await c.lines("sign is-bug", ["is-bug"]);
+  assert.equal(r.code, 0, r.said);
+  assert.match(r.said, /On yes: it answered yes to 190, and was right on 150/);
+  assert.match(r.said, /it does nothing, and does not ask you\. There it was right 300 of 305\.\n {4}5 real yeses would have gone past there: made-up\/repo#20, /);
+  assert.deepEqual(r.asked, ["Type is-bug to sign these lines:"], "one typing signs what the screen shows");
+  const lines = parseLines(JSON.parse(c.read("rules/is-bug/lines.json"))).lines;
+  assert.deepEqual(lines.map((l) => [l.answer, l.evidence.askedAs]), [["yes", "boolean"], ["no", "boolean"]]);
+  // What the list now carries opens in the lane, by side, for the ask tool, and stays out of the Brief.
+  const list = /export const briefLines = (\{[\s\S]*\}) as const;/.exec(c.read(GENERATED))?.[1] as string;
+  const open = loadLines(new Function(`return ${list}`)(), [jobFromRule(JSON.parse(c.read("rules/is-bug/rule.json")))], { signedBy: "made-up-owner" });
+  assert.deepEqual([open.closed, open.flags.get("is-bug")?.yes?.call, open.flags.get("is-bug")?.no?.call], [[], lines[0]?.call, lines[1]?.call]);
+  assert.match(c.read(GENERATED), /briefRules: readonly string\[\] = \[\]/);
+  assert.match((await c.lines("status")).said, /is-bug  signed for mock\/decision-1: on yes it suggests at 0\.\d+, and files at 0\.\d+; on no it suggests at 0\.\d+, and does nothing, without asking, at 0\.\d+/);
+
+  r = await c.lines("sign is-bug --side yes", ["is-bug"]);
+  assert.equal(r.code, 0, r.said);
+  assert.match(r.said, /On no: not signed, so it asks you every time/);
+  assert.match((await c.lines("status")).said, /on no it asks/);
+  for (const [kind, says] of [["off", /Written/], ["on", /Written/], ["reopen", /files by itself again, at 0\./], ["undo", /stops running/], ["accept", /they open again: on yes it suggests at/], ["delete", /with the lines you signed/]] as const) {
+    r = await c.lines(`${kind} is-bug`, ["is-bug"]);
+    assert.equal(r.code, 0, `${kind}: ${r.said}`);
+    assert.match(r.said, says, kind);
+  }
+  assert.equal((await c.lines("brief --check")).code, 0);
+});
+
+test("a side with too few cases is said, and left out of what is signed, unless it is asked for by name", async () => {
+  const c = owned(draft("size"));
+  await c.lines("new is-bug", ["flag", "asked", "Is it a bug?", "Broken.", "Not broken.", "yes", "label"]);
+  await c.lines("accept is-bug", ["is-bug"]);
+  c.put("cases/mine.json", told("is-bug", [[150, "I say yes", "yes"], [12, "I say no", "no"]]));
+  const raced = (await c.lines("race is-bug --cases mine --go --cap 1")).said;
+  assert.match(raced, /On no: right 12 of 12.*No lines: It answered no to 12 cases and was right on 12\. A line needs about 23 more cases it answers no/);
+  assert.match((await c.lines("sign is-bug --side both", ["is-bug"])).said, /proposes no lines for mock\/decision-1 on no/);
+  assert.match((await c.lines("sign is-bug --side maybe")).said, /--side is yes, no, or both/);
+  const r = await c.lines("sign is-bug", ["is-bug"]);
+  assert.equal(r.code, 0, r.said);
+  assert.deepEqual(parseLines(JSON.parse(c.read("rules/is-bug/lines.json"))).lines.map((l) => l.answer), ["yes"]);
+});
+
+test("a Rate's whole path, with levels named by numbers, and beside the Sort it was raced against, on the very same cases", async () => {
+  const levels = [{ id: "3", sentence: "Low." }, { id: "2", sentence: "Mid." }, { id: "1", sentence: "High." }];
+  const c = owned(draft("priority", { options: levels }));
+  await c.lines("accept priority", ["priority"]);
+  c.put("cases/mine.json", told("priority", [[150, "level 3", "3"], [60, "level 1", "1"], [20, "who can tell", "1"]]));
+  await c.lines("race priority --cases mine --go --cap 1");
+
+  let r = await c.lines("new urgency", ["rate", "brief", "How urgent?", "3: Low.", "2: Mid.", "1: High.", "", "yes", "label"]);
+  assert.equal(r.code, 0, r.said);
+  assert.deepEqual(parseRule(JSON.parse(c.read("rules/urgency/rule.json"))).options.map((o) => o.id), ["3", "2", "1"], "in the order they were typed");
+  await c.lines("accept urgency", ["urgency"]);
+  // GitHub, for the words: one issue is gone.
+  let sent = 0;
+  const send = (async (_url: string, init: RequestInit) => {
+    sent++;
+    const numbers = [...String(JSON.parse(String(init.body)).query).matchAll(/number: (\d+)/g)].map((m) => Number(m[1]));
+    const title = (n: number) => (String(n).startsWith("0") || n < 150 ? "level 3" : "level 1");
+    return Response.json({ data: { repository: { isPrivate: false, ...Object.fromEntries(numbers.map((n) => [`i${n}`, n === 11 ? null : { number: n, title: title(n), body: SECRET }])) } }, errors: numbers.includes(11) ? [{ type: "NOT_FOUND", path: ["repository", "i11"] }] : [] });
+  }) as unknown as typeof fetch;
+  // The mock's cases above are numbered 00, 01: a real issue's number never starts with 0, so give them real ones.
+  const at = readdirSync(join(c.root, "cases/race")).filter((f) => f.startsWith("priority") && f.endsWith(".json"))[0] as string;
+  const run = JSON.parse(c.read(`cases/race/${at}`));
+  run.rows.forEach((row: { case: string }, i: number) => (row.case = `made-up/repo#${i + 1}`));
+  c.put(`cases/race/${at}`, json(run));
+
+  assert.match((await c.lines("race urgency --cases mine --same-as priority")).said, /and not both/);
+  assert.match((await c.lines("race urgency --same-as size")).said, /size has not been raced here/);
+  assert.match((await c.lines("race urgency --same-as priority", [], { send })).said, /only for someone signed in/);
+  r = await c.lines("race urgency --same-as priority --go --cap 1", [], { send, env: { GITHUB_TOKEN: "made-up-token" } });
+  assert.equal(r.code, 0, r.said);
+  assert.equal(sent, 3, "230 issues in three questions");
+  assert.match(r.said, /urgency, on 229 cases from priority's race, cases\/race\/priority-.*: 3 \d+, 2 0, 1 \d+\./, "its levels in order");
+  assert.match(r.said, /The right answers are the ones priority's race recorded on 2026-12-10\. Each issue's words were read just now, so some may have been edited since\. 1 of its cases are left out/);
+  assert.match(r.said, /Of its wrong ones: 0 one level low, 0 one level high, \d+ two or more/);
+  assert.match(r.said, /On the 229 cases both answered, it was right on \d+, and priority was right on \d+\./);
+  assert.ok(!r.said.includes(SECRET));
+  r = await c.lines("sign urgency", ["urgency"]);
+  assert.equal(r.code, 0, r.said);
+  assert.match((await c.lines("sign urgency --side yes", ["urgency"])).said, /one pair of lines, and no sides/);
+  assert.equal(parseLines(JSON.parse(c.read("rules/urgency/lines.json"))).lines[0]?.evidence.askedAs, "score");
+  for (const kind of ["off", "on", "undo", "delete"]) assert.equal((await c.lines(`${kind} urgency`, ["urgency"])).code, 0, kind);
+});
+
+test("lines new refuses what is no type, and a Rate of two levels, and writes nothing; a mark never files and asks nothing until signed", async () => {
+  const c = owned();
+  assert.match((await c.lines("new a", ["choice"])).said, /There is no type choice\. It is a sort, a flag, or a rate\. Nothing was written/);
+  assert.match((await c.lines("new a", ["sort", "slack"])).said, /Nothing was written/);
+  assert.match((await c.lines("new a", ["rate", "", "How?", "low: L.", "high: H.", "", "yes", "label"])).said, /A Rate has 3 to 7 levels, and this one has 2.*Nothing was written/);
+  assert.equal(existsSync(join(c.root, "rules/a")), false);
+  assert.equal((await c.lines("new a", ["", "", "Which?", "x: X.", "y: Y.", "", "", "yes", "flag"])).code, 0);
+  assert.deepEqual([JSON.parse(c.read("rules/a/labels.json")).type, JSON.parse(c.read("rules/a/rule.json")).floor, Object.hasOwn(JSON.parse(c.read("rules/a/rule.json")), "form")], ["mark", "skip", false], "the old word is taken as mark, and a Sort does not say its type");
+});
+
+test("lines runs moves a signed rule out of the Brief and back, and it stays signed", async () => {
+  const c = owned(draft("size"));
+  await c.lines("accept size", ["size"]);
+  c.put("cases/mine.json", made(300));
+  await c.lines("race size --cases mine --go --cap 1");
+  await c.lines("sign size", ["size"]);
+  const yeses = c.read("rules/yeses.json");
+  assert.match((await c.lines("runs size brief")).said, /in the Brief already/);
+  let r = await c.lines("runs size asked");
+  assert.equal(r.code, 0, r.said);
+  r = await c.lines("status");
+  assert.match(r.said, /size  signed for[\s\S]*The Brief runs: no rule yet\.\nOnly when asked: size\./);
+  r = await c.lines("runs size brief");
+  assert.match(r.said, /It is signed, so it files and suggests there/);
+  assert.match((await c.lines("status")).said, /The Brief runs: size\.\n?$/);
+  assert.equal(c.read("rules/yeses.json"), yeses, "where it runs is no yes, and takes none back");
+  for (const [command, why] of [["runs size", /Say which rule, and where/], ["runs size slack", /or only when asked/], ["runs nope asked", /There is no rule nope/]] as const) assert.match((await c.lines(command)).said, why);
+});
+
 test("--commit puts a yes in git, by name, and nothing else that changed", async () => {
   const c = owned({ ...draft("size"), "mine.txt": "one\n" });
   const git = (...args: string[]) => execFileSync("git", args, { cwd: c.root, encoding: "utf8" }).trim();
@@ -361,8 +497,8 @@ test("--commit puts a yes in git, by name, and nothing else that changed", async
   assert.match(git("log", "-1", "--format=%s"), /^rules\/size: accepted, by made-up-owner at /);
   // What a new rule leans on goes with it, so a push has all it needs: whose copy it is, the lists, and its labels.
   c.put("config/owner.json", json({ github: "made-up-owner", about: "Changed." }));
-  await c.lines("new more", ["How much?", "lots: There is a lot.", "few: There are few.", "", "", "yes", "kind"]);
-  await c.lines("new other", ["What else?", "yes: It is.", "no: It is not.", "", "", "yes", "label"]);
+  await c.lines("new more", ["", "", "How much?", "lots: There is a lot.", "few: There are few.", "", "", "yes", "kind"]);
+  await c.lines("new other", ["", "", "What else?", "yes: It is.", "no: It is not.", "", "", "yes", "label"]);
   assert.equal((await c.lines("accept more --commit", ["more"])).code, 0);
   assert.deepEqual(git("show", "--name-only", "--format=", "HEAD").split("\n").sort(), [GENERATED, "config/owner.json", "rules/lists.json", "rules/more/labels.json", "rules/more/rule.json", "rules/yeses.json"].sort());
   assert.match(git("status", "--porcelain"), /rules\/other\//, "another rule's draft waits");
@@ -448,7 +584,7 @@ test("what it cannot do, it says in one line, and exits 1; help names every comm
     assert.match(r.said, why, command);
   }
   const help = (await c.lines("")).said;
-  for (const command of ["init", "status", "accept", "sign", "except", "off", "on", "reopen", "delete", "brief", "cases", "race", "setup", "undo", "models", "new"]) assert.match(help, new RegExp(`lines .*${command}`), command);
+  for (const command of ["init", "status", "accept", "sign", "except", "off", "on", "reopen", "delete", "brief", "cases", "race", "setup", "undo", "models", "new", "runs"]) assert.match(help, new RegExp(`lines .*${command}`), command);
   assert.doesNotMatch(help, /\bjob/i);
 });
 

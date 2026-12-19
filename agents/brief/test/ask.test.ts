@@ -13,12 +13,13 @@ import { parseRule, wordsFingerprint } from "@eve-lines/shapes";
 import "./agent-imports.ts";
 
 import { withChange } from "../../../packages/rules/src/files.ts";
-import { accepted, AT, files, given, json, lineOf } from "../../../packages/rules/test/made-up.ts";
+import { accepted, AT, files, given, json, labelsOf, lineOf, ruleOf } from "../../../packages/rules/test/made-up.ts";
 
 const { agentAuth, AGENT_AUTHENTICATOR, askDescription, askRule, asksBecause, byAgent, NOT_OVER_MCP, notOn, ONLY_OVER_MCP, whereToSignIn } = await import("../agent/lib/mcp.ts");
 const { withFreshAsk } = await import("../agent/lib/ask-rules.ts");
 const { aboutACall, GOOD_FOR_MS, priceBook, readPrices } = await import("../agent/lib/prices.ts");
-const { jobs } = await import("../agent/lib/lane.ts");
+const { allJobs, jobs, signedLineOf } = await import("../agent/lib/lane.ts");
+const { decide } = await import("@eve-lines/lane");
 const { MOCK_MODEL_ID, mockDecisionModel, spikeLine } = await import("../agent/lib/spike.ts");
 
 const here = (path: string) => new URL(`../${path}`, import.meta.url);
@@ -32,7 +33,7 @@ const temps: string[] = [];
 after(() => temps.forEach((t) => rmSync(t, { recursive: true, force: true })));
 
 /** Starts the agent on a copy's files, in a process of its own, and says what it loaded and what ask lists. */
-type Up = { tools: string[]; channels: string[]; description: string; answer: unknown; slack: [number, string]; mcp: number; signsIn: number; routes: string[] };
+type Up = { tools: string[]; channels: string[]; description: string; answer: unknown; slack: [number, string]; mcp: number; signsIn: number; routes: string[]; input: unknown; told: [number, string]; quiet: string };
 function start(at: Files, name?: string, settings: Record<string, string> = {}): Up {
   const dir = mkdtempSync(join(tmpdir(), "lines-ask-"));
   temps.push(dir);
@@ -88,6 +89,84 @@ test("sign, Off, On, Undo and delete by the web's own code: after each, the agen
   assert.deepEqual(up.answer, notOn("color", []));
 });
 
+test("sign, Off, On, Undo and delete of a Flag and a Rate by the web's own code, in the Brief and only when asked: each time the agent starts, with the right rules listed", async () => {
+  const flagOf = (id: string) => accepted(id, { form: "flag", options: [{ id: "yes", sentence: "It is odd." }, { id: "no", sentence: "It is plain." }] });
+  const rateOf = (id: string) => accepted(id, { form: "rate", options: ["3", "2", "1"].map((level) => ({ id: level, sentence: `Oddness ${level}.` })) });
+  const rules = { "flag-asked": flagOf("flag-asked"), "flag-brief": flagOf("flag-brief"), "rate-asked": rateOf("rate-asked"), "rate-brief": rateOf("rate-brief") };
+  const ids = Object.keys(rules) as (keyof typeof rules)[];
+  let at: Files = { ...files(rules), ...Object.fromEntries(ids.filter((id) => id.endsWith("asked")).map((id) => [`rules/${id}/labels.json`, json(labelsOf({ runs: "asked" }))])) };
+  const yes = async (ask: Ask, how: Given) => {
+    const r = await giveYes(at, ask, how);
+    assert.ok(r.ok, r.ok ? "" : r.why);
+    at = withChange(at, r.files);
+  };
+  const hosted = (hour: number, more: object = {}) => given(`2026-12-10T${hour}:00:00-08:00`, { via: "hosted", ...more });
+  // One side of a Flag is enough to be asked: the other always asks a person.
+  for (const id of ids) {
+    const line = id.startsWith("flag") ? { lines: [await lineOf(rules[id], { answer: "no" }, { askedAs: "boolean" })] } : { line: await lineOf(rules[id], {}, { askedAs: "score" }) };
+    await yes({ kind: "sign", rule: id, ...line } as Ask, hosted(12, { typed: id }));
+  }
+  const up = start(at, "flag-asked");
+  assert.deepEqual(listed(up.description), ids);
+  assert.match(at[GENERATED]!, /briefRules: readonly string\[\] = \["flag-brief","rate-brief"\];/);
+  for (const id of ["flag-asked", "flag-brief"]) assert.ok(up.description.includes(`${id}, a Flag. Made up: what is ${id}? Answers. yes: It is odd. no: It is plain.`), up.description);
+  for (const id of ["rate-asked", "rate-brief"]) assert.ok(up.description.includes(`${id}, a Rate. Made up: what is ${id}? Levels, lowest first. 3: Oddness 3. 2: Oddness 2. 1: Oddness 1.`), up.description);
+  assert.deepEqual(up.answer, { rule: "flag-asked", status: "approval required", why: asksBecause("model-off"), costUsd: 0 }, "it is on, and no model is called here");
+  assert.deepEqual(up.tools, ["apply", "ask", "decide_issue"]);
+  // Each press on one rule of each type and place in turn, and the agent started after it.
+  await yes({ kind: "off", rule: "flag-brief" }, hosted(13));
+  await yes({ kind: "off", rule: "rate-asked" }, hosted(13));
+  assert.deepEqual(listed(start(at).description), ["flag-asked", "rate-brief"], "Off");
+  await yes({ kind: "on", rule: "flag-brief" }, hosted(14));
+  await yes({ kind: "on", rule: "rate-asked" }, hosted(14));
+  const words = async (id: keyof typeof rules) => wordsFingerprint(parseRule(rules[id]));
+  await yes({ kind: "undo", rule: "flag-asked", words: await words("flag-asked") }, hosted(15));
+  await yes({ kind: "undo", rule: "rate-brief", words: await words("rate-brief") }, hosted(15));
+  assert.deepEqual(listed(start(at).description), ["flag-brief", "rate-asked"], "On, and Undo");
+  for (const id of ids) await yes({ kind: "delete", rule: id, words: await words(id) }, hosted(16));
+  const none = start(at, "rate-asked");
+  assert.match(none.description, /No rule is signed and on in this Lines yet\./, "with every one deleted, Lines still starts");
+  assert.deepEqual(none.answer, notOn("rate-asked", []));
+});
+
+test("with none accepted, every one off, or every one kept for when asked, the Brief says no rule runs in it, which is true of each, and what to do", async () => {
+  const { briefRulesSource } = await import("@eve-lines/rules");
+  const size = accepted("size");
+  const listOf = async (at: Files): Promise<Files> => ({ ...at, [GENERATED]: await briefRulesSource(at) });
+  const off = await giveYes(files({ size }), { kind: "off", rule: "size" }, given("2026-12-10T13:00:00-08:00", { via: "hosted" }));
+  assert.ok(off.ok);
+  const says = "Brief for a/b. No rule runs in the Brief now. On the Rules page, accept one that runs in the Brief, turn one on, or move one into the Brief, and the Brief reads issues for it.";
+  for (const [what, at] of Object.entries({
+    "none accepted": await listOf(files({ size: ruleOf("size") })),
+    "every one off": withChange(files({ size }), off.files),
+    "every one only when asked": await listOf({ ...files({ size }), "rules/size/labels.json": json(labelsOf({ runs: "asked" })) }),
+  })) assert.equal(start(at).quiet, says, what);
+  assert.equal(start(await listOf(files({ size }))).quiet, "Brief for a/b. No new issues.", "and with one in the Brief, as before");
+});
+
+test("a rule signed after a caller read the tool list answers by its name once the new build is live, and the caller asks as it did before", async () => {
+  const size = accepted("size");
+  const flag = accepted("is-odd", { form: "flag", options: [{ id: "yes", sentence: "It is odd." }, { id: "no", sentence: "It is plain." }] });
+  let at: Files = { ...files({ size, "is-odd": flag }), "rules/is-odd/labels.json": json(labelsOf({ runs: "asked" })) };
+  const sign = async (ask: Ask, rule: string) => {
+    const r = await giveYes(at, ask, given(AT, { typed: rule, via: "hosted" }));
+    assert.ok(r.ok, r.ok ? "" : r.why);
+    at = withChange(at, r.files);
+  };
+  await sign({ kind: "sign", rule: "size", line: await lineOf(size) }, "size");
+  const old = start(at, "is-odd");
+  assert.deepEqual(old.answer, notOn("is-odd", ["size"]), "the build the caller read knows no such rule");
+  await sign({ kind: "sign", rule: "is-odd", lines: [await lineOf(flag, { answer: "yes" }, { askedAs: "boolean" })] }, "is-odd");
+  const now = start(at, "is-odd");
+  assert.equal((now.answer as { status: string }).status, "approval required", "the same call, by name, now finds it");
+  assert.deepEqual(now.input, old.input, "the tool takes what it took, so what the caller holds of it still fits");
+// The caller asks as it did of the old build: one call, with no handshake and no session of its own before it.
+  assert.equal(now.told[0], 200);
+  assert.match(now.told[1], /is-odd/);
+  assert.match(now.told[1], /approval required/, "through eve's own channel");
+  assert.match(old.told[1], /No rule of that name is signed and on/);
+});
+
 test("with the sign-in server's settings missing, wrong or not https, Lines still loads, Slack still answers, and no agent gets in", async () => {
   const size = accepted("size");
   const signed = await giveYes(files({ size }), { kind: "sign", rule: "size", line: await lineOf(size) }, given(AT, { typed: "size" }));
@@ -119,7 +198,7 @@ test("with the sign-in server's settings missing, wrong or not https, Lines stil
   assert.equal(good.mcp, 401);
 });
 
-test("a label change that takes a signed rule out of the Brief takes it out of ask", async () => {
+test("a signed rule that is not in the Brief still answers: ask reads every rule that is on", async () => {
   const size = accepted("size");
   let at: Files = files({ size });
   const signed = await giveYes(at, { kind: "sign", rule: "size", line: await lineOf(size) }, given(AT, { typed: "size" }));
@@ -129,7 +208,10 @@ test("a label change that takes a signed rule out of the Brief takes it out of a
   const { briefRulesSource } = await import("@eve-lines/rules");
   at = { ...at, "rules/size/labels.json": json({ ...labels, workflow: "elsewhere" }) };
   at = { ...at, [GENERATED]: await briefRulesSource(at) };
-  assert.deepEqual(listed(start(at).description), []);
+  const up = start(at, "size");
+  assert.deepEqual(listed(up.description), ["size"]);
+  assert.equal((up.answer as { status: string }).status, "approval required", "it is on, and no model is called here");
+  assert.match(at[GENERATED]!, /briefRules: readonly string\[\] = \[\];/, "and the Brief runs none");
 });
 
 test("no file is written for a rule, and no script has to run", () => {
@@ -150,6 +232,46 @@ test("a rule answers a pick, a score and its band, or approval required, and kee
   const { Experimental_DecisionMockModelV4 } = await import("ai/test");
   const down = new Experimental_DecisionMockModelV4({ provider: "mock", modelId: MOCK_MODEL_ID, supportedQuestionTypes: ["choice"], doDecide: async () => { throw Object.assign(new Error("secret words"), { name: "AI_APICallError", statusCode: 400 }); } });
   await assert.rejects(askRule(type, { title: "x", body: "" }, { model: down, line }), (e: Error) => e.message === "The model call failed (AI_APICallError 400). Nothing was decided.");
+});
+
+test("a Flag answers yes or no with how likely yes is, and a Rate a level with its place: at each band, and by each side", async () => {
+  const model = await mockDecisionModel();
+  const told = { model: MOCK_MODEL_ID, costUsd: null };
+  const asked = async (id: string, title: string, change: (line: any) => any = (line) => line) => {
+    const job = allJobs.find((j) => j.id === id)!;
+    return await askRule(job, { title, body: "" }, { model, line: change(spikeLine(job, MOCK_MODEL_ID)) });
+  };
+  const why = (rule: string, reason: string) => ({ rule, status: "approval required", why: asksBecause(reason), costUsd: null });
+  // In the Brief, and only when asked, alike.
+  for (const id of ["needs-docs", "shows-secret"]) {
+    const job = allJobs.find((j) => j.id === id)!;
+    const signed = { undo: job.undo };
+    assert.deepEqual(await asked(id, "The docs are wrong"), { rule: id, status: "answered", answer: "yes", likelyYes: 0.95, band: "sure", ...told }, JSON.stringify(signed));
+    assert.deepEqual(await asked(id, "A crash"), { rule: id, status: "answered", answer: "no", likelyYes: 0.04, band: "sure", ...told });
+    assert.deepEqual(await asked(id, "A theme"), { rule: id, status: "answered", answer: "no", likelyYes: 0.3, band: "likely", ...told });
+    assert.deepEqual(await asked(id, "Anything else"), why(id, "below-call-line"));
+    // Signed on one side only: the other asks a person, and says why.
+    assert.deepEqual(await asked(id, "A crash", (line) => ({ ...line, no: null })), why(id, "side-closed"));
+    assert.deepEqual(await asked(id, "The docs are wrong", (line) => ({ ...line, yes: null })), why(id, "side-closed"));
+    assert.equal((await asked(id, "The docs are wrong", (line) => ({ ...line, no: null }))).status, "answered", "and the signed side answers");
+  }
+  assert.match(asksBecause("side-closed"), /no line for the side it answered.*Rules page/);
+  assert.deepEqual(await asked("severity", "A rewrite"), { rule: "severity", status: "answered", level: "1", place: 3, of: 3, score: 0.9, band: "sure", ...told }, "3, 2, 1, lowest first");
+  assert.deepEqual(await asked("effort", "A theme"), { rule: "effort", status: "answered", level: "medium", place: 2, of: 3, score: 0.7, band: "likely", ...told });
+  assert.deepEqual(await asked("effort", "Anything else"), why("effort", "below-call-line"));
+});
+
+test("the tool says each rule's type, and what its answer looks like, and only the types there are", async () => {
+  const rules = allJobs.map((job) => ({ job, model: signedLineOf(job)!.model }));
+  const said = askDescription(rules, new Map());
+  assert.deepEqual(listed(said), allJobs.map((j) => j.id).sort(), "every signed rule, in the Brief or not");
+  assert.ok(said.indexOf("The rules signed and on") < said.indexOf("A Sort answers"), "the names first");
+  for (const words of ["A Sort answers one option and its score.", "A Flag answers yes or no, and likelyYes, how likely yes is.", "A Rate answers one level, its place counted from 1, the lowest, and its score.", "severity, a Rate. How bad is what this GitHub issue reports? Levels, lowest first. 3: ", "type, a Sort. "]) assert.ok(said.includes(words), words);
+  assert.doesNotMatch(askDescription(rules.filter((r) => r.job.form === undefined), new Map()), /a Flag|A Flag|a Rate|A Rate/);
+  // What it says an answer holds is what one holds.
+  const job = allJobs.find((j) => j.id === "needs-docs")!;
+  const { reading } = await decide({ job, subject: "a/b#1", state: { title: "A crash", body: "" }, model: await mockDecisionModel(), line: spikeLine(job, MOCK_MODEL_ID), store: { put() {}, logCall() {} } });
+  assert.deepEqual([reading.pick, reading.probability, reading.probabilities["yes"]], ["no", 0.96, 0.04]);
 });
 
 test("the one log line of a call says no one and nothing of the issue", async (t) => {

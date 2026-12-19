@@ -88,7 +88,10 @@ export function linesSeam({ owner, rules, now = () => new Date().toISOString(), 
     glance: async (): Promise<Glance[]> => (shell ? shell.glance(await shell.read()) : []),
     // The trail, newest last: a rule's commits, each the owner's yes, with its time and who, and eve's drafts here. Given a rule, only
     // its own. No line carries an act, so the base shows no Undo by it: Undo stays a press in Rules.
-    history: async (about?: Pointer): Promise<HistoryEntry[]> => historyAbout(trailOf(rules?.().yeses ?? [], drafted()), about),
+    history: async (about?: Pointer): Promise<HistoryEntry[]> => {
+      const read = rules?.();
+      return historyAbout(trailOf(read?.yeses ?? [], drafted(), (id) => read?.more?.(id)?.asked === true), about);
+    },
     resume: async (): Promise<Outcome> => ({ outcome: "refused", why: "Lines has no run to pick up. Nothing changed." }),
     undo: async (): Promise<Outcome> => ({ outcome: "refused", why: "Lines has nothing to take back yet. Nothing changed." }),
     // Find: rules by name, question and signer. Who asks may see every rule the page shows, so nothing is held back by who.

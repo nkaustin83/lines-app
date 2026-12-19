@@ -1,10 +1,11 @@
 // The rules a person is writing, kept on this device as they type, finished or not. Planning's word, Dec 9: "I can leave and
 // come back. A half-filled form survives a reload." The base keeps only a draft that fits its shape, door 15, so Lines keeps
 // its own: what was typed is kept as typed, and only Convert asks whether it fits.
-import type { Rule } from "@eve-lines/shapes";
+import { doesOf, type Rule } from "@eve-lines/shapes";
 
 import { emptyRule } from "../drafts/rule-draft.ts";
 import { type Labels, noLabels } from "./ruleset.ts";
+import { blankOptions, type Form } from "./types.ts";
 
 export type RulesetDraft = { key: string; rule: Rule; labels: Labels; savedAt: string; advice?: readonly string[] | undefined; /** When it was last sent to the owner. */ sentAt?: string | undefined };
 export type RulesetDrafts = {
@@ -27,9 +28,12 @@ export function formOf(raw: unknown, drafter: string): Rule {
   const r = obj(raw);
   const blank = emptyRule(drafter);
   const options = (Array.isArray(r["options"]) ? r["options"] : []).map((o) => ({ id: text(obj(o)["id"]), sentence: text(obj(o)["sentence"]) }));
-  while (options.length < 2) options.push({ id: "", sentence: "" });
+  // Its type, when it is a Flag or a Rate. A Sort never says it.
+  const form: Form = r["form"] === "flag" || r["form"] === "rate" ? r["form"] : "sort";
+  options.push(...blankOptions(form).slice(options.length));
   return {
     ...blank,
+    ...(form === "sort" ? {} : { form }),
     id: text(r["id"]),
     question: text(r["question"]),
     options,
@@ -44,7 +48,7 @@ export function formOf(raw: unknown, drafter: string): Rule {
 
 export function labelsOf(raw: unknown): Labels {
   const r = obj(raw);
-  return { ...noLabels(), project: orNull(r["project"]), workflow: orNull(r["workflow"]), type: orNull(r["type"]), tags: words(r["tags"]) };
+  return { ...noLabels(), project: orNull(r["project"]), workflow: orNull(r["workflow"]), type: typeof r["type"] === "string" && r["type"] ? doesOf(r["type"]) : null, ...(r["runs"] === "asked" ? { runs: "asked" as const } : {}), tags: words(r["tags"]) };
 }
 
 type Store = Pick<Storage, "getItem" | "setItem">;

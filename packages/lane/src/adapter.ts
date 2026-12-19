@@ -1,4 +1,6 @@
-import type { Reading } from "./types.ts";
+import { optionList } from "@eve-lines/shapes";
+
+import type { AskedAs, Job, Reading } from "./types.ts";
 
 /** The answer shapes `experimental_decide` can return for a choice question. */
 type ChoiceAnswer =
@@ -38,6 +40,57 @@ export function readChoice(
     probabilities: Object.fromEntries(finite),
     modelId,
   };
+}
+
+/**
+ * A share taken from another, such as one less it, as the number it is meant to be. In floating point 1 - 0.07 is
+ * 0.9299999999999999, just under a line at 0.93 it should meet. Nine places mends that for any model, and lifts none over
+ * a line it did not reach, as rounding to two would.
+ */
+export const share = (x: number): number => Math.round(x * 1e9) / 1e9;
+
+/**
+ * A Flag's reading, from how likely yes is. The side that is likelier answered, with its own likelihood, and yes at exactly
+ * half: the orchestrator's call, Dec 18. 0.36 for yes is a no at 0.64, and is said that way everywhere.
+ */
+function flagReading(yes: number | null, confidence: number | null, modelId: string | null): Reading {
+  if (yes === null) return { pick: null, probability: null, confidence, ranked: [], probabilities: {}, modelId };
+  const probabilities = { yes, no: share(1 - yes) };
+  const ranked = yes >= 0.5 ? (["yes", "no"] as const) : (["no", "yes"] as const);
+  return { pick: ranked[0], probability: probabilities[ranked[0]], confidence, ranked, probabilities, modelId };
+}
+
+const within = (p: unknown): number | null => (typeof p === "number" && p >= 0 && p <= 1 ? p : null);
+
+/** A yes or no. TypeSafe sends no confidence with one, which is no missing number. */
+export function readBoolean(answer: unknown, providerMetadata: unknown, modelId: string | null, questionId: string): Reading {
+  return flagReading(field(answer, "type") === "boolean" ? within(field(answer, "probability")) : null, vendorConfidence(providerMetadata, questionId, 1), modelId);
+}
+
+/**
+ * A level on a scale: the likeliest level, and how likely it is. A tie goes to the lower one. With a place and no
+ * probability for each level, the probability is missing, so the rule keeps its floor: a place alone never files.
+ */
+export function readScore(answer: unknown, levels: readonly string[], providerMetadata: unknown, modelId: string | null, questionId: string): Reading {
+  const score = field(answer, "type") === "score" ? field(answer, "score") : undefined;
+  const place = typeof score === "number" && Number.isFinite(score) ? score : null;
+  const given = levels.flatMap((id, i) => {
+    const p = field(answer, "type") === "score" ? within(field(field(answer, "probabilities"), String(i))) : null;
+    return p === null ? [] : [[id, p] as const];
+  });
+  const confidence = vendorConfidence(providerMetadata, questionId, given.length);
+  if (given.length !== levels.length) return { pick: null, probability: null, confidence, ranked: [], probabilities: {}, place, modelId };
+  const ranked = [...given].sort((a, b) => b[1] - a[1]);
+  const [pick, probability] = ranked[0] as readonly [string, number];
+  return { pick, probability, confidence, ranked: ranked.map(([id]) => id), probabilities: Object.fromEntries(given), place, modelId };
+}
+
+/** Any rule's answer, however it was asked. A Flag asked as a choice of yes and no is read as a Flag all the same. */
+export function readAnswer(job: Pick<Job, "options" | "form" | "list">, askedAs: AskedAs, answer: unknown, providerMetadata: unknown, modelId: string | null, questionId: string): Reading {
+  if (askedAs === "boolean") return readBoolean(answer, providerMetadata, modelId, questionId);
+  if (askedAs === "score") return readScore(answer, optionList(job).map((o) => o.id), providerMetadata, modelId, questionId);
+  const reading = readChoice(answer as ChoiceAnswer | undefined, providerMetadata, modelId, questionId);
+  return job.form === "flag" && reading.pick !== null ? flagReading(within(reading.probabilities["yes"]), reading.confidence, modelId) : reading;
 }
 
 /**

@@ -1,7 +1,7 @@
 {
   "kind": "lines-lists",
   "version": 1,
-  "about": "Nate's lists, which each rule's labels.json picks its project, workflow, and type from. By his picks on wb-rule-belongs and wb-rule-type: types start with label, route, and flag, and he adds to them as he does projects. The first project and workflow are his answer on wb-first-labels. The workbench's Convert adds an entry here when he adds one in its form. The boundaries check fails a label not on its list.",
+  "about": "Nate's lists, which each rule's labels.json picks its project, workflow, and type from. By his picks on wb-rule-belongs and wb-rule-type: types start with label, route, and mark, which was flag until his order of Dec 18, and he adds to them as he does projects. The first project and workflow are his answer on wb-first-labels. The workbench's Convert adds an entry here when he adds one in its form. The boundaries check fails a label not on its list.",
   "projects": [
     "eve"
   ],
@@ -11,6 +11,6 @@
   "types": [
     "label",
     "route",
-    "flag"
+    "mark"
   ]
 }

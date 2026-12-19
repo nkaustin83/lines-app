@@ -33,9 +33,11 @@ const covered = (permissions: Record<string, "read" | "write">, call: string): b
 
 test("the code is read: the Brief's issue calls and the rules writer's commit and pull request are all found", () => {
   const found = calls();
-  for (const call of ["GET /issues", "GET /issues/${at.number}", "POST /issues/${number}/labels", "DELETE /issues/${number}/labels/${ticket.pick}", "GET /git/ref/heads/${branch}", "POST /git/commits", "PATCH /git/refs/heads/${branch}", "POST /pulls"]) {
+  for (const call of ["GET /issues", "GET /issues/${at.number}", "POST /issues/${number}/labels", "GET /git/ref/heads/${branch}", "POST /git/commits", "PATCH /git/refs/heads/${branch}", "POST /pulls"]) {
     assert.ok(found.includes(call), `${call} not found in ${JSON.stringify(found)}`);
   }
+  // Whatever the Brief names the label it takes off: a Flag's yes takes off the one named after the rule.
+  assert.ok(found.some((c) => c.startsWith("DELETE /issues/${number}/labels/")), `no label is taken off in ${JSON.stringify(found)}`);
 });
 
 test("every GitHub path the Brief and the rules writer call is covered by a permission the manifest asks for", () => {

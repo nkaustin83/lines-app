@@ -4,22 +4,28 @@
 //   - any other Lines folder, which holds rules/ alone: a press is the owner's yes, in rules/yeses.json, by packages/rules.
 //   - the hosted workbench's repo on GitHub: the same yes, by the same package, on the server.
 // Planning's word, Dec 10, 9:55 p.m.: "A folder is Lines' if it holds rules/", and "Nate's main checkout stays one such folder."
-import { type Ask, convert, giveYes, type Repo, type Result } from "@eve-lines/rules";
+import { type Ask, convert, giveYes, type Repo, type Result, saveDraft } from "@eve-lines/rules";
 import { type Rule, wordsFingerprint } from "@eve-lines/shapes";
 
 import type { Answers, Files } from "./read.ts";
 import type { LabelDoor, RaceDoor } from "./race.ts";
-import type { Change, Labels, RuleState } from "./ruleset.ts";
+import type { Change, Labels, RuleState, Where as Runs } from "./ruleset.ts";
 
 /** A rule a press is for: its id, whether its folder is there, and the words the owner's yes accepted, or its own. */
 export type Pressed = { id: string; state: RuleState; words: string | null; rule: Rule };
 
+/** A yes that waits in a pull request: whose, what it does, and where to merge it. The server's, server/pulls.ts. */
+export type OpenPull = { readonly rule: string | null; readonly kind: string | null; readonly url: string };
+
 export type Place = {
-  read(): Promise<{ files: Files; answers: Answers | null }>;
+  /** `behind` is each rule the running Lines does not hold yet, where that is known: live.ts. */
+  read(): Promise<{ files: Files; answers: Answers | null; behind?: readonly string[] | null | undefined; /** Lines' own pull requests still open, where a yes goes into one and GitHub said. */ pulls?: readonly OpenPull[] | undefined }>;
   /** Writes the rule and the owner's yes to it. Says what it did, once it is done. */
   convert(draft: { rule: Rule; labels: Labels }, at: string): Promise<string>;
   /** Keeps a press on record and does it. Says what it did, once it is done. */
   press(rule: Pressed, what: Change, at: string): Promise<string>;
+  /** Where a rule runs, changed. It stays accepted, and its lines stay signed. Left out where it cannot be changed. */
+  where?(id: string, to: Runs): Promise<string>;
   /** A yes here waits for something more, like a pull request, before it counts. So a draft stays until it does. */
   waits?(): boolean;
 };
@@ -30,7 +36,7 @@ export type BarTag = { words: string; about: string; tone?: "good" | "caution" }
 export type Where = { says: string; press: string | null; bar?: readonly BarTag[] };
 
 /** A place that is open from the start, with no folder to pick: the hosted workbench's repo. */
-export type Host = { place: Place; line(trouble: string | null): Where; pressed(): Promise<void>; listen?(heard: () => void): void; race?: RaceDoor; labels?: LabelDoor };
+export type Host = { place: Place; line(trouble: string | null): Where; pressed(): Promise<void>; listen?(heard: () => void): void; race?: RaceDoor; labels?: LabelDoor; /** Which rules the running Lines does not hold yet, asked again: live.ts. */ behind?(): Promise<readonly string[] | null> };
 
 /** A press that was refused for a reason, in words fit to show as they are. Nothing changed. */
 export class Refused extends Error {
@@ -43,17 +49,19 @@ export async function askOf({ id, rule }: Pressed, what: Change): Promise<Exclud
   return { kind: what, rule: id };
 }
 
-/** A rule's labels, as labels.json holds them. */
-export const asLabels = (l: Labels) => ({ kind: "lines-rule-labels", version: 1, project: l.project, workflow: l.workflow, type: l.type, tags: l.tags });
+/** A rule's labels, as labels.json holds them: where it runs is said only for one that runs when asked. */
+export const asLabels = (l: Labels) => ({ kind: "lines-rule-labels", version: 1, project: l.project, workflow: l.workflow, type: l.type, ...(l.runs ? { runs: l.runs } : {}), tags: l.tags });
 
 /** What a press did, for a person. `saved` is where it went, in words. */
-export const DID: Record<Change | "convert" | "sign", (id: string, saved: string) => string> = {
+export const DID: Record<Change | "convert" | "sign" | Runs, (id: string, saved: string) => string> = {
+  brief: (id, saved) => `${id} runs in the Brief, on new GitHub issues, and that is saved in ${saved}. It stays accepted.`,
+  asked: (id, saved) => `${id} runs only when asked, and that is saved in ${saved}. It stays accepted.`,
   convert: (id, saved) => `${id} is in Rules, accepted, and saved in ${saved}.`,
   off: (id, saved) => `${id} is off, and that is saved in ${saved}.`,
   on: (id, saved) => `${id} is on, and that is saved in ${saved}.`,
   reopen: (id, saved) => `${id}'s file line is open again, and that is saved in ${saved}. Your Brief takes it when it is next deployed.`,
   undo: (id, saved) => `${id} is a draft again, and that is saved in ${saved}. Your yes and the undo are both on record.`,
-  sign: (id, saved) => `${id}'s lines are signed, and that is saved in ${saved}. Your Brief takes them when it is next deployed.`,
+  sign: (id, saved) => `${id}'s lines are signed, and that is saved in ${saved}.`,
   delete: (id, saved) => `${id} is deleted, and that is saved in ${saved}. Your yes and the Delete are both on record.`,
 };
 
@@ -81,6 +89,16 @@ export function ownPlace(repo: Repo, by: string): Place {
       const ask = await askOf(rule, what);
       await give((files) => giveYes(files, ask, { by, at }));
       return DID[what](rule.id, "your Lines folder");
+    },
+    async where(id, to) {
+      await give(async (files) => {
+        const [rule, labels, brief] = [`rules/${id}/rule.json`, `rules/${id}/labels.json`, "rules/brief.json"].map((p) => JSON.parse(files[p] ?? "null") as Record<string, unknown> | null);
+        if (!rule || !labels) return { ok: false, why: `There is no rule ${id} here that can be read.` };
+        if (to === "brief" && !brief) return { ok: false, why: "rules/brief.json does not say which project and workflow the Brief runs." };
+        const { runs: _was, ...rest } = labels;
+        return saveDraft(files, { rule, labels: to === "asked" ? { ...rest, runs: "asked" } : { ...rest, project: brief?.["project"], workflow: brief?.["workflow"] } });
+      });
+      return DID[to](id, "your Lines folder");
     },
   };
 }

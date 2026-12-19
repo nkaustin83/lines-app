@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { after, beforeEach, test } from "node:test";
 
 import "./agent-imports.ts";
+import type { FlagLines, Line } from "@eve-lines/lane";
 
 const SANDBOX = "made-up/sandbox";
 type Made = { number: number; title: string; body: string | null; labels: { name: string }[]; pull_request?: object };
@@ -102,7 +103,12 @@ test("a Brief takes the issues that fit, and says how many wait", async () => {
   const blocks = await draw(brief);
   assert.ok(blocks.length <= 50);
   assert.match(JSON.stringify(blocks), new RegExp(`${12 - fit} more issues wait`));
-  assert.equal(new Set((await morningBrief()).cards.map((c) => c.subject)).size, 12 - fit, "the next Brief takes the rest");
+  const took = new Set<string>(brief.cards.map((c) => c.subject));
+  for (let more = 12 - fit; more > 0; more -= fit) {
+    const next = new Set((await morningBrief()).cards.map((c) => c.subject));
+    assert.equal(next.size, Math.min(fit, more), "the next Briefs take the rest");
+    for (const subject of next) assert.ok(!took.has(subject) && took.add(subject));
+  }
 });
 
 test("what is sure is filed on the issue, and Undo takes it back", async () => {
@@ -132,7 +138,7 @@ test("a GitHub that does not answer changes nothing, and the one who tapped is t
 });
 
 test("a rule that is not a label never puts one on an issue", async () => {
-  assert.deepEqual(jobs.map((job) => [job.id, addsLabel(job.id)]), [["type", true], ["priority", true], ["area", true], ["has-proof", false]]);
+  assert.deepEqual(jobs.map((job) => [job.id, addsLabel(job.id)]), [["type", true], ["priority", true], ["area", true], ["has-proof", false], ["needs-docs", true], ["effort", true]]);
   issues = [issue("Schedules guide")];
   await assert.rejects(labelIssue({ rule: "has-proof", subject: `${SANDBOX}#${issues[0]!.number}`, pick: "shows" } as any, "add-label"), /adds no label/);
   const brief = await morningBrief();
@@ -178,7 +184,7 @@ test("with the model off, every card asks, and nothing is filed", async () => {
   const brief = await morningBrief();
   const blocks = await draw(brief);
   assert.equal(buttons(blocks).length, 2 * ASKS.length);
-  for (const b of buttons(blocks)) assert.match(blocks[blocks.indexOf(b) - 1].text.text, /^\*(Type|Priority|Area) of #\d+\*, [^\n]+\nLines has no answer from its model this time, so it asks you\./);
+  for (const b of buttons(blocks)) assert.match(blocks[blocks.indexOf(b) - 1].text.text, /^\*(Type of|Priority of|Area of|Needs docs,|Effort of) #\d+\*, [^\n]+\n(?:[^\n]+\n)?Lines has no answer from its model this time, so it asks you\./);
   assert.doesNotMatch(JSON.stringify(blocks), /Lines put these on by itself|Lines thinks/);
   assert.deepEqual(issues.map(labels), [[], []]);
   assert.ok(!asked.some((a) => !a.startsWith("GET")), "nothing was written");
@@ -234,24 +240,27 @@ test("each rule is asked of the model its own signed line names, and one with no
   const before = { LINES_SPIKE: process.env.LINES_SPIKE, LINES_DECISION_MODEL: process.env.LINES_DECISION_MODEL };
   t.after(() => Object.assign(process.env, before));
   const [one, two, three] = jobs;
-  const open = new Map([[one!.id, spikeLine(one!, "maker-a/model-1")], [two!.id, spikeLine(two!, "maker-b/model-2")]]);
+  const open = { open: new Map([[one!.id, spikeLine(one!, "maker-a/model-1") as Line], [two!.id, spikeLine(two!, "maker-b/model-2") as Line]]), flags: new Map() };
+  const fileOf = (a: { line: Line | FlagLines | null } | undefined) => (a?.line as Line | null | undefined)?.file;
   delete process.env.LINES_SPIKE;
   // No name in a variable picks a model: the line is what was measured, and signed.
   for (const name of [undefined, "maker-c/model-3"]) {
     if (name === undefined) delete process.env.LINES_DECISION_MODEL;
     else process.env.LINES_DECISION_MODEL = name;
     const asked = await Promise.all([one, two].map((job) => askingFor(job!, new Set(), open)));
-    assert.deepEqual(asked.map((a) => [a.model, a.line?.model, a.line?.file]), [["maker-a/model-1", "maker-a/model-1", 0.85], ["maker-b/model-2", "maker-b/model-2", 0.85]]);
+    assert.deepEqual(asked.map((a) => [a.model, a.line?.model, fileOf(a)]), [["maker-a/model-1", "maker-a/model-1", 0.85], ["maker-b/model-2", "maker-b/model-2", 0.85]]);
     assert.equal((await askingFor(three!, new Set(), open)).line, null);
   }
-  assert.equal((await askingFor(one!, new Set([one!.id]), open)).line?.file, null, "and a shut rule files nothing");
+  assert.equal(fileOf(await askingFor(one!, new Set([one!.id]), open)), null, "and a shut rule files nothing");
 });
 
 test("a spike runs the made-up rules, and never a copy's own", async () => {
-  const { jobs } = await import("../agent/lib/lane.ts");
-  const { madeUpRuleFiles } = await import("../agent/lib/made-up-rules.ts");
+  const { allJobs, jobs } = await import("../agent/lib/lane.ts");
+  const { madeUpBriefRules, madeUpRuleFiles } = await import("../agent/lib/made-up-rules.ts");
   const { jobFromRule } = await import("@eve-lines/lane");
-  assert.deepEqual(jobs, madeUpRuleFiles.map((rule) => jobFromRule(rule)));
+  assert.deepEqual(allJobs, madeUpRuleFiles.map((rule) => jobFromRule(rule)));
+  assert.deepEqual(jobs.map((job) => job.id), madeUpBriefRules, "and its Brief runs the ones in the Brief alone");
+  assert.ok(allJobs.length > jobs.length);
 });
 
 test("no trace keeps content, and any eval's judge is the pinned decision model", async () => {

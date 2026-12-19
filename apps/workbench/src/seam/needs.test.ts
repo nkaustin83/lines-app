@@ -23,7 +23,7 @@ const NOW: ShellNow = {
   waiting: [{ id: "u1", name: "Dana", since: "2026-12-16T19:00:00.000Z" }],
   sent: [{ key: "d1", rule: "stale", by: "made-up-sender", at: "2026-12-16T19:30:00.000Z" }],
   rules: [
-    { id: "type", state: "signed", signedLine: { model: "typesafe-ai/jev-1.14.0", call: 0.5, file: 0.91 } },
+    { id: "type", state: "signed", signedLines: [{ model: "typesafe-ai/jev-1.14.0", call: 0.5, file: 0.91 }] },
     { id: "area", state: "accepted" },
     { id: "draft-one", state: "draft" },
   ],
@@ -53,12 +53,29 @@ test("with nothing waiting, no card at all, so the Brief keeps its own words; an
 
 test("a race's lines wait only when they differ from the rule's signed ones, and never for a draft", () => {
   assert.equal(proposedOf(NOW).length, 1);
-  const same: ShellNow = { ...NOW, rules: [{ id: "type", state: "signed", signedLine: { model: "typesafe-ai/jev-1.14.0", call: 0.62, file: 0.92 } }] };
+  const same: ShellNow = { ...NOW, rules: [{ id: "type", state: "signed", signedLines: [{ model: "typesafe-ai/jev-1.14.0", call: 0.62, file: 0.92 }] }] };
   assert.equal(proposedOf(same).length, 0);
   assert.equal(proposedOf({ ...NOW, rules: [{ id: "type", state: "draft" }] }).length, 0);
   // Only a rule's newest race counts: an older one proposing other lines waits on nothing.
   const older = { ...RACE, id: "r0", run: { ...RACE.run, models: [{ ...RACE.run.models[0]!, line: { call: 0.4, file: null } }] } };
   assert.equal(proposedOf({ ...NOW, races: [RACE, older] }).length, 1);
+});
+
+const side = (line: { call: number; file: number | null } | null) => ({ cases: 100, right: 98, rightRate: 0.98, lowestRate: 0.94, line, why: line ? null : "Too few.", callWants: 0, fileWants: 0 });
+const FLAG_RACE = { id: "r2", rule: "is-bug", endedAt: AT, run: { spentUsd: 0.01, ranAt: "2026-12-18T10:00:00.000Z", models: [{ id: "made-up/m", asked: 200, right: 196, rightRate: 0.98, line: null, sides: { yes: side({ call: 0.6, file: 0.9 }), no: side({ call: 0.7, file: 0.95 }) } }] } };
+test("a Flag's race waits with both its sides, and a side the owner left out when they signed from it waits on nothing", () => {
+  const now = (signedLines: object[]): ShellNow => ({ ...NOW, races: [FLAG_RACE], rules: [{ id: "is-bug", state: signedLines.length ? "signed" : "accepted", signedLines: signedLines as never }] });
+  const [p] = proposedOf(now([]));
+  assert.deepEqual(p?.lines.map((l) => [l.answer, l.call, l.file]), [["yes", 0.6, 0.9], ["no", 0.7, 0.95]]);
+  assert.match(String(Feed.parse(feedOf(now([]))).cards.find((c) => c.kind === "lines")?.title), /yes: suggest at 0\.6, file at 0\.9; no: suggest at 0\.7, take it at 0\.95, not yet signed$/);
+  const yes = { model: "made-up/m", answer: "yes", call: 0.6, file: 0.9 };
+  assert.equal(proposedOf(now([{ ...yes, measuredAt: FLAG_RACE.run.ranAt }])).length, 0, "signed from this race, one side by choice");
+  assert.equal(proposedOf(now([{ ...yes, measuredAt: "2026-12-01T10:00:00.000Z" }])).length, 1, "signed from an older race, so its no side is new");
+});
+
+test("a race brought here from a laptop proposes nothing, so nothing waits on it", () => {
+  const brought = { ...RACE, run: { ...RACE.run, models: [{ ...RACE.run.models[0]!, line: null }] } };
+  assert.equal(proposedOf({ ...NOW, races: [brought] }).length, 0);
 });
 
 test("each figure is read from what Lines keeps, opens what it counts, and says so in words when there is nothing", () => {

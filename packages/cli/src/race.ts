@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renam
 import { basename, isAbsolute, join, relative } from "node:path";
 
 import { PostgresStore, TicketStore, type LabeledCase } from "@eve-lines/lane";
-import { caseFileOf, casesFor, closedIssues, fromTaps, gatewayAsk, gitHubIssue, listModels, MOCK_MODEL, mockAsk, parseRaceRun, planRace, runRace, type CaseFile, type RaceModel, type RaceRun } from "@eve-lines/race";
+import { caseFileOf, casesFor, casesOfRace, closedIssues, issuesByNumber, fromTaps, gatewayAsk, gitHubIssue, listModels, MOCK_MODEL, mockAsk, parseRaceRun, planRace, runRace, type Case, type CaseFile, type RaceModel, type RaceRun, type SameAs } from "@eve-lines/race";
 import { exceptionsOf, readRuleset, type RuleState, type Ruleset } from "@eve-lines/rules";
 import { diskRepo } from "@eve-lines/rules/disk";
 import { parseCaseLabels } from "@eve-lines/shapes";
@@ -31,10 +31,11 @@ function readCases(io: Io, file: string): { file: CaseFile; path: string } {
   }
 }
 
-const casesOf = (file: CaseFile, r: RuleState, files: Readonly<Record<string, string>>) => {
+const foldOf = (r: RuleState, files: Readonly<Record<string, string>>) => {
   const text = files[`rules/${r.id}/cases.json`];
-  return casesFor(file, r.rule, text === undefined ? null : parseCaseLabels(JSON.parse(text)));
+  return text === undefined ? null : parseCaseLabels(JSON.parse(text));
 };
+const casesOf = (file: CaseFile, r: RuleState, files: Readonly<Record<string, string>>) => casesFor(file, r.rule, foldOf(r, files));
 
 /** How many cases a file holds for each rule, by option. */
 async function count(io: Io, file: CaseFile, path: string): Promise<void> {
@@ -170,6 +171,20 @@ function report(io: Io, run: RaceRun): void {
   for (const m of run.models) {
     const how = m.rightRate === null ? "no answer" : `right ${m.right} of ${m.asked - m.failed}, ${(100 * m.rightRate).toFixed(1)}%, and no lower than ${(100 * (m.lowestRate ?? 0)).toFixed(1)}%`;
     io.say(`  ${m.id}: ${how}${m.failed ? `, ${m.failed} failed` : ""}. ${cents(m.spentUsd)}. ${timeOf(run, m.id)}`);
+    if (m.misses) {
+      const { oneLow, oneHigh, moreLow, moreHigh } = m.misses;
+      io.say(`    Of its wrong ones: ${oneLow} one level low, ${oneHigh} one level high, ${moreLow + moreHigh} two or more (${moreLow} low, ${moreHigh} high).`);
+    }
+    const beside = run.sameAs?.models.find((x) => x.id === m.id);
+    if (beside) io.say(`    On the ${beside.cases} cases both answered, it was right on ${beside.right}, and ${run.sameAs?.rule} was right on ${beside.wasRight}.`);
+    if (m.sides) {
+      for (const answer of ["yes", "no"] as const) {
+        const s = m.sides[answer];
+        io.say(`    On ${answer}: right ${s.right} of ${s.cases}${s.lowestRate === null ? "" : `, and no lower than ${(100 * s.lowestRate).toFixed(1)}%`}. ${s.line === null ? `No lines: ${s.why}` : `It would suggest at ${s.line.call}${s.line.file !== null ? `, and ${answer === "yes" ? "file" : "do nothing, without asking,"} at ${s.line.file}` : s.fileWants ? `. A file line needs about ${s.fileWants} more it answers ${answer}` : ""}.`}`);
+      }
+      if (m.letPast !== null && m.letPast !== undefined) io.say(`    A sure no would have let ${m.letPast} real ${m.letPast === 1 ? "yes" : "yeses"} past.`);
+      continue;
+    }
     io.say(m.line === null ? `    No lines: ${m.why}` : `    It would suggest at ${m.line.call}${m.line.file === null ? ", and file nothing" : `, and file at ${m.line.file}`}.`);
   }
 }
@@ -197,13 +212,35 @@ export function progress(io: Io, calls: number, everyMs = PROGRESS_MS): { onRow:
   return { onRow: (row) => void rows.push(row), stop: () => clearInterval(timer) };
 }
 
+interface Found {
+  readonly cases: readonly Case[];
+  readonly from: CaseFile["from"];
+  readonly path: string;
+  readonly sameAs?: SameAs;
+}
+
+function fromFile(io: Io, name: string, state: RuleState, files: Readonly<Record<string, string>>): Found {
+  const { file, path } = readCases(io, name);
+  return { cases: casesOf(file, state, files), from: file.from, path };
+}
+
+/** The very cases another rule was last raced on: its recorded answers, and each issue's words read again from GitHub. */
+async function fromRace(io: Io, other: string, state: RuleState, files: Readonly<Record<string, string>>): Promise<Found> {
+  const found = latestRun(io, other);
+  if (found === null) throw new Stop(`${other} has not been raced here, so there are no cases of its to use.`);
+  const got = await casesOfRace({ race: found.run, rule: state.rule, labels: foldOf(state, files), read: (ids) => issuesByNumber(ids, gitHub(io)) });
+  if ("why" in got) throw new Stop(got.why);
+  return { ...got, path: `${other}'s race, ${found.path}` };
+}
+
 export async function race(io: Io, flags: Flags, id: string): Promise<number> {
   const { set, files } = await ruleset(io);
   const state = set.rules.find((r) => r.id === id);
   if (!state) throw new Stop(`There is no rule ${id}.`);
   if (state.state === "draft") throw new Stop(`${id} is a draft. Accept it before you race it: lines accept ${id}.`);
-  if (flags.cases === undefined) throw new Stop(`Say which cases: lines race ${id} --cases <file> --models <id,id>.`);
-  const { file, path } = readCases(io, flags.cases);
+  const same = flags["same-as"];
+  if (flags.cases === undefined && same === undefined) throw new Stop(`Say which cases: lines race ${id} --cases <file> --models <id,id>.`);
+  if (flags.cases !== undefined && same !== undefined) throw new Stop("Say --cases, or --same-as, and not both.");
 
   let chosen: RaceModel[];
   if (mock(io)) chosen = [MOCK_MODEL];
@@ -218,10 +255,12 @@ export async function race(io: Io, flags: Flags, id: string): Promise<number> {
     });
   }
 
-  const planned = planRace({ rule: state.rule, cases: casesOf(file, state, files), from: file.from, models: chosen, exceptions: exceptionsOf(set, files, id) });
+  const { cases, from, path, sameAs } = same === undefined ? fromFile(io, flags.cases as string, state, files) : await fromRace(io, same, state, files);
+  const planned = planRace({ rule: state.rule, cases, from, models: chosen, exceptions: exceptionsOf(set, files, id), sameAs });
   if ("why" in planned) throw new Stop(planned.why);
   const { plan } = planned;
-  io.say(`${id}, on ${plan.cases.length} cases from ${path}: ${Object.entries(plan.byOption).map(([o, n]) => `${o} ${n}`).join(", ")}.`);
+  io.say(`${id}, on ${plan.cases.length} cases from ${path}: ${state.rule.options.map((o) => `${o.id} ${plan.byOption[o.id]}`).join(", ")}.`);
+  if (sameAs) io.say(`  The right answers are the ones ${sameAs.race.rule}'s race recorded on ${sameAs.race.ranAt.slice(0, 10)}. Each issue's words were read just now, so some may have been edited since.${sameAs.left ? ` ${sameAs.left} of its cases are left out: the issue is gone, moved, or could not be read.` : ""}`);
   for (const d of plan.dropped) io.say(`  ${d.why}`);
   for (const m of plan.models) io.say(`  ${m.id}: ${m.calls} calls, about ${cents(m.usd)}.`);
   io.say(`About ${cents(plan.estimateUsd)} in all.`);
@@ -255,7 +294,7 @@ export async function race(io: Io, flags: Flags, id: string): Promise<number> {
   if (run.unbilled) io.say(`${run.unbilled} answers came with no bill, so what was really spent may be more. The gateway's own page says.`);
   io.say(`Raced. ${cents(run.spentUsd)} spent, of a cap of ${cents(run.capUsd)}.${run.stopped ? ` ${run.stopped}` : ""}`);
   report(io, run);
-  io.say(`Kept in ${out}. ${run.models.some((m) => m.line) ? `To sign: lines sign ${id}.` : `${id} keeps asking.`}`);
+  io.say(`Kept in ${out}. ${run.models.some((m) => m.line || m.sides?.yes.line || m.sides?.no.line) ? `To sign: lines sign ${id}.` : `${id} keeps asking.`}`);
   return 0;
 }
 

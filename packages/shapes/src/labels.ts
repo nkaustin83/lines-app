@@ -7,7 +7,13 @@
 // draft, and rule.json's frozen shape stays as it is. Whatever reads rules reads rules/<id>/rule.json only, so neither
 // file is taken for a rule. A frozen shape changes only by the engine lane, in one commit, with one line in that
 // commit that says what changed and which lane follows.
+//
+// Changed Dec 18, 2026, by Nate's order of that day, Phase H: the optional `runs`, "asked" for a rule that runs only when
+// asked. A file without it reads as it did. The runs and workbench lanes follow. And the type "flag", what a rule does when
+// it marks, is "mark" now: "flag" is kept readable, through doesOf, since a copy made before has it on its lists.
 import { z } from "zod";
+
+import type { BriefOf } from "./config.ts";
 
 const slug = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "lowercase words joined by dashes");
 const slugs = (what: string) =>
@@ -22,8 +28,10 @@ export const LabelsSchema = z
     project: slug,
     /** The workflow within the project, from the lists. Required: one project and one workflow for each rule. */
     workflow: slug,
-    /** What the rule does in the app, from the lists: label, route, flag, and what Nate adds. */
+    /** What the rule does in the app, from the lists: label, route, mark, and what Nate adds. Read it through doesOf. */
     type: slug,
+    /** "asked" for a rule that runs only when asked. Absent: it runs in the Brief when its project and workflow are the Brief's. */
+    runs: z.literal("asked").optional(),
     /** Free tags, for what cuts across projects, like github or triage. */
     tags: slugs("tag"),
     /** Present, and true, only on a made-up example. */
@@ -56,12 +64,22 @@ export function parseLists(input: unknown): Lists {
   return ListsSchema.parse(input);
 }
 
+/** What a rule does, by its one name. "flag" was the old word for "mark", and a copy made before Dec 18, 2026 still has it. */
+export const doesOf = (type: string): string => (type === "flag" ? "mark" : type);
+
+/** The lists' types, each by its one name, with none twice. */
+export const typesOf = (lists: Pick<Lists, "types">): string[] => [...new Set(lists.types.map(doesOf))];
+
+/** Whether a rule runs in the Brief, on each new issue: its project and workflow are the Brief's, and it is not kept for when asked. */
+export const runsInBrief = (labels: Pick<Labels, "project" | "workflow" | "runs"> | null, of: Pick<BriefOf, "project" | "workflow"> | null): boolean =>
+  labels !== null && of !== null && labels.runs !== "asked" && labels.project === of.project && labels.workflow === of.workflow;
+
 /** Why a rule's labels are not on the lists, in plain words, or an empty list. */
 export function offTheLists(labels: Labels, lists: Lists): string[] {
   const out: string[] = [];
   if (!lists.projects.includes(labels.project)) out.push(`its project, ${labels.project}, is not on the lists`);
   if (!lists.workflows.includes(labels.workflow)) out.push(`its workflow, ${labels.workflow}, is not on the lists`);
-  if (!lists.types.includes(labels.type)) out.push(`its type, ${labels.type}, is not on the lists`);
+  if (!typesOf(lists).includes(doesOf(labels.type))) out.push(`its type, ${labels.type}, is not on the lists`);
   return out;
 }
 

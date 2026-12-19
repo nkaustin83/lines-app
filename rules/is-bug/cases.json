@@ -1,0 +1,9 @@
+{
+  "kind": "lines-case-labels",
+  "version": 1,
+  "fold": {
+    "bug": "yes",
+    "enhancement": "no",
+    "registry-request": "no"
+  }
+}

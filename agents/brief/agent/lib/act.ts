@@ -1,5 +1,5 @@
 // How the Brief acts on a signed line, apart from eve, so a test can hold it.
-import { shutFileLines, UNDO_GUARD, type Line, type Ticket } from "@eve-lines/lane";
+import { fileLineShut, shutFileLines, UNDO_GUARD, type FlagLines, type Line, type Ticket } from "@eve-lines/lane";
 
 import { briefReopened } from "./brief-rules.generated.ts";
 
@@ -31,7 +31,10 @@ export function undosCounted(tickets: readonly Ticket[], reopened: Readonly<Reco
   return new Map([...filed].map(([rule, of]) => [rule, of.toSorted((a, b) => at(a) - at(b)).slice(-UNDO_GUARD.last).filter((t) => t.state === "undone").length]));
 }
 
-/** A signed line as the Brief acts on it. With its file line shut, it acts as a call line: it marks the pick likely, and asks. */
-export function asActed(line: Line, shut: ReadonlySet<string>): Line {
-  return UNDO_GUARD_BUILT && !shut.has(line.job) ? line : { ...line, file: null };
+/**
+ * A signed line as the Brief acts on it. With its file line shut, it acts as a call line: it marks the pick likely, and asks.
+ * A Flag's yes side alone shuts: a sure no files nothing, so there is no undo of one to count.
+ */
+export function asActed<T extends Line | FlagLines>(line: T, shut: ReadonlySet<string>): T {
+  return UNDO_GUARD_BUILT && !shut.has(line.job) ? line : fileLineShut(line);
 }

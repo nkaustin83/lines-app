@@ -3,10 +3,12 @@
 // browser's own menu. Until 0.6.5 Lines stopped the ? itself, by Nate's pick, Dec 9: "Lines stops it now, WX later".
 import { expect, type Page, test } from "@playwright/test";
 
+import { newRule as start } from "./new-rule.ts";
+
 /** The form of a new rule, in Rules. */
 const newRule = async (page: Page) => {
   await page.getByRole("button", { name: /Rules/ }).first().click();
-  await page.getByRole("button", { name: "New rule" }).click();
+  await start(page);
 };
 
 const QUESTION = "Is this GitHub issue stale?";

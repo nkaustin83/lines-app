@@ -10,10 +10,13 @@ export const RULE_SURFACE_CSS = `
 .rule-draft fieldset { border: 1px solid var(--wx-border); border-radius: 8px; padding: 10px 12px; display: grid; gap: 10px; margin: 0; min-width: 0; }
 .rule-draft legend { font-size: 13px; padding: 0 4px; }
 .rule-draft .option { display: grid; grid-template-columns: minmax(0, 12rem) minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.rule-draft .acts { display: flex; gap: 6px; }
+.rule-draft .level { grid-template-columns: minmax(0, 9rem) minmax(0, 1fr) auto; }
 .rule-draft .row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
 .rule-draft .row label { display: flex; gap: 6px; align-items: center; }
 .rule-draft input[type=checkbox] { accent-color: var(--wx-accent); }
 .rule-draft button { font: inherit; font-size: 14px; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--wx-border-2); background: var(--wx-surface); color: var(--wx-text); }
+.rule-draft button:disabled { color: var(--wx-text-2); border-color: var(--wx-border); background: none; cursor: default; }
 .rule-draft button:hover:not(:disabled) { border-color: var(--wx-text); }
 .rule-draft .note { margin: 0; font-size: 13px; color: var(--wx-text-2); }
 @media (max-width: 560px) { .rule-draft .option { grid-template-columns: minmax(0, 1fr); } }

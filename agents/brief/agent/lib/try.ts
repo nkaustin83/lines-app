@@ -1,7 +1,7 @@
 // A visitor's try: an issue they type, asked of each signed rule, and what the dial would do with each answer.
 // It decides and never applies. Nothing it can reach posts to Slack, writes to GitHub, runs a tool, or undoes one:
 // test/try.test.ts holds every file this one leads to. Nothing a visitor types is kept, logged, or sent back.
-import { decide, type CallLogEntry, type Store } from "@eve-lines/lane";
+import { decide, doesNothing, type CallLogEntry, type Store } from "@eve-lines/lane";
 import { createGateway, type Experimental_DecisionModel as DecisionModel } from "ai";
 import { z } from "zod";
 
@@ -23,8 +23,8 @@ export interface Tried {
   /** Null when no model answered. */
   readonly pick: string | null;
   readonly score: number | null;
-  /** What the dial does with it. A try does none of them. */
-  readonly does: (typeof DIAL)[keyof typeof DIAL];
+  /** What the dial does with it, or nothing, for a Flag's sure no. A try does none of them. */
+  readonly does: (typeof DIAL)[keyof typeof DIAL] | "nothing";
 }
 
 function say(status: number, body: unknown, headers: Record<string, string> = {}): Response {
@@ -156,7 +156,8 @@ async function answer(request: Request, env: Env, options: TryOptions): Promise<
         const model = options.model === undefined ? asking.model : options.model;
         // Zero retention whatever the line says: a signed exception covers the owner's cases, and never a visitor's words.
         const { reading, result } = await decide({ job: rule, subject: "a visitor's try", state, model, line: asking.line, store, zeroDataRetention: true });
-        return { rule: rule.id, pick: reading.pick, score: reading.probability, does: DIAL[result.band] };
+        const sureNo = result.band === "sure" && reading.pick !== null && doesNothing({ form: rule.form, pick: reading.pick });
+        return { rule: rule.id, pick: reading.pick, score: reading.probability, does: sureNo ? "nothing" : DIAL[result.band] };
       }),
     );
     const refused = refusalOf(calls);

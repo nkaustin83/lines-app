@@ -1,12 +1,12 @@
 // The morning's work, with no generative model and no agent turn: read the issues, ask each rule, file what is sure,
 // and draw the Brief.
-import { apply, appMayApply, decide, type BriefCard, type BriefRecord, type CallLogEntry, type Job, type Ticket } from "@eve-lines/lane";
+import { apply, appMayApply, decide, labelsFor, optionList, type BriefCard, type BriefRecord, type CallLogEntry, type Job, type Ticket } from "@eve-lines/lane";
 
 import { issuesThatFit, type BriefItem } from "./brief";
 import { dayStarts, underCap } from "./cap";
 import { repoIssues, type Issue, type Issues } from "./github";
 import { shutRules, undosCounted } from "./act";
-import { addsLabel, askingFor, jobs, signedLineOf } from "./lane";
+import { addsLabel, allJobs, askingFor, jobs, signedLineOf } from "./lane";
 import { labelIssue } from "./label";
 import { gitHubIsOpen } from "./outside";
 import { watching } from "./refused";
@@ -24,9 +24,11 @@ export function issuesSource(): Issues {
   return process.env.LINES_SPIKE === "1" && !gitHubIsOpen() ? madeUp : repoIssues();
 }
 
-/** Whether a person already gave this issue one of the rule's labels. */
+/** Whether a person already gave this issue a label the rule could put on: a Flag's is named after the rule. */
 function isLabeled(issue: Issue, job: Job): boolean {
-  return addsLabel(job.id) && issue.labels.some((label) => Object.hasOwn(job.options, label));
+  if (!addsLabel(job.id)) return false;
+  const could = labelsFor({ id: job.id, form: job.form, options: optionList(job) });
+  return issue.labels.some((label) => could.includes(label));
 }
 
 /** Who files what is sure. */
@@ -74,6 +76,7 @@ export async function morningBrief(now = new Date(), seen: (entry: CallLogEntry)
       }
       const decision = await decide({ job, subject, state: { title: issue.title, body: issue.body }, model, line, store });
       const [top] = decision.tickets;
+      // A Flag's sure no is never filed: there is nothing to do. Its card keeps the decision, so no later Brief asks or pays again.
       if (top !== undefined && addsLabel(job.id) && appMayApply(top)) {
         await apply(store, top.id, { kind: "app", id: APP }, (ticket) => labelIssue(ticket, "add-label"));
       }
@@ -93,10 +96,10 @@ export async function itemsOf(brief: BriefRecord): Promise<BriefItem[]> {
   const undos = undosCounted(tickets);
   const shut = shutRules(tickets);
   // Each rule's signed line, as it was signed: a card says the number it files at, and a shut one says so apart.
-  const lines = new Map(jobs.map((job) => [job.id, signedLineOf(job)] as const));
+  const lines = new Map(allJobs.map((job) => [job.id, signedLineOf(job)] as const));
   return brief.cards.map((card) => ({
-    // A rule turned off since keeps its card, without its sentences.
-    job: jobs.find((job) => job.id === card.rule) ?? { id: card.rule, options: {}, floor: "ask" },
+    // A rule that has left the Brief since keeps its card whole. One turned off since keeps it without its sentences.
+    job: allJobs.find((job) => job.id === card.rule) ?? { id: card.rule, options: {}, floor: "ask" },
     subject: card.subject,
     title: titles.get(card.subject) ?? null,
     tickets: (card.decisionId === null ? [] : (byDecision.get(card.decisionId) ?? [])).toSorted((a, b) => a.rank - b.rank),

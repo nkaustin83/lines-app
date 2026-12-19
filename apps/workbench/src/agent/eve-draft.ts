@@ -1,7 +1,7 @@
 // What the workbench asks eve for, and what it takes from the answer. No import here runs, so plain Node tests it.
 //
 // eve drafts only what CLAUDE.md lets a model draft: the rule's question, its options and each option's sentence, and its
-// way out, with the rule's id to name it. Lines fills in every other field of rule.json itself, as a draft: the floor,
+// way out, with the rule's id to name it and its type, Sort, Flag or Rate, which says what its options are. Lines fills in every other field of rule.json itself, as a draft: the floor,
 // undo, outside effect, the options that only ask, and who drafted it. So nothing eve sends can say a rule was accepted.
 // A drafted way out is held for a person: Lines puts it in askOnly, as area does with another-area, by planning's word,
 // Dec 9. eve never chooses askOnly: what it sends there is dropped.
@@ -23,9 +23,10 @@ export const RULE_DRAFT_OUTPUT = {
         {
           type: "object",
           additionalProperties: false,
-          required: ["id", "question", "options", "wayOut"],
+          required: ["id", "form", "question", "options", "wayOut"],
           properties: {
             id: { type: "string" },
+            form: { type: "string", enum: ["sort", "flag", "rate"] },
             question: { type: "string" },
             options: {
               type: "array",
@@ -54,11 +55,14 @@ export function ruleFromAgent(answer: unknown): Record<string, unknown> | null {
   const d = record(record(answer)?.["draft"]);
   if (!d) return null;
   const options = Array.isArray(d["options"]) ? d["options"].map((o) => ({ id: record(o)?.["id"], sentence: record(o)?.["sentence"] })) : d["options"];
-  const wayOut = d["wayOut"] ?? null;
+  // A Sort never says its type, as its file never does. A Flag and a Rate have no way out, so one sent there is dropped.
+  const form = d["form"] === "flag" || d["form"] === "rate" ? d["form"] : null;
+  const wayOut = form === null ? (d["wayOut"] ?? null) : null;
   return {
     kind: "lines-rule",
     version: 1,
     id: d["id"],
+    ...(form === null ? {} : { form }),
     question: d["question"],
     options,
     wayOut,

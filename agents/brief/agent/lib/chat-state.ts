@@ -1,8 +1,8 @@
 // What is going on in this Lines, for the chat to answer from: its rules, how each has done, the last races' counts, and the
 // last Brief's cards. An issue is named by its number, and none of its words are here: they are a stranger's.
-import type { Store, Ticket } from "@eve-lines/lane";
+import { isSureNo, labelFor, type Store, type Ticket } from "@eve-lines/lane";
 import type { Ruleset } from "@eve-lines/rules";
-import type { Rule, SignedLine } from "@eve-lines/shapes";
+import { formOf, type Rule, type SignedLine } from "@eve-lines/shapes";
 
 export interface From {
   /** The rules, by rulesNow or rulesAsBuilt. */
@@ -15,28 +15,63 @@ export interface From {
 const MOST_RULES = 40;
 const MOST_CARDS = 30;
 
-const ruleOf = (rule: Rule, line: SignedLine | null) => ({
+/** A rule's type, as a person reads it. */
+const TYPE = { sort: "Sort", flag: "Flag", rate: "Rate" } as const;
+
+const lineOf = (line: SignedLine | null) =>
+  line && { model: line.model, callLine: line.call, fileLine: line.file, signedAt: line.signedAt, measuredOnCases: line.evidence.cases, rightRate: line.evidence.rightRate, aboveCallLine: line.evidence.aboveCall, aboveFileLine: line.evidence.aboveFile };
+
+const NOT_SIGNED = "not signed, so it always asks about this answer";
+
+/** A Flag is signed one side at a time, and a Sort or a Rate by one line. */
+function signedOf(rule: Rule, lines: readonly SignedLine[]) {
+  const side = (answer: "yes" | "no") => lineOf(lines.find((l) => l.answer === answer) ?? null);
+  if (rule.form !== "flag") return { signedLine: lineOf(lines[0] ?? null) };
+  return { signedLines: lines.length === 0 ? null : { yes: side("yes") ?? NOT_SIGNED, no: side("no") ?? NOT_SIGNED } };
+}
+
+const ruleOf = (rule: Rule, lines: readonly SignedLine[], inBrief: boolean) => ({
   id: rule.id,
+  type: TYPE[formOf(rule)],
+  runs: inBrief ? "in the Brief, on new GitHub issues" : "only when asked",
   question: rule.question,
-  options: Object.fromEntries(rule.options.map((o) => [o.id, o.sentence])),
+  // In the rule's own order, which is a Rate's scale, lowest first.
+  options: rule.options.map((o) => ({ id: o.id, sentence: o.sentence })),
   wayOut: rule.wayOut,
   onlyEverAsks: rule.askOnly,
   withNoSignedLine: rule.floor === "ask" ? "asks about every case" : "adds nothing",
-  signedLine: line && { model: line.model, callLine: line.call, fileLine: line.file, signedAt: line.signedAt, measuredOnCases: line.evidence.cases, rightRate: line.evidence.rightRate, aboveCallLine: line.evidence.aboveCall, aboveFileLine: line.evidence.aboveFile },
+  ...signedOf(rule, lines),
 });
 
 /** Every rule as it is now in the repo the rules are in. */
 export function rulesNow({ owner, rules }: Ruleset) {
-  return { owner, rules: rules.slice(0, MOST_RULES).map(({ rule, line, state, off, changedSinceAccepted }) => ({ ...ruleOf(rule, line), state, off, changedSinceAccepted })) };
+  return { owner, rules: rules.slice(0, MOST_RULES).map(({ rule, lines, inBrief, state, off, changedSinceAccepted }) => ({ ...ruleOf(rule, lines, inBrief), state, off, changedSinceAccepted })) };
 }
 
-/** The rules the Brief runs, as this Lines was deployed with them, for one who may not read that repo. */
-export function rulesAsBuilt(rules: readonly Rule[], lines: readonly SignedLine[], owner: string | null) {
-  return { owner, note: "These are the rules that run, as of the last deploy. Drafts, and rules that are off, are not here.", rules: rules.slice(0, MOST_RULES).map((rule) => ruleOf(rule, lines.find((l) => l.rule === rule.id) ?? null)) };
+/** The rules that run, in the Brief or only when asked, as this Lines was deployed with them, for one who may not read that repo. */
+export function rulesAsBuilt(rules: readonly Rule[], lines: readonly SignedLine[], owner: string | null, inBrief: readonly string[]) {
+  return { owner, note: "These are the rules that run, as of the last deploy. Drafts, and rules that are off, are not here.", rules: rules.slice(0, MOST_RULES).map((rule) => ruleOf(rule, lines.filter((l) => l.rule === rule.id), inBrief.includes(rule.id))) };
 }
+
+interface RacedLines {
+  readonly line: { readonly call: number; readonly file: number | null } | null;
+  readonly why: string | null;
+}
+interface RacedModel extends RacedLines {
+  readonly id: string;
+  readonly asked: number;
+  readonly failed: number;
+  readonly right: number;
+  readonly rightRate: number | null;
+  readonly sides?: Readonly<Record<"yes" | "no", RacedLines & { readonly cases: number; readonly right: number; readonly rightRate: number | null }>>;
+  readonly letPast?: number | null;
+  readonly misses?: unknown;
+}
+
+const proposed = ({ line, why }: RacedLines) => ({ proposedLines: line && { callLine: line.call, fileLine: line.file }, noLinesBecause: why });
 
 function raceOf({ rule, started_at, ended_at, why, run }: Record<string, unknown>) {
-  const { estimateUsd, spentUsd, stopped, models } = (run ?? {}) as { estimateUsd?: number; spentUsd?: number; stopped?: string | null; models?: { id: string; asked: number; failed: number; right: number; rightRate: number | null; line: { call: number; file: number | null } | null; why: string | null }[] };
+  const { estimateUsd, spentUsd, stopped, models } = (run ?? {}) as { estimateUsd?: number; spentUsd?: number; stopped?: string | null; models?: RacedModel[] };
   return {
     rule,
     startedAt: started_at,
@@ -44,7 +79,12 @@ function raceOf({ rule, started_at, ended_at, why, run }: Record<string, unknown
     why: why ?? stopped ?? null,
     estimateUsd,
     spentUsd,
-    models: models?.map(({ id, asked, failed, right, rightRate, line, why }) => ({ id, asked, failed, right, rightRate, proposedLines: line && { callLine: line.call, fileLine: line.file }, noLinesBecause: why })),
+    models: models?.map(({ id, asked, failed, right, rightRate, sides, letPast, misses, ...lines }) => ({
+      id, asked, failed, right, rightRate,
+      // A Flag's lines are by side, and a Rate's wrong answers are counted by how far and which way.
+      ...(sides === undefined ? proposed(lines) : { sides: Object.fromEntries((["yes", "no"] as const).map((side) => [side, { cases: sides[side].cases, right: sides[side].right, rightRate: sides[side].rightRate, ...proposed(sides[side]) }])), realYesesASureNoWouldLetPast: letPast ?? null }),
+      ...(misses === undefined ? {} : { misses }),
+    })),
   };
 }
 
@@ -56,12 +96,16 @@ export function byDecision(tickets: readonly Ticket[]): ReadonlyMap<string, read
   return all;
 }
 
-/** What became of a decision. Who tapped is not said: only whether a person did, or Lines did it by itself. */
-function became(of: readonly Ticket[]): { is: "waiting for a person" | "filed by Lines" | "picked by a person" | "undone"; label: string | null } {
+/**
+ * What became of a decision. Who tapped is not said: only whether a person did, or Lines did it by itself. A Flag's sure no waits
+ * for no one. `label` is the one it put on, which a person's no does not have, so `picked` says the answer.
+ */
+function became(of: readonly Ticket[]): { is: "waiting for a person" | "a sure no, so no one was asked" | "filed by Lines" | "picked by a person" | "undone"; picked: string | null; label: string | null } {
   const done = of.find((t) => t.state === "applied") ?? of.find((t) => t.state === "undone");
-  if (done === undefined) return { is: "waiting for a person", label: null };
-  if (done.state === "undone") return { is: "undone", label: done.pick };
-  return { is: done.appliedBy?.startsWith("lines:") ? "filed by Lines" : "picked by a person", label: done.pick };
+  if (done === undefined) return { is: of.some(isSureNo) ? "a sure no, so no one was asked" : "waiting for a person", picked: null, label: null };
+  const what = { picked: done.pick, label: labelFor(done) };
+  if (done.state === "undone") return { is: "undone", ...what };
+  return { is: done.appliedBy?.startsWith("lines:") ? "filed by Lines" : "picked by a person", ...what };
 }
 
 /** How each rule has done so far, and the last Brief. */

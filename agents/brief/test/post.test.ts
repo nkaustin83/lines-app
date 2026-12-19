@@ -57,7 +57,7 @@ test("it posts one Brief, and the next says there is nothing new", async () => {
   assert.match(words(), /A theme/);
   await ask();
   assert.match(words(), /No new issues/);
-  assert.doesNotMatch(words(), /No rule is accepted/);
+  assert.doesNotMatch(words(), /No rule runs in the Brief/);
   assert.deepEqual(told, []);
 });
 
@@ -66,7 +66,7 @@ test("with no rule accepted, the Brief, by a mention or the morning, says so rat
   issues = [issue("A stranger's first issue")];
   await ask();
   await postBrief(async (message: any) => (posts.push(message.blocks), { ok: true }), []);
-  assert.match(words(), /No rule is accepted yet\. Accept one on the Rules page, and the Brief reads issues for it\./);
+  assert.match(words(), /No rule runs in the Brief now\. On the Rules page, accept one that runs in the Brief, turn one on, or move one into the Brief, and the Brief reads issues for it\./);
   assert.doesNotMatch(words(), /No new issues/);
 });
 
@@ -82,7 +82,7 @@ test("a Brief Slack refuses loses nothing: the next one asks again, and lists wh
   assert.match(words(), /Lines put these on by itself/);
   assert.match(words(), /"lines:undo"/);
   assert.match(words(), /Priority of #/);
-  assert.match(words(), / 2 questions need you\./);
+  assert.match(words(), / 3 questions need you\./);
   await ask();
   assert.doesNotMatch(words(), /Lines put these on by itself/, "and it is listed once");
 });

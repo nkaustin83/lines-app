@@ -1,16 +1,17 @@
 // A race: an accepted rule, its cases, and the models a person names. Planning one states its cost and calls nothing.
 // Running one needs a cap, and it stops before it passes it. The command line and the hosted workbench call this same code.
 import { jobFromRule, questionFingerprint, type Asked, type Job } from "@eve-lines/lane";
-import { parseRule, type Rule } from "@eve-lines/shapes";
+import { formOf, parseRule, type AskedAs, type Rule } from "@eve-lines/shapes";
 
 import type { Case, CaseFile } from "./cases.ts";
-import { mayRace, trains, type RaceModel } from "./models.ts";
+import { mayRace, trains, wayFor, type RaceModel } from "./models.ts";
 import { budget, runPool } from "./money.ts";
 import { TARGETS, type Targets } from "./propose.ts";
+import { besideOf, type SameAs } from "./same.ts";
 import { readRows, type RaceRun } from "./shape.ts";
 
 /** Asks one model about one case. It never throws. */
-export type Ask = (model: RaceModel, job: Job, state: Case["state"], options: { readonly zeroDataRetention: boolean; readonly signal?: AbortSignal | undefined }) => Promise<Asked>;
+export type Ask = (model: RaceModel, job: Job, state: Case["state"], options: { readonly zeroDataRetention: boolean; readonly askedAs: AskedAs; readonly signal?: AbortSignal | undefined }) => Promise<Asked>;
 
 export interface Plan {
   readonly rule: Rule;
@@ -21,7 +22,9 @@ export interface Plan {
   readonly cases: readonly Case[];
   /** Cases for each option. */
   readonly byOption: Readonly<Record<string, number>>;
-  readonly models: readonly (RaceModel & { readonly exemptionSignedBy?: string | undefined; readonly calls: number; readonly usd: number })[];
+  /** The race whose cases these are, when they are one's. */
+  readonly sameAs?: SameAs | undefined;
+  readonly models: readonly (RaceModel & { readonly exemptionSignedBy?: string | undefined; readonly askedAs: AskedAs; readonly calls: number; readonly usd: number })[];
   /** Each model named that cannot race, and why, in words a person can act on. None of them is asked anything. */
   readonly dropped: readonly { readonly id: string; readonly why: string }[];
   readonly calls: number;
@@ -43,6 +46,7 @@ export function planRace({
   from,
   models: named,
   exceptions = {},
+  sameAs,
 }: {
   readonly rule: unknown;
   readonly cases: readonly Case[];
@@ -50,6 +54,8 @@ export function planRace({
   readonly models: readonly RaceModel[];
   /** Each model the rule's lines carry a signed exception for, and who signed it. */
   readonly exceptions?: Readonly<Record<string, string>>;
+  /** From casesOfRace, when the cases are another race's: the run then says how the two did side by side. */
+  readonly sameAs?: SameAs | undefined;
 }): { readonly plan: Plan } | { readonly why: string } {
   const rule = parseRule(input);
   if (rule.madeUp) return { why: `${rule.id} is a made-up example. A made-up rule is never raced.` };
@@ -74,7 +80,7 @@ export function planRace({
   if (cases.length === 0) return { why: `No case says which of ${rule.id}'s options is right: ${options.join(", ")}.` };
   if (new Set(cases.map((c) => c.id)).size !== cases.length) return { why: "A case is there twice." };
   if (cases.some((c) => !options.includes(c.truth))) return { why: `A case names an option ${rule.id} does not have.` };
-  const priced = models.map((m) => ({ ...m, exemptionSignedBy: m.zeroDataRetention === "none" ? exceptions[m.id] : undefined, calls: cases.length, usd: cases.reduce((sum, c) => sum + usdOf(m, job, c), 0) }));
+  const priced = models.map((m) => ({ ...m, exemptionSignedBy: m.zeroDataRetention === "none" ? exceptions[m.id] : undefined, askedAs: wayFor(formOf(rule), m.id), calls: cases.length, usd: cases.reduce((sum, c) => sum + usdOf(m, job, c), 0) }));
   return {
     plan: {
       rule,
@@ -83,6 +89,7 @@ export function planRace({
       from,
       cases,
       byOption: Object.fromEntries(options.map((o) => [o, cases.filter((c) => c.truth === o).length])),
+      ...(sameAs === undefined ? {} : { sameAs }),
       models: priced,
       dropped,
       calls: priced.reduce((sum, m) => sum + m.calls, 0),
@@ -132,9 +139,9 @@ export async function runRace(
     halted: () => signal?.aborted === true,
     call: async ({ model, c }) => {
       const first = !rows.some((r) => r.model === model.id);
-      const asked = await ask(model, plan.job, c.state, { zeroDataRetention: model.zeroDataRetention !== "none", signal });
-      const { pick, probability, modelId } = asked.reading;
-      const row = { case: c.id, model: model.id, truth: c.truth, pick, p: probability, usd: asked.costUsd, ms: asked.ms, answeredBy: modelId, error: asked.error };
+      const asked = await ask(model, plan.job, c.state, { zeroDataRetention: model.zeroDataRetention !== "none", askedAs: model.askedAs, signal });
+      const { pick, probability, modelId, place } = asked.reading;
+      const row = { case: c.id, model: model.id, truth: c.truth, pick, p: probability, ...(plan.rule.form === "rate" ? { place: place ?? null } : {}), usd: asked.costUsd, ms: asked.ms, answeredBy: modelId, error: asked.error };
       rows.push(row);
       onRow(row);
       if (asked.error === null) answeredOnce.add(model.id);
@@ -148,6 +155,9 @@ export async function runRace(
     kind: "lines-race-run",
     version: 1,
     rule: plan.rule.id,
+    ...(plan.rule.form === undefined ? {} : { form: plan.rule.form as "flag" | "rate" }),
+    ...(plan.rule.form === "rate" ? { levels: plan.rule.options.map((o) => o.id) } : {}),
+    ...(plan.sameAs === undefined ? {} : { sameAs: besideOf(rows, plan.models.map((m) => m.id), plan.rule, plan.sameAs) }),
     words: plan.words,
     mayFile: plan.rule.undo && !plan.rule.outsideEffect,
     askOnly: [...plan.rule.askOnly],
@@ -163,9 +173,12 @@ export async function runRace(
     rows,
   };
   const models = plan.models.map((m) => {
-    const raced = readRows(base, { id: m.id, zeroDataRetention: m.zeroDataRetention !== "none", exemptionSignedBy: m.exemptionSignedBy }, report);
+    const raced = readRows(base, { id: m.id, zeroDataRetention: m.zeroDataRetention !== "none", exemptionSignedBy: m.exemptionSignedBy, ...(plan.rule.form === undefined ? {} : { askedAs: m.askedAs }) }, report);
     // Part of a race is not the race: which cases it reached is chance.
-    return raced.asked < plan.cases.length ? { ...raced, line: null, why: stopped !== null ? `It was asked ${raced.asked} of ${plan.cases.length} cases before the race stopped.` : raced.why } : raced;
+    if (raced.asked >= plan.cases.length) return raced;
+    const why = stopped !== null ? `It was asked ${raced.asked} of ${plan.cases.length} cases before the race stopped.` : raced.why;
+    const shut = (side: NonNullable<typeof raced.sides>["yes"]) => ({ ...side, line: null, why });
+    return { ...raced, line: null, why, ...(raced.sides ? { sides: { yes: shut(raced.sides.yes), no: shut(raced.sides.no) }, letPast: null } : {}) };
   });
   return { run: { ...base, models } };
 }

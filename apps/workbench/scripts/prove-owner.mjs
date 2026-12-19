@@ -7,8 +7,10 @@
 // It walks it twice: as an owner who signs in by an email code, and as one who signs in with GitHub. Each: the setup code; the
 // App, made on GitHub's page; the owner; the repos, whose step writes config/owner.json, and the redeploy that carries it, after
 // which the page stays open; Slack, and the claim typed in the channel, kept with its answer sent; Convert of one rule; a second
-// person let in from People; their draft, sent and accepted; a race and the signing of its lines, each a commit naming the owner;
-// and the rules repo held to Lines' own rules for a yes.
+// person let in from People; their draft, sent and accepted; a Flag and a Rate, from New rule; the redeploy that carries them, which the page
+// says is live; a race of each and the signing of its lines, each a commit naming the owner;
+// and the rules repo held to Lines' own rules for a yes. Once, for the GitHub owner, a Flag goes the pull request way too, LINES_RULES_VIA=pr:
+// Convert, merge, race, Sign, merge, live, with a press that would clash held.
 //
 //   pnpm --dir apps/workbench prove:owner            both
 //   pnpm --dir apps/workbench prove:owner email      one
@@ -52,6 +54,10 @@ const RULES_REPO = "made-up/rules";
 const ISSUES_REPO = "made-up/issues";
 const MODEL = "made-up/careful-1";
 const RULE = "type";
+// The walk's Flag and Rate, from New rule to a signed line: Nate's order of Dec 18, Phase H, item 16.
+const FLAG = "is-question";
+const RATE = "how-hard";
+const LEVELS = ["easy", "middling", "hard"];
 const CODE = "made-up setup code";
 const CHANNEL = "C0MADEUP01";
 const TEAM = "T0MADEUP";
@@ -167,7 +173,7 @@ for (const kind of KINDS) {
   if (COPY_OWN(kind) === RULES_REPO) for (const path of [BRIEF_LIST, "rules/brief.json", "rules/order.json"]) seed[path] = readFileSync(join(root, path), "utf8");
   writeFileSync(join(dir, "seed.json"), JSON.stringify({ files: seed }));
   const options = JSON.parse(seed[`rules/${RULE}/rule.json`]).options.map((o) => o.id);
-  const how = { dir, person: kind === "github" ? GITHUB_OWNER : null, rulesRepo: RULES_REPO, issuesRepo: ISSUES_REPO, copyOwn: COPY_OWN(kind), model: MODEL, options };
+  const how = { dir, person: kind === "github" ? GITHUB_OWNER : null, rulesRepo: RULES_REPO, issuesRepo: ISSUES_REPO, copyOwn: COPY_OWN(kind), model: MODEL, options, levels: LEVELS };
   const repo = () => JSON.parse(readFileSync(join(dir, "repo.json"), "utf8")).files;
   const commits = () => lines(join(dir, "commits.jsonl"));
   const watch = join(dir, "out.txt");
@@ -177,6 +183,8 @@ for (const kind of KINDS) {
   const frontPort = await freePort();
   const base = `http://localhost:${frontPort}`;
   let app = null;
+  // How a yes goes into the repo, once the owner's settings say: a commit, unless it is pr.
+  let via = null;
   let appPort = 0;
   let pages = "";
   const start = async (built) => {
@@ -192,7 +200,7 @@ for (const kind of KINDS) {
         // What Vercel sets on a copy deployed from its own repo, which on the one-button path is the rules repo: the door out reads
         // it as the rules repo until the repo step keeps one.
         VERCEL_GIT_REPO_OWNER: COPY_OWN(kind).split("/")[0], VERCEL_GIT_REPO_SLUG: COPY_OWN(kind).split("/")[1], VERCEL_GIT_COMMIT_REF: "main",
-        DATABASE_URL: postgres.url, BETTER_AUTH_URL: base, LINES_SETUP_CODE: CODE, RESEND_API_KEY: "re_madeUpKey123", LINES_EMAIL_FROM: "Lines <sign-in@lines.example>", AI_GATEWAY_API_KEY: "made-up",
+        ...(via ? { LINES_RULES_VIA: via } : {}), DATABASE_URL: postgres.url, BETTER_AUTH_URL: base, LINES_SETUP_CODE: CODE, RESEND_API_KEY: "re_madeUpKey123", LINES_EMAIL_FROM: "Lines <sign-in@lines.example>", AI_GATEWAY_API_KEY: "made-up",
       },
     });
     for (const end = Date.now() + 60_000; ; await wait(250)) {
@@ -268,6 +276,36 @@ for (const kind of KINDS) {
   const button = (page, name) => page.getByRole("button", { name, exact: true });
   const codeFor = (email) => /\b(\d{6})\b/.exec([...lines(join(dir, "mail.jsonl"))].reverse().find((m) => m.to.some((t) => String(t).includes(email)))?.text ?? "")?.[1] ?? "";
   const row = (page, id) => page.locator(`[data-rule-row="${id}"]`);
+  /** New rule, as a person starts one: its type, then where it runs, then the form. */
+  const newRule = async (page, type, where) => {
+    await button(page, "New rule").click();
+    await page.locator(`[data-type-card="${type}"]`).click();
+    await page.locator(`[data-where="${where}"]`).click();
+  };
+  /** A race of a rule on the closed issues, with the made-up model, and the signing of its lines. Gives the lines signed, and the last commit. */
+  const raceAndSign = async (page, id, most) => {
+    await row(page, id).getByRole("button", { name: "Race", exact: true }).click();
+    const panel = row(page, id).locator("[data-race-panel]");
+    if (most) await panel.getByRole("combobox", { name: "At most", exact: true }).selectOption(String(most));
+    await panel.getByRole("checkbox", { name: new RegExp(MODEL.replace("/", "\\/")) }).check();
+    await panel.getByRole("button", { name: "See the cost" }).click();
+    await panel.locator("[data-race-cost]").waitFor();
+    // A race waits for any rule's change, and here no deploy comes between one signing and the next race: it opens by itself when its three
+    // minutes are up, and that clock is moved on.
+    if (await panel.locator("[data-race-waits]").count()) {
+      waited += 1;
+      await page.clock.fastForward("03:05");
+    }
+    await panel.getByRole("button", { name: "Race", exact: true }).click();
+    const one = panel.locator(`[data-raced="${MODEL}"]`);
+    await one.getByRole("button", { name: "Sign these lines" }).waitFor({ timeout: 60_000 });
+    await one.getByRole("button", { name: "Sign these lines" }).click();
+    await one.getByRole("textbox").fill(id);
+    await one.getByRole("button", { name: "Sign", exact: true }).click();
+    await page.getByRole("status").filter({ hasText: `${id}'s lines are signed` }).waitFor({ timeout: 30_000 });
+    return { lines: JSON.parse(repo()[`rules/${id}/lines.json`] ?? "{}").lines ?? [], last: commits().at(-1) };
+  };
+  let waited = 0;
   /** Runs a step: what it checks is what it returns, and a step that throws fails with its words. */
   const said = [];
   let looking = null;
@@ -405,15 +443,12 @@ for (const kind of KINDS) {
     await step("Their draft is sent to the owner, who accepts it by Convert, and the commit names the owner", async () => {
       await button(theirs, "Look again").click();
       await theirs.locator("[data-rules-bar]").waitFor();
-      await button(theirs, "New rule").click();
-      const labels = theirs.locator("[data-rule-labels]");
-      await labels.getByLabel("Project").selectOption("eve");
-      await labels.getByLabel("Workflow").selectOption("new-issues");
-      await labels.getByLabel("Rule type").selectOption("flag");
+      await newRule(theirs, "sort", "brief");
+      await theirs.locator("[data-rule-labels]").getByRole("combobox", { name: "Does", exact: true }).selectOption("mark");
       await theirs.locator("[data-rule-id]").fill("stale");
       await theirs.locator("[data-rule-question]").fill("Pick whether this GitHub issue is stale.");
       for (const [k, [o, s]] of [["stale", "Nothing new in a year."], ["not-stale", "Something new."]].entries()) {
-        await theirs.locator(`[data-rule-option="${k}"]`).getByLabel("Id", { exact: true }).fill(o);
+        await theirs.locator(`[data-rule-option="${k}"]`).getByLabel("Name", { exact: true }).fill(o);
         await theirs.locator(`[data-rule-option="${k}"]`).getByLabel("Sentence").fill(s);
       }
       await button(theirs, "Send to owner").click();
@@ -426,25 +461,56 @@ for (const kind of KINDS) {
       const accepted = JSON.parse(repo()["rules/stale/rule.json"] ?? "{}").acceptedBy;
       return [accepted === owner && (await postgres.db.query(`select * from "lines_drafts"`)).rows.length === 0, accepted];
     });
-    // 9. A race, and its lines signed by the hosted yes.
+    // 8b. A Flag and a Rate, each from New rule, both only when asked.
+    await step("The owner writes a Flag and a Rate from New rule, each only when asked, and Convert accepts them", async () => {
+      await newRule(page, "flag", "asked");
+      await page.locator("[data-rule-id]").fill(FLAG);
+      await page.locator("[data-rule-question]").fill("Is this GitHub issue a question?");
+      await page.locator("[data-rule-draft]").getByLabel("What yes means").fill("It asks how something works.");
+      await page.locator("[data-rule-draft]").getByLabel("What no means").fill("It asks nothing.");
+      await button(page, "Convert").click();
+      await row(page, FLAG).filter({ hasText: "Accepted" }).waitFor();
+      await newRule(page, "rate", "asked");
+      await page.locator("[data-rule-id]").fill(RATE);
+      await page.locator("[data-rule-question]").fill("How hard is what this GitHub issue asks for?");
+      for (const [k, level] of LEVELS.entries()) {
+        await page.locator(`[data-rule-option="${k}"]`).getByRole("textbox").nth(0).fill(level);
+        await page.locator(`[data-rule-option="${k}"]`).getByRole("textbox").nth(1).fill(`Made up: it is ${level}.`);
+      }
+      await button(page, "Convert").click();
+      await row(page, RATE).filter({ hasText: "Accepted" }).waitFor();
+      const kept = [FLAG, RATE].map((id) => ({ ...JSON.parse(repo()[`rules/${id}/rule.json`]), runs: JSON.parse(repo()[`rules/${id}/labels.json`]).runs }));
+      const sort = JSON.parse(repo()["rules/stale/rule.json"]);
+      return [kept[0].form === "flag" && kept[1].form === "rate" && kept.every((r) => r.acceptedBy === owner && r.runs === "asked") && !("form" in sort), kept.map((r) => `${r.id}: ${r.form}, ${r.runs}`).join("; ")];
+    });
+    // 8c. The deploy that carries those accepts, as Vercel makes it. The page is not reloaded: it says Lines is updating, then that each is live.
+    if (COPY_OWN(kind) === RULES_REPO) {
+      await step("Rules says Lines is updating, and after the copy's next deploy, with no reload, that each rule is live", async () => {
+        const at = (id) => row(page, id).locator("[data-rule-live]").getAttribute("data-rule-live");
+        const before = await Promise.all([FLAG, RATE].map(at));
+        stop();
+        await start(buildCopy(`accepted-${kind}`, repo()));
+        for (const id of [FLAG, RATE]) await row(page, id).locator('[data-rule-live="live"]').waitFor({ timeout: 60_000 });
+        return [before.every((b) => b === "updating"), `before: ${before.join(", ")}`];
+      });
+    }
+    await page.clock.install();
+    // 9. A race, and its lines signed by the hosted yes: a Sort's, then a Flag's two sides, then a Rate's.
     await step(`They race ${RULE} on the closed issues, with a made-up model on a stand-in Gateway, nothing spent, and sign its lines`, async () => {
       await page.reload();
-      await row(page, RULE).getByRole("button", { name: "Race", exact: true }).click();
-      const panel = row(page, RULE).locator("[data-race-panel]");
-      await panel.getByRole("checkbox", { name: new RegExp(MODEL.replace("/", "\\/")) }).check();
-      await panel.getByRole("button", { name: "See the cost" }).click();
-      await panel.locator("[data-race-cost]").waitFor();
-      await panel.getByRole("button", { name: "Race", exact: true }).click();
-      const one = panel.locator(`[data-raced="${MODEL}"]`);
-      await one.getByRole("button", { name: "Sign these lines" }).waitFor({ timeout: 60_000 });
-      await one.getByRole("button", { name: "Sign these lines" }).click();
-      await one.getByRole("textbox").fill(RULE);
-      await one.getByRole("button", { name: "Sign", exact: true }).click();
-      await page.getByRole("status").filter({ hasText: "lines are signed" }).waitFor({ timeout: 30_000 });
-      const signedBy = JSON.parse(repo()[`rules/${RULE}/lines.json`] ?? "{}").lines?.[0]?.signedBy;
-      const last = commits().at(-1);
-      return [signedBy === owner && (last?.message ?? "").includes(`, by ${owner} at `), `${signedBy}; ${last?.message.split("\n")[0]}`];
+      const { lines: signed, last } = await raceAndSign(page, RULE);
+      return [signed[0]?.signedBy === owner && (last?.message ?? "").includes(`, by ${owner} at `), `${signed[0]?.signedBy}; ${last?.message.split("\n")[0]}`];
     });
+    await step(`They race ${FLAG}, a Flag, and sign both its sides, each on its own 120 cases, with one typing of its name`, async () => {
+      const { lines: signed } = await raceAndSign(page, FLAG, 300);
+      return [signed.map((l) => l.answer).join() === "yes,no" && signed.every((l) => l.signedBy === owner && l.file !== null && l.evidence.cases === 120 && l.evidence.askedAs === "boolean"), signed.map((l) => `${l.answer}: ${l.call}, ${l.file}, ${l.evidence.cases} cases`).join("; ")];
+    });
+    await step(`They race ${RATE}, a Rate, and sign its lines`, async () => {
+      const { lines: signed } = await raceAndSign(page, RATE, 300);
+      return [signed.length === 1 && signed[0].signedBy === owner && signed[0].evidence.askedAs === "score", signed.map((l) => `${l.call}, ${l.file}, ${l.evidence.cases} cases, asked as a ${l.evidence.askedAs}`).join("; ")];
+    });
+    // On the copy's own path its accepts are live, so the first race waits for nothing, and each after it for the signing before.
+    check(say("Each race with another rule's change on its way waited, then opened by itself once its three minutes were up"), waited === (COPY_OWN(kind) === RULES_REPO ? 2 : 3), `${waited} waited`);
     // G2 redone: the connect, one ask, and a Disconnect, with the sign-then-Off check read through the ask tool's list. Only where the
     // rules repo is the copy's own: elsewhere, the copy's deploy never reads it.
     let offed = false;
@@ -495,6 +561,11 @@ for (const kind of KINDS) {
         const asked = lines(join(dir, "gateway.jsonl")).slice(before).some((l) => String(l).includes("decision-model"));
         return [status === 200 && !body.result?.isError && asked && /cost/i.test(said), `${status}: ${said.slice(0, 200)}`];
       });
+      await step(`One ask of ${FLAG} says yes, and one of ${RATE} says its level, each with its cost`, async () => {
+        const ask = async (rule, body) => JSON.parse((await mcp(base, token, "tools/call", { name: "ask", arguments: { rule, title: "Made-up issue", body } })).body.result?.content?.[0]?.text ?? "{}");
+        const [flag, rate] = [await ask(FLAG, "Asked yes or no: [[yes]]."), await ask(RATE, "Its level: [[hard]].")];
+        return [flag.status === "answered" && flag.answer === "yes" && rate.status === "answered" && rate.level === "hard" && rate.place === 3 && [flag, rate].every((t) => t.costUsd === 0), `${JSON.stringify(flag)} | ${JSON.stringify(rate)}`];
+      });
       await step(`Off on the web is a commit with the Brief's list, and after the copy's next deploy the ask tool lists ${RULE} no more`, async () => {
         await page.goto(`${base}/admin.html?layout=canvas`);
         await row(page, RULE).getByRole("button", { name: /Turn off/ }).first().click();
@@ -521,6 +592,77 @@ for (const kind of KINDS) {
         return [status === 401 && !again.access_token, `the next call: ${status}; the refresh: ${again.access_token ? "a new token" : String(again.error ?? "refused")}`];
       });
     }
+    // 9b. The pull request way, once: the owner sets LINES_RULES_VIA to pr, and the copy is deployed with it.
+    let pulled = false;
+    if (kind === "github") {
+      const PULLED = "is-a-question";
+      const open = (id) => row(page, id).locator("[data-pull-open]");
+      const at = (id) => row(page, id).locator("[data-rule-live]");
+      /** Merged on GitHub's page, in another tab, and this one looked at again. */
+      const merge = async () => {
+        writeFileSync(join(dir, "merge.txt"), "1");
+        await page.evaluate(() => dispatchEvent(new Event("focus")));
+      };
+      const deploy = async (label) => {
+        stop();
+        await start(buildCopy(`${label}-${kind}`, repo()));
+      };
+      await step("By pull request: Convert opens one, its row says so with the link, after a reload too, and main holds no yes of it yet", async () => {
+        via = "pr";
+        await deploy("pull-requests");
+        await page.goto(`${base}/admin.html?layout=canvas`);
+        await page.locator("[data-rules-bar]").getByText("by pull request").waitFor();
+        await newRule(page, "flag", "asked");
+        await page.locator("[data-rule-id]").fill(PULLED);
+        await page.locator("[data-rule-question]").fill("Is this GitHub issue a question, asked again?");
+        await page.locator("[data-rule-draft]").getByLabel("What yes means").fill("It asks how something works.");
+        await page.locator("[data-rule-draft]").getByLabel("What no means").fill("It asks nothing.");
+        await button(page, "Convert").click();
+        await open(PULLED).waitFor();
+        await page.reload();
+        await open(PULLED).waitFor();
+        const link = await open(PULLED).getByRole("link").getAttribute("href");
+        return [link === `https://github.com/${RULES_REPO}/pull/1` && !repo()[`rules/${PULLED}/rule.json`], `${link}`];
+      });
+      await step("A second press, for another rule, is held, and names the pull request to merge first", async () => {
+        await row(page, RATE).getByRole("button", { name: "Turn off", exact: true }).click();
+        await page.waitForTimeout(600);
+        await button(page, "Turn it off").click();
+        const why = await row(page, RATE).getByText(/would clash with it/).textContent();
+        return [why.startsWith(`${PULLED}'s pull request is still open`) && why.includes("/pull/1"), why];
+      });
+      await step("Merged, it is accepted, once, and a race waits for the deploy the merge began; then it is live", async () => {
+        await merge();
+        await row(page, PULLED).filter({ hasText: "Accepted" }).waitFor();
+        const [rows, waits] = [await row(page, PULLED).count(), await open(PULLED).count()];
+        await at(PULLED).filter({ hasText: "Lines is updating" }).waitFor();
+        await deploy("pulled-accept");
+        await row(page, PULLED).locator('[data-rule-live="live"]').waitFor({ timeout: 60_000 });
+        return [rows === 1 && waits === 0, `${rows} row, ${waits} open`];
+      });
+      await step("It is raced and signed, and its signature waits in a pull request; merged and deployed, an agent can ask it", async () => {
+        await row(page, PULLED).getByRole("button", { name: "Race", exact: true }).click();
+        const panel = row(page, PULLED).locator("[data-race-panel]");
+        await panel.getByRole("combobox", { name: "At most", exact: true }).selectOption("300");
+        await panel.getByRole("checkbox", { name: new RegExp(MODEL.replace("/", "\\/")) }).check();
+        await panel.getByRole("button", { name: "See the cost" }).click();
+        await panel.getByRole("button", { name: "Race", exact: true }).click();
+        const one = panel.locator(`[data-raced="${MODEL}"]`);
+        await one.getByRole("button", { name: "Sign these lines" }).click({ timeout: 60_000 });
+        await one.getByRole("textbox").fill(PULLED);
+        await one.getByRole("button", { name: "Sign", exact: true }).click();
+        const words = await open(PULLED).textContent();
+        const before = Boolean(repo()[`rules/${PULLED}/lines.json`]);
+        await merge();
+        // The tag itself: "Its signed lines wait" says signed too.
+        await row(page, PULLED).getByText("Signed", { exact: true }).waitFor();
+        await deploy("pulled-signature");
+        await at(PULLED).filter({ hasText: `${PULLED} is live. Your coding agent can ask it now.` }).waitFor({ timeout: 60_000 });
+        const signed = JSON.parse(repo()[`rules/${PULLED}/lines.json`]).lines;
+        pulled = true;
+        return [words.startsWith("Its signed lines wait in a pull request") && !before && signed.map((l) => l.answer).join() === "yes,no" && signed.every((l) => l.signedBy === owner), words];
+      });
+    }
     // 10. The rules repo, held to Lines' own rules for a yes.
     await step("The rules repo holds: every yes is the owner's, given here, each its own commit of rule files alone, with no agent's name and no email", async () => {
       const { readRuleset, isRulesetFile } = await import(pathToFileURL(join(root, "packages", "rules", "src", "index.ts")).href);
@@ -538,8 +680,8 @@ for (const kind of KINDS) {
       }
       for (const [p, text] of Object.entries(files)) if ((p.startsWith("rules/") || p === "config/owner.json") && /[^\s@<>"]+@[^\s@<>"]+\.[a-z]{2,}/i.test(text)) wrong.push(`an email address in ${p}`);
       const states = Object.fromEntries(set.rules.map((r) => [r.id, r.state]));
-      if (states[RULE] !== "signed" || states["stale"] !== "accepted") wrong.push(`states ${JSON.stringify(states)}`);
-      return [wrong.length === 0 && yeses.length === (offed ? 4 : 3), wrong.join("; ") || `${yeses.length} yeses`];
+      if ([RULE, FLAG, RATE].some((id) => states[id] !== "signed") || states["stale"] !== "accepted") wrong.push(`states ${JSON.stringify(states)}`);
+      return [wrong.length === 0 && yeses.length === (offed ? 9 : 8) + (pulled ? 3 : 0), wrong.join("; ") || `${yeses.length} yeses`];
     });
     check(say("Nothing left this machine: not from the app, and not from the browser"), reached(watch).length === 0 && left.length === 0, [...reached(watch), ...new Set(left)].join(", "));
   } catch (e) {

@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 
 import { expect, type Page, test } from "@playwright/test";
 
+import { newRule } from "./new-rule.ts";
+
 import { build } from "./build.ts";
 import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
@@ -136,7 +138,7 @@ test.beforeEach(async () => {
   deployed = "old";
   chats = [];
   for (const t of ["lines_drafts", "lines_labels", "lines_kept", "lines_comments", "lines_comments_seen", "lines_user", "lines_rate_limit"]) await made.db.query(`delete from "${t}"`);
-  const files: Record<string, string> = { "rules/lists.json": text("rules/lists.json"), "config/owner.json": text("config/owner.json"), "README.md": "not a rule" };
+  const files: Record<string, string> = { "rules/lists.json": text("rules/lists.json"), "rules/brief.json": text("rules/brief.json"), "config/owner.json": text("config/owner.json"), "README.md": "not a rule" };
   for (const id of ["area", "has-proof", "priority", "type"]) for (const f of ["rule.json", "labels.json"]) files[`rules/${id}/${f}`] = text(`rules/${id}/${f}`);
   Object.assign(files, await yesesFor(...["area", "has-proof", "priority", "type"].map((id) => text(`rules/${id}/rule.json`))));
   gitHub = standInGitHub(files, { token: TOKEN, owner, repo: "lines" });
@@ -152,15 +154,12 @@ const signIn = async (page: Page) => {
   await button(page, "Sign in with GitHub").click();
 };
 const write = async (page: Page, id = "stale") => {
-  await button(page, "New rule").click();
-  const labels = page.locator("[data-rule-labels]");
-  await labels.getByLabel("Project").selectOption("eve");
-  await labels.getByLabel("Workflow").selectOption("new-issues");
-  await labels.getByLabel("Rule type").selectOption("flag");
+  await newRule(page);
+  await page.locator("[data-rule-labels]").getByRole("combobox", { name: "Does", exact: true }).selectOption("mark");
   await page.locator("[data-rule-id]").fill(id);
   await page.locator("[data-rule-question]").fill("Pick whether this GitHub issue is stale.");
   for (const [k, [o, s]] of [["stale", "Nothing new in a year."], ["not-stale", "Something new."]].entries()) {
-    await page.locator(`[data-rule-option="${k}"]`).getByLabel("Id", { exact: true }).fill(o ?? "");
+    await page.locator(`[data-rule-option="${k}"]`).getByLabel("Name", { exact: true }).fill(o ?? "");
     await page.locator(`[data-rule-option="${k}"]`).getByLabel("Sentence").fill(s ?? "");
   }
 };
@@ -205,7 +204,7 @@ test("the owner signs in, writes a rule, converts it, and it is a commit in thei
 // The runs lane's D8 walk, with C12, asked it: on a stranger's copy, the rules that came with it were accepted by someone else, so to
 // its owner each is a draft. One Convert accepts it, its folder as it is.
 test("a rule someone else accepted is a draft to this owner, and one Convert accepts it, its folder as it was", async ({ page }) => {
-  const files: Record<string, string> = { "rules/lists.json": text("rules/lists.json"), "config/owner.json": text("config/owner.json") };
+  const files: Record<string, string> = { "rules/lists.json": text("rules/lists.json"), "rules/brief.json": text("rules/brief.json"), "config/owner.json": text("config/owner.json") };
   for (const id of ["area", "has-proof", "priority", "type"]) for (const f of ["rule.json", "labels.json"]) files[`rules/${id}/${f}`] = text(`rules/${id}/${f}`);
   files["rules/type/rule.json"] = `${JSON.stringify({ ...JSON.parse(files["rules/type/rule.json"]!), acceptedBy: "someone-else" }, null, 2)}\n`;
   Object.assign(files, await yesesFor(...["area", "has-proof", "priority"].map((id) => text(`rules/${id}/rule.json`))));
@@ -232,7 +231,7 @@ test("off and on are commits, and another admin may look and change nothing", as
   await row(page, "type").getByRole("button", { name: /Turn off/ }).first().click();
   await page.waitForTimeout(600);
   await button(page, "Turn it off").click();
-  await expect(row(page, "type")).toContainText(/\bOff\b/);
+  await expect(row(page, "type").getByText("Off", { exact: true })).toBeVisible();
   expect(JSON.parse(file("rules/yeses.json")).yeses.at(-1)).toMatchObject({ kind: "off", rule: "type", by: owner });
   const writes = gitHub.messages().length;
   await button(page, "Sign out").click();
@@ -241,7 +240,7 @@ test("off and on are commits, and another admin may look and change nothing", as
   await signIn(page);
   await inRules(page);
   await expect(tags(page).first()).toHaveText("ana");
-  await expect(row(page, "type")).toContainText(/\bOff\b/);
+  await expect(row(page, "type").getByText("Off", { exact: true })).toBeVisible();
   // An admin who is not the owner accepts nothing: their draft goes to the owner by Send to owner.
   await write(page);
   await expect(button(page, "Convert")).toHaveCount(0);
@@ -871,7 +870,7 @@ test("Find finds a rule by name, question and signer, and its record's history i
   await row(page, "type").getByRole("button", { name: /Turn off/ }).first().click();
   await page.waitForTimeout(600);
   await button(page, "Turn it off").click();
-  await expect(row(page, "type")).toContainText(/\bOff\b/);
+  await expect(row(page, "type").getByText("Off", { exact: true })).toBeVisible();
   const writes = gitHub.messages().length;
   const found = page.getByRole("listbox", { name: "What Find found" }).locator("section[aria-label='Rules']");
   const find = async (words: string) => {

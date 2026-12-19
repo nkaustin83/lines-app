@@ -2,6 +2,9 @@
 // keeps. Each card and each figure opens a float of its own here, which says what it counts and where to act on it. The base can
 // open only a float (door 20, docs/handoff/door-missing.md), so the yes and the signing stay where they are, his own presses.
 // No model is called, and a figure with nothing to count says so in words, never a number made up.
+import { linesOfModel, type RacedSide, type Side } from "../ruleset/race.ts";
+import type { SignedLine } from "../ruleset/ruleset.ts";
+import { linesShort, oneSided, type SidedLine } from "../ruleset/types.ts";
 import type { Card, EntityView, Evidence, Feed, Glance, Pointer, Ref, Row } from "@wxbase/contracts";
 
 const APP = "lines";
@@ -18,17 +21,17 @@ export type ShellNow = {
   /** Drafts a member sent the owner. */
   readonly sent: readonly { key: string; rule: string; by: string; at: string }[] | null;
   /** The rules, as Rules reads them: each one's state, and its signed line. */
-  readonly rules: readonly { id: string; state: string; signedLine?: { model: string; call: number; file: number | null } | undefined }[];
+  readonly rules: readonly { id: string; state: string; signedLines?: readonly SignedLine[] | undefined }[];
   /** The latest races, newest first, as the race panel reads them. */
   readonly races: readonly RaceNow[] | null;
   /** The last Brief: when, and how many it filed and asked; null `at` when none has run. */
-  readonly brief: { at: string | null; filed: number; asked: number; items: readonly { subject: string; rule: string; pick: string | null; filed: boolean }[] } | null;
+  readonly brief: { at: string | null; filed: number; asked: number; sureNo?: number | undefined; items: readonly { subject: string; rule: string; pick: string | null; filed: boolean }[] } | null;
 };
 export type RaceNow = {
   id: string;
   rule: string;
   endedAt: string | null;
-  run: { spentUsd: number; models: readonly { id: string; asked: number; right: number; rightRate: number | null; line: { call: number; file: number | null } | null }[] } | null;
+  run: { spentUsd: number; /** When it ran, as a line signed from it says it was measured. */ ranAt?: string; models: readonly { id: string; asked: number; right: number; rightRate: number | null; line: SidedLine | null; sides?: Readonly<Record<Side, RacedSide>> }[] } | null;
 };
 
 const ref = (type: string, id: string, label: string): Ref => ({ app: APP, type, id, label });
@@ -45,22 +48,27 @@ export const REFS = {
 const when = (iso: string) => new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const money = (usd: number) => (usd < 0.01 ? `${(usd * 100).toFixed(2)} cents` : `$${usd.toFixed(2)}`);
 const pct = (r: number | null) => (r === null ? "none" : `${Math.floor(r * 100)}%`);
-const linesWords = (l: { call: number; file: number | null }) => `suggest at ${l.call}${l.file === null ? "" : `, file at ${l.file}`}`;
 
-/** A race's best model's proposed lines, when they differ from the rule's signed ones: the lines that wait for the owner's signing. */
-export function proposedOf(now: ShellNow): { race: RaceNow; model: string; line: { call: number; file: number | null } }[] {
-  const out: { race: RaceNow; model: string; line: { call: number; file: number | null } }[] = [];
+/**
+ * A race's best model's proposed lines, when they differ from the rule's signed ones: the lines that wait for the owner's signing. A race
+ * the owner signed from waits on nothing more: a side of a Flag they left out was their own choice. Nor does one brought here from a
+ * laptop, which proposes none.
+ */
+export function proposedOf(now: ShellNow): { race: RaceNow; model: string; lines: readonly SidedLine[] }[] {
+  const out: { race: RaceNow; model: string; lines: readonly SidedLine[] }[] = [];
   const seen = new Set<string>();
   for (const race of now.races ?? []) {
     if (seen.has(race.rule) || !race.run) continue;
     seen.add(race.rule);
     const rule = now.rules.find((r) => r.id === race.rule);
     if (!rule || rule.state === "draft") continue;
-    const best = [...race.run.models].filter((m) => m.line).sort((a, b) => (b.rightRate ?? 0) - (a.rightRate ?? 0))[0];
-    if (!best?.line) continue;
-    const s = rule.signedLine;
-    if (s && s.model === best.id && s.call === best.line.call && s.file === best.line.file) continue;
-    out.push({ race, model: best.id, line: best.line });
+    const best = [...race.run.models].filter((m) => linesOfModel(m).length).sort((a, b) => (b.rightRate ?? 0) - (a.rightRate ?? 0))[0];
+    if (!best) continue;
+    const lines = linesOfModel(best);
+    const signed = rule.signedLines ?? [];
+    if (race.run.ranAt && signed.some((s) => s.measuredAt === race.run?.ranAt)) continue;
+    if (lines.every((l) => signed.some((s) => s.model === best.id && s.answer === l.answer && s.call === l.call && s.file === l.file))) continue;
+    out.push({ race, model: best.id, lines });
   }
   return out;
 }
@@ -78,7 +86,7 @@ export function feedOf(now: ShellNow): Feed {
     for (const d of now.sent ?? [])
       cards.push({ id: `sent-${d.key}`, kind: "draft", rank: rank++, since: d.at, section: "decide", band: "likely", title: `${d.by} sent you a draft, ${d.rule || "with no id yet"}, to change or convert`, about: [REFS.sent(d.key, d.rule)], evidence: [evidence("Drafts sent to the owner", now.readAt)], rows: [], call: { says: "Open it in Rules, where Keep writing and Convert are.", action: OPEN }, alternates: [], waitsOn: { who: now.ownerId } });
     for (const p of proposedOf(now))
-      cards.push({ id: `lines-${p.race.id}`, kind: "lines", rank: rank++, ...(p.race.endedAt ? { since: p.race.endedAt } : {}), section: "decide", band: "likely", title: `${p.race.rule}'s race proposes lines for ${p.model}, ${linesWords(p.line)}, not yet signed`, about: [REFS.race(p.race.rule)], evidence: [evidence(`The race of ${p.race.endedAt ? when(p.race.endedAt) : "now"}`, now.readAt)], rows: [], call: { says: "Open its race in Rules, where Sign these lines is.", action: OPEN }, alternates: [], waitsOn: { who: now.ownerId } });
+      cards.push({ id: `lines-${p.race.id}`, kind: "lines", rank: rank++, ...(p.race.endedAt ? { since: p.race.endedAt } : {}), section: "decide", band: "likely", title: `${p.race.rule}'s race proposes lines for ${p.model}, ${linesShort(p.lines)}, not yet signed`, about: [REFS.race(p.race.rule)], evidence: [evidence(`The race of ${p.race.endedAt ? when(p.race.endedAt) : "now"}`, now.readAt)], rows: [], call: { says: "Open its race in Rules, where Sign these lines is.", action: OPEN }, alternates: [], waitsOn: { who: now.ownerId } });
   }
   return { app: APP, asOf: now.readAt, cards };
 }
@@ -103,7 +111,7 @@ export function glanceOf(now: ShellNow): Glance[] {
   }
   if (now.brief === null) figures.push({ label: "The last Brief", value: "Not read", reading: "Lines could not read the last Brief just now.", opens: REFS.brief });
   else if (!now.brief.at) figures.push({ label: "The last Brief", value: "None yet", reading: "No Brief has run here yet.", opens: REFS.brief });
-  else figures.push({ label: "The last Brief", value: `${now.brief.filed} filed, ${now.brief.asked} asked`, reading: `posted ${when(now.brief.at)}`, opens: REFS.brief });
+  else figures.push({ label: "The last Brief", value: `${now.brief.filed} filed, ${now.brief.asked} asked`, reading: `posted ${when(now.brief.at)}${now.brief.sureNo ? `; ${now.brief.sureNo} sure ${now.brief.sureNo === 1 ? "no" : "noes"}` : ""}`, opens: REFS.brief });
   return figures;
 }
 
@@ -125,9 +133,9 @@ export function needViews(now: ShellNow): (p: Pointer) => EntityView | null {
     if (p.type === "race") {
       const race = (now.races ?? []).find((r) => r.rule === p.id && r.run);
       if (!race?.run) return null;
-      const rows = race.run.models.map((m) => ({ label: m.id, value: `${pct(m.rightRate)} right of ${m.asked}; ${m.line ? linesWords(m.line) : "it proposes no lines"}`, opens: REFS.rule(race.rule) }));
-      const s = now.rules.find((r) => r.id === race.rule)?.signedLine;
-      if (s) rows.push({ label: "Signed now", value: `${s.model}, ${linesWords(s)}`, opens: REFS.rule(race.rule) });
+      const rows = race.run.models.map((m) => ({ label: m.id, value: `${pct(m.rightRate)} right of ${m.asked}; ${linesOfModel(m).length ? linesShort(linesOfModel(m)) : "it proposes no lines"}`, opens: REFS.rule(race.rule) }));
+      const s = now.rules.find((r) => r.id === race.rule)?.signedLines ?? [];
+      if (s[0]) rows.push({ label: "Signed now", value: `${s[0].model}, ${linesShort(s)}`, opens: REFS.rule(race.rule) });
       return view(REFS.race(race.rule), `${race.rule}'s last race`, rows, `The race of ${race.endedAt ? when(race.endedAt) : "now"}, ${money(race.run.spentUsd)}`, "Rules: Race on its row opens the race, where Sign these lines is, signed by your typed press.");
     }
     if (p.type === "glance" && p.id === "waiting") {
@@ -139,7 +147,7 @@ export function needViews(now: ShellNow): (p: Pointer) => EntityView | null {
       return view(REFS.waitingAll, rows.length ? "Waiting for your yes" : "Nothing waits for your yes", rows, "Lines' accounts, drafts sent, and races", "Each row opens what waits.");
     }
     if (p.type === "glance" && p.id === "rules") {
-      const rows = now.rules.map((r) => ({ label: r.id, value: r.state === "signed" ? `signed${r.signedLine ? `: ${r.signedLine.model}, ${linesWords(r.signedLine)}` : ""}` : r.state === "draft" ? "a draft" : r.state, opens: REFS.rule(r.id) }));
+      const rows = now.rules.map((r) => ({ label: r.id, value: r.state === "signed" ? `signed${r.signedLines?.[0] ? `: ${r.signedLines[0].model}, ${linesShort(r.signedLines)}${oneSided(r.signedLines) ? "; one side only" : ""}` : ""}` : r.state === "draft" ? "a draft" : r.state, opens: REFS.rule(r.id) }));
       return view(REFS.rules, rows.length ? "Rules, signed and drafts" : "No rules yet", rows, "Rules, as Rules reads them", "Rules: each row.");
     }
     if (p.type === "glance" && p.id === "brief") {

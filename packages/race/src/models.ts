@@ -1,5 +1,7 @@
 // The decision models the gateway lists, what each costs, and whether it keeps what it is sent. The list is public: reading
 // it needs no key and sends nothing of anyone's.
+import { WAYS, type AskedAs, type Form } from "@eve-lines/shapes";
+
 import type { CaseFile } from "./cases.ts";
 
 export interface RaceModel {
@@ -16,6 +18,21 @@ export interface RaceModel {
    */
   readonly noTraining?: "all" | "some" | "none" | undefined;
 }
+
+/**
+ * The models known not to answer a yes or no, or a scale, with a probability for each answer, and which ways they do
+ * answer. The gateway's list does not say. None today: on Dec 18, 2026, scripts/probe-forms.mjs asked the eleven it lists as
+ * keeping nothing wherever they run, and each answered both. A model not here is asked a rule's own way.
+ */
+export const ANSWERS_ONLY: Readonly<Record<string, readonly AskedAs[]>> = {};
+
+/**
+ * How a race asks one model a rule: the rule's own way, or as a choice where the model is known not to answer it. Settled
+ * before the race states its cost, and kept in each line's evidence, so the rule is asked that same way when it runs. By
+ * Nate's order of Dec 18, item 2, and the orchestrator's call g.
+ */
+export const wayFor = (form: Form, model: string, only: typeof ANSWERS_ONLY = ANSWERS_ONLY): AskedAs =>
+  WAYS[form].find((way) => !Object.hasOwn(only, model) || only[model]?.includes(way)) ?? "choice";
 
 const number = (value: unknown) => (typeof value === "string" || typeof value === "number" ? Number(value) : 0) || 0;
 

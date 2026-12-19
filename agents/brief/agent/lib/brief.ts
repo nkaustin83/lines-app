@@ -1,6 +1,6 @@
 // The Brief's Slack blocks. Every word here is written by hand. No generated words on a card.
 // No eve import, so a test can hold it.
-import type { Job, Ticket } from "@eve-lines/lane";
+import { isSureNo, labelFor, type Job, type Ticket } from "@eve-lines/lane";
 
 export type Block = Record<string, unknown>;
 
@@ -12,20 +12,26 @@ const FRAME = 7;
 /** The most blocks one card takes: its words, and its buttons. */
 const CARD = 2;
 
+/** What a card says of a signed line: where it suggests, and where it files. */
+interface Held {
+  readonly call: number;
+  readonly file: number | null;
+}
+
 export interface BriefItem {
-  /** The rule this card is for. */
-  readonly job: Pick<Job, "id" | "options" | "floor">;
+  /** The rule this card is for. One turned off since has no words, and no order of its own. */
+  readonly job: Pick<Job, "id" | "options" | "floor"> & Partial<Pick<Job, "form" | "list" | "instructions" | "askOnly">>;
   readonly subject: string;
   /** The issue's title, or null when it could not be read. */
   readonly title: string | null;
   /** Every ticket of the one decision, top pick first. None when the rule has nothing to ask. */
   readonly tickets: readonly Ticket[];
-  /** Set when the issue already carries one of the rule's labels, so there is nothing to ask. */
+  /** Set when the issue already carries a label the rule could put on, so there is nothing to ask. */
   readonly labeled?: boolean;
-  /** False for a rule that puts no label on an issue, such as a flag. It is told, and never asks. */
+  /** False for a rule that puts no label on an issue, such as one that marks. It is told, and never asks. */
   readonly acts?: boolean;
-  /** The owner's signed line for the rule, as the Brief acts on it, or null when none is signed. */
-  readonly line?: { readonly call: number; readonly file: number | null } | null;
+  /** The owner's signed line for the rule, a Flag's by side, or null when none is signed. */
+  readonly line?: Held | { readonly yes: Held | null; readonly no: Held | null } | null;
   /** Of the app's last 20 filings for the rule, how many were taken back, as the undo guard counts them. */
   readonly undos?: number;
   /** True when the undo guard has shut the rule's file line. */
@@ -39,7 +45,7 @@ export interface BriefOptions {
   readonly fold?: boolean;
   /** Rules whose file line the undo guard has shut. */
   readonly shut?: readonly string[];
-  /** True when no rule is accepted, so the Brief reads no issue for any. */
+  /** True when no rule runs in the Brief, so it reads no issue for any. */
   readonly noRules?: boolean;
   /** What a model call the Gateway refused says, from refused.ts. Its rules asked on their floor. Null or unset when none was. */
   readonly refused?: string | null;
@@ -47,9 +53,10 @@ export interface BriefOptions {
 
 /**
  * The head of a Brief with no rule to run, C12, planning's call: a copy made from lines-app carries no one's yes, so its
- * owner's first Brief would say "No new issues." with issues open.
+ * owner's first Brief would say "No new issues." with issues open. The list holds only what is accepted and on, so none
+ * accepted, every one off, and every one kept for when asked all look alike here: this is true of each, Phase H.
  */
-export const NO_RULES = "No rule is accepted yet. Accept one on the Rules page, and the Brief reads issues for it.";
+export const NO_RULES = "No rule runs in the Brief now. On the Rules page, accept one that runs in the Brief, turn one on, or move one into the Brief, and the Brief reads issues for it.";
 
 /** Slack mrkdwn needs &, <, and > escaped in text we did not write. */
 function escape(text: string): string {
@@ -70,20 +77,22 @@ export function issuesThatFit(rules: number): number {
   return Math.max(1, Math.floor((MAX_BLOCKS - FRAME) / (CARD * Math.max(1, rules))));
 }
 
-/** Where a card stands. */
-export type CardState = "open" | "filed" | "added" | "undone" | "left" | "nothing";
+/** Where a card stands. "no" is a Flag's sure no: there is nothing to do, and no one is asked. */
+export type CardState = "open" | "filed" | "added" | "undone" | "left" | "no" | "nothing";
 
 export function stateOf(tickets: readonly Ticket[]): CardState {
   if (tickets.length === 0) return "nothing";
   if (tickets.some((ticket) => ticket.state === "undone")) return "undone";
   const applied = tickets.find((ticket) => ticket.state === "applied");
   if (applied !== undefined) return applied.appliedBy?.startsWith("lines:") ? "filed" : "added";
+  // Its tickets stay open in the store, so it is asked about before a card is called open.
+  if (tickets.some(isSureNo)) return "no";
   return tickets.some((ticket) => ticket.state === "open") ? "open" : "left";
 }
 
 /** The blocks a card takes of its own. One that needs nothing sits in the folded group. */
 function room(state: CardState): number {
-  if (state === "nothing") return 0;
+  if (state === "nothing" || state === "no") return 0;
   return state === "open" ? CARD : 1;
 }
 
@@ -97,23 +106,44 @@ export function leads(tickets: readonly Ticket[]): boolean {
   return tickets[0] !== undefined && tickets[0].band !== "unsure";
 }
 
-/** What was done, in one line. */
-export function doneWords(ticket: Ticket): string {
-  const number = issueNumber(ticket.subject);
-  return ticket.state === "undone" ? `Took *${ticket.pick}* off ${number}.` : `Added *${ticket.pick}* to ${number}.`;
+/** What type of rule a card is for. One turned off since has only its tickets to say. */
+const formOf = (item: BriefItem) => item.job.form ?? item.tickets[0]?.form;
+
+/** The signed line a pick is held to, or null: for a Flag, its own side's. */
+function heldTo(item: BriefItem, pick: string): Held | null {
+  const line = item.line ?? null;
+  return line !== null && "yes" in line ? (pick === "no" ? line.no : line.yes) : line;
 }
 
+/** A card's tickets in the rule's own order: yes then no, or the levels, lowest first. Never by a record's, which puts names like numbers in number order. */
+function inOrder(item: BriefItem): readonly Ticket[] {
+  const ids = formOf(item) === "flag" ? ["yes", "no"] : (item.job.list ?? []).map((option) => option.id);
+  const place = (ticket: Ticket) => (ids.includes(ticket.pick) ? ids.indexOf(ticket.pick) : ids.length);
+  return item.tickets.toSorted((a, b) => place(a) - place(b));
+}
+
+/** Slack keeps 3,000 characters of a section's words. */
+const MOST_WORDS = 3000;
+
 function section(text: string, more: Block = {}): Block {
-  return { type: "section", text: { type: "mrkdwn", text: text.slice(0, 3000) }, ...more };
+  return { type: "section", text: { type: "mrkdwn", text: text.slice(0, MOST_WORDS) }, ...more };
 }
 
 function context(text: string): Block {
   return { type: "context", elements: [{ type: "mrkdwn", text }] };
 }
 
+/** Slack keeps 75 characters of a button's or an option's words. */
+const MOST_PLAIN = 75;
+
 function plain(text: string): Block {
-  // Slack keeps 75 characters of a button's or an option's words.
-  return { type: "plain_text", text: text.slice(0, 75) };
+  return { type: "plain_text", text: text.slice(0, MOST_PLAIN) };
+}
+
+/** A button's words around a name a person made, which is cut before the issue's number or the score is. */
+function around(before: string, name: string, after: string): string {
+  const room = MOST_PLAIN - before.length - after.length;
+  return `${before}${name.length > room ? `${name.slice(0, Math.max(0, room - 1))}\u2026` : name}${after}`;
 }
 
 function title(item: BriefItem): string {
@@ -123,21 +153,36 @@ function title(item: BriefItem): string {
 /** A score as a person reads it. */
 const percent = (share: number): string => `${Math.round(share * 100)}%`;
 
-/** The option and its one sentence, as the rule has it. */
-function meaning(item: BriefItem, pick: string): string {
-  const sentence = item.job.options[pick];
-  return sentence === undefined ? `*${pick}*` : `*${pick}*: ${escape(sentence)}`;
+/** An option's one sentence, as the rule has it, cut to at most `most` characters once escaped. Nothing when the rule is gone. */
+function sentenceOf(item: BriefItem, pick: string, most = Infinity): string {
+  const sentence = Object.hasOwn(item.job.options, pick) ? item.job.options[pick]! : null;
+  if (sentence === null) return "";
+  const whole = escape(sentence);
+  if (whole.length <= most) return `: ${whole}`;
+  let cut = sentence.slice(0, Math.max(0, most));
+  while (cut !== "" && escape(cut).length >= most) cut = cut.slice(0, -1);
+  return `: ${escape(cut)}\u2026`;
 }
+
+/** The option and its one sentence, as the rule has it. */
+const meaning = (item: BriefItem, pick: string): string => `*${pick}*${sentenceOf(item, pick)}`;
 
 /** What Lines thinks, how sure it is, and why it asks: the owner's signed line puts a label on by itself only at its number. */
 function why(item: BriefItem, top: Ticket, shut: readonly string[]): string {
   const rule = spoken(item.job.id);
-  const line = item.line ?? null;
-  if (top.floor) return line === null ? `No line is signed for ${rule}, so Lines asks you about every issue.` : "Lines has no answer from its model this time, so it asks you.";
+  const line = heldTo(item, top.pick);
+  const flag = formOf(item) === "flag";
+  const no = flag && top.pick === "no";
+  if (top.floor) return (item.line ?? null) === null ? `No line is signed for ${rule}, so Lines asks you about every issue.` : "Lines has no answer from its model this time, so it asks you.";
   const thinks = top.probability === null ? `Lines thinks *${top.pick}*, but did not say how sure.` : `Lines thinks *${top.pick}*, ${percent(top.probability)} sure.`;
+  // A Flag is signed one side at a time, and a side with no line always asks.
+  if (flag && line === null) return `${thinks} You have signed no line for a *${top.pick}* on ${rule}, so it asks you. You can sign one on the Rules page.`;
+  if (line !== null && line.file !== null && top.probability !== null && top.probability >= line.file && item.job.askOnly?.includes(top.pick)) return `${thinks} You set *${top.pick}* to always ask, so it asks you.`;
+  if (no) return line?.file == null ? `${thinks} Your signed line for a no on ${rule} always asks you.` : `${thinks} Your signed line for a no on ${rule} settles it without you only at ${percent(line.file)} sure or more, so it asks you.`;
+  const signed = `Your signed line for ${flag ? `a yes on ${rule}` : rule}`;
   if (item.shut === true || shut.includes(item.job.id)) return `${thinks} ${rule} stopped putting labels on by itself after 3 of its last 20 were taken back, so it asks you.`;
-  if (line === null || line.file === null) return `${thinks} Your signed line for ${rule} never puts a label on by itself, so it asks you.`;
-  return `${thinks} Your signed line for ${rule} puts a label on by itself only at ${percent(line.file)} sure or more, so it asks you.`;
+  if (line === null || line.file === null) return `${thinks} ${signed} never puts a label on by itself, so it asks you.`;
+  return `${thinks} ${signed} puts a label on by itself only at ${percent(line.file)} sure or more, so it asks you.`;
 }
 
 const BUTTONS = "A button puts that label on the issue on GitHub, as you. Undo takes it off.";
@@ -145,15 +190,52 @@ const BUTTONS = "A button puts that label on the issue on GitHub, as you. Undo t
 /** The name a card goes by: the rule, and the issue. */
 function cardName(item: BriefItem): string {
   const rule = spoken(item.job.id);
-  return `*${rule.charAt(0).toUpperCase()}${rule.slice(1)} of ${issueNumber(item.subject)}*${title(item)}`;
+  return `*${rule.charAt(0).toUpperCase()}${rule.slice(1)}${formOf(item) === "flag" ? "," : " of"} ${issueNumber(item.subject)}*${title(item)}`;
+}
+
+/** The button that leaves an issue as it is: the person is not saying. It is never a no, nor any level. */
+const leave = (decisionId: string, number: string): Block => ({ type: "button", action_id: "lines:pick", text: plain(`Leave ${number} as it is`), value: `none:${decisionId}` });
+
+/**
+ * A Flag's or a Rate's card that waits: what it asks, what Lines thinks and why it asks you, and a button for every answer,
+ * always in the rule's own order, yes then no, or the lowest level first. The one Lines suggests is marked with its score.
+ */
+function scaleCard(item: BriefItem, shut: readonly string[]): Block[] {
+  const [top] = item.tickets as [Ticket, ...Ticket[]];
+  const flag = formOf(item) === "flag";
+  const number = issueNumber(item.subject);
+  const tickets = inOrder(item);
+  const suggested = (ticket: Ticket) => leads(item.tickets) && ticket.id === top.id;
+  const score = (ticket: Ticket) => (suggested(ticket) && ticket.probability !== null ? `, ${percent(ticket.probability)}` : "");
+  const named = (ticket: Ticket) => (flag ? (ticket.pick === "yes" ? "Yes" : "No") : ticket.pick);
+  // What it asks comes before what Lines thinks, which is an answer to it.
+  const asks = item.job.instructions === undefined ? [] : [escape(item.job.instructions)];
+  const yesLabel = labelFor({ rule: item.job.id, form: "flag", pick: "yes" }) ?? "";
+  const foot = flag ? `_Yes puts the label ${yesLabel} on the issue on GitHub, as you. No puts nothing on. Undo takes either back._` : `_${BUTTONS}_`;
+  const text = (most: number) => [cardName(item), ...asks, why(item, top, shut), ...(flag ? [] : ["Lowest first:"]), ...tickets.map((t) => `\u2022 *${named(t)}*${score(t)}${sentenceOf(item, t.pick, most)}`), foot].join("\n");
+  // Slack keeps 3,000 characters. Seven long sentences share what room there is, so the last level and the foot are never cut.
+  const whole = text(Infinity);
+  const room = Math.floor((MOST_WORDS - text(0).length) / Math.max(1, tickets.length));
+  const button = (ticket: Ticket): Block => ({
+    type: "button",
+    action_id: `lines:apply:${ticket.rank}`,
+    text: plain(flag ? (ticket.pick === "yes" ? around(`Yes${score(ticket)}: put `, yesLabel, ` on ${number}`) : `No${score(ticket)}: put nothing on ${number}`) : around("Put ", ticket.pick, ` on ${number}${score(ticket)}`)),
+    value: ticket.id,
+    ...(suggested(ticket) ? { style: "primary" } : {}),
+  });
+  return [
+    section(whole.length <= MOST_WORDS ? whole : text(Math.max(0, room)), { block_id: `lines:card:${top.decisionId}` }),
+    { type: "actions", block_id: `lines:${top.decisionId}`, elements: [...tickets.map(button), leave(top.decisionId, number)] },
+  ];
 }
 
 /**
- * A card that waits. On the card itself: what Lines thinks and how sure, why it asks, what each option shown means in its
+ * A Sort's card that waits. On the card itself: what Lines thinks and how sure, why it asks, what each option shown means in its
  * one sentence, a button for each that says which label goes on which issue, and one to leave the issue as it is. Every
  * other option is behind one list, each with the start of its sentence.
  */
 function openCard(item: BriefItem, shut: readonly string[]): Block[] {
+  if (formOf(item) === "flag" || formOf(item) === "rate") return scaleCard(item, shut);
   const lead = leads(item.tickets);
   const [top] = item.tickets as [Ticket, ...Ticket[]];
   const number = issueNumber(item.subject);
@@ -186,7 +268,7 @@ function openCard(item: BriefItem, shut: readonly string[]): Block[] {
           value: ticket.id,
           ...(lead ? { style: "primary" } : {}),
         })),
-        { type: "button", action_id: "lines:pick", text: plain(`Leave ${number} as it is`), value: `none:${top.decisionId}` },
+        leave(top.decisionId, number),
       ],
     },
   ];
@@ -197,25 +279,32 @@ function doneCard(item: BriefItem): Block {
   const number = issueNumber(item.subject);
   const rule = spoken(item.job.id);
   const done = item.tickets.find((ticket) => ticket.state === "applied" || ticket.state === "undone");
+  const flag = formOf(item) === "flag";
+  if (done === undefined && flag) return section(`You left ${rule} unanswered for ${number}${title(item)}. No label went on.`);
   if (done === undefined) return section(`You left the ${rule} of ${number}${item.title === null ? "" : `, ${escape(item.title)},`} as it is. No label went on.`);
   const byLines = done.appliedBy?.startsWith("lines:") === true;
   const [top] = item.tickets;
+  const thought = top === undefined || top.floor || top.id === done.id ? "" : ` Lines had thought ${top.pick}.`;
+  // What it put on, or null: a person's no on a Flag puts on nothing, and taking it back takes off nothing.
+  const label = labelFor(done);
   let words: string;
-  if (done.state === "undone") {
+  if (label === null) {
+    words = done.state === "undone" ? `You took back your no to ${rule} for ${number}.` : `You said *no* to ${rule} for ${number}${title(item)}. No label went on.${thought}\n_${meaning(item, done.pick)}_`;
+  } else if (done.state === "undone") {
     const undos = item.undos ?? 0;
     words = byLines
-      ? `You took *${done.pick}* off ${number} on GitHub. Lines counts it: ${undos} of ${rule}'s last 20 taken back. At 3, ${rule} stops putting labels on by itself until you reopen it.`
-      : `You took *${done.pick}* off ${number} on GitHub.`;
+      ? `You took *${label}* off ${number} on GitHub. Lines counts it: ${undos} of ${rule}'s last 20 taken back. At 3, ${rule} stops putting labels on by itself until you reopen it.`
+      : `You took *${label}* off ${number} on GitHub.`;
   } else if (byLines) {
     const sure = done.probability === null ? "" : ` ${percent(done.probability)} sure`;
-    const line = item.line?.file != null ? `, and your signed line for ${rule} puts it on at ${percent(item.line.file)} or more` : "";
-    words = `Put *${done.pick}* on ${number}${title(item)}.${sure}${line}.\n_${meaning(item, done.pick)}_`;
+    const file = heldTo(item, done.pick)?.file ?? null;
+    const line = file !== null ? `, and your signed line for ${flag ? `a yes on ${rule}` : rule} puts it on at ${percent(file)} or more` : "";
+    words = `Put *${label}* on ${number}${title(item)}.${sure}${line}.\n_${meaning(item, done.pick)}_`;
   } else {
-    const thought = top === undefined || top.floor || top.id === done.id ? "" : ` Lines had thought ${top.pick}.`;
-    words = `You put *${done.pick}* on ${number} on GitHub.${thought}\n_${meaning(item, done.pick)}_`;
+    words = `You put *${label}* on ${number} on GitHub.${thought}\n_${meaning(item, done.pick)}_`;
   }
   const undo = done.state === "applied" && done.undo;
-  return section(words, undo ? { accessory: { type: "button", action_id: "lines:undo", text: plain(`Take ${done.pick} off ${number}`), value: done.id } } : {});
+  return section(words, undo ? { accessory: { type: "button", action_id: "lines:undo", text: plain(label === null ? `Take back your no on ${number}` : around("Take ", label, ` off ${number}`)), value: done.id } } : {});
 }
 
 /** The cards that need nothing, in one folded group. */
@@ -225,7 +314,7 @@ function nothingGroup(items: readonly BriefItem[], fold: boolean): Block[] {
   for (const item of items) {
     const name = spoken(item.job.id);
     const [top] = item.tickets;
-    const says = item.labeled ? "already labeled" : top === undefined ? (item.line ? "adds nothing" : "no line is signed, so it adds nothing") : leads(item.tickets) ? `looks like *${top.pick}*` : "not sure";
+    const says = item.labeled ? "already labeled" : item.tickets.some(isSureNo) ? "a sure no, so nothing went on and no one is asked" : top === undefined ? (item.line ? "adds nothing" : "no line is signed, so it adds nothing") : leads(item.tickets) ? `looks like *${top.pick}*` : "not sure";
     const why = `*${name}*: ${says}.`;
     lines.set(why, [...(lines.get(why) ?? []), issueNumber(item.subject)]);
   }
@@ -241,13 +330,15 @@ export interface BriefCounts {
   readonly issues: number;
   readonly cards: number;
   readonly filed: number;
+  /** A Flag's sure noes: nothing to do, and no one asked. */
+  readonly sureNo: number;
   readonly asking: number;
   readonly waiting: number;
 }
 
 export function briefCounts(items: readonly BriefItem[], waiting: number): BriefCounts {
   const of = (state: CardState) => items.filter((item) => standing(item) === state).length;
-  return { issues: new Set(items.map((item) => item.subject)).size, cards: items.length, filed: of("filed"), asking: of("open"), waiting };
+  return { issues: new Set(items.map((item) => item.subject)).size, cards: items.length, filed: of("filed"), sureNo: items.filter((item) => stateOf(item.tickets) === "no").length, asking: of("open"), waiting };
 }
 
 export function briefBlocks(repo: string, all: readonly BriefItem[], options: BriefOptions = {}): { text: string; blocks: Block[] } {
@@ -285,9 +376,9 @@ export function briefBlocks(repo: string, all: readonly BriefItem[], options: Br
   for (const item of items) {
     const state = standing(item);
     if (state === "open") blocks.push(...openCard(item, shut));
-    else if (state !== "nothing" && state !== "filed") blocks.push(doneCard(item));
+    else if (state !== "nothing" && state !== "no" && state !== "filed") blocks.push(doneCard(item));
   }
-  blocks.push(...nothingGroup(by("nothing"), options.fold ?? true));
+  blocks.push(...nothingGroup(by("nothing", "no"), options.fold ?? true));
   if (waiting > 0) blocks.push(context(`${waiting} more ${waiting === 1 ? "issue waits" : "issues wait"} for the next Brief.`));
   blocks.push(context("That is all of it."));
   return { text: `Brief for ${repo}. ${head}`, blocks };

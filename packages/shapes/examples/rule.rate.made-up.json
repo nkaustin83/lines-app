@@ -1,0 +1,21 @@
+{
+  "kind": "lines-rule",
+  "version": 1,
+  "id": "made-up-risk",
+  "form": "rate",
+  "question": "Made up for the shape: how risky is this made-up change?",
+  "options": [
+    { "id": "3", "sentence": "Made up: it touches nothing a person sees." },
+    { "id": "2", "sentence": "Made up: it changes one screen." },
+    { "id": "1", "sentence": "Made up: it changes what is kept." }
+  ],
+  "wayOut": null,
+  "floor": "ask",
+  "undo": true,
+  "outsideEffect": false,
+  "askOnly": ["1"],
+  "draftedBy": "A made-up drafter",
+  "acceptedBy": "made-up-person",
+  "acceptedAt": "2026-12-18T20:00:00-06:00",
+  "madeUp": true
+}

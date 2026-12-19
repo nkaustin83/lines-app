@@ -55,7 +55,7 @@ for (const mode of ["light", "dark"] as const) {
       twin.style.cssText = `position:fixed;top:0;left:0;width:${list.getBoundingClientRect().width}px`;
       twin.append(list.cloneNode(true));
       document.body.append(twin);
-      const parts = { Button: "button", Tag: "[data-answer-shape] > span" };
+      const parts = { Button: "button", Tag: "[data-rule-type] > span" };
       const differ: string[] = [];
       const seen: string[] = [];
       for (const [name, at] of Object.entries(parts)) {

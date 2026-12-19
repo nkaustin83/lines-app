@@ -1,0 +1,20 @@
+{
+  "kind": "lines-rule",
+  "version": 1,
+  "id": "made-up-is-large",
+  "form": "flag",
+  "question": "Made up for the shape: is this made-up change a large one?",
+  "options": [
+    { "id": "yes", "sentence": "Made up: a change across many files." },
+    { "id": "no", "sentence": "Made up: a change of a few lines." }
+  ],
+  "wayOut": null,
+  "floor": "ask",
+  "undo": true,
+  "outsideEffect": false,
+  "askOnly": [],
+  "draftedBy": "A made-up drafter",
+  "acceptedBy": "made-up-person",
+  "acceptedAt": "2026-12-18T20:00:00-06:00",
+  "madeUp": true
+}

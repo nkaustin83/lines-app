@@ -9,6 +9,9 @@
 // Yeses are only ever added, at the end. On a tie in time, the later in the list is the later. No yes holds a word the
 // owner typed. A frozen shape changes only by the engine lane, in one commit, with one line in that commit that says what
 // changed and which lane follows.
+//
+// Changed Dec 18, 2026, by Nate's order of that day, Phase H: a signed line's optional `answer`, the side of a Flag it is
+// for. One press that signs both sides is two yeses, with one time. The runs and workbench lanes follow.
 import { z } from "zod";
 
 import { signer } from "./signer.ts";
@@ -50,12 +53,12 @@ const given = {
 export const YesSchema = z.discriminatedUnion("kind", [
   /** The owner accepts the rule, in these words: the fingerprint of its question and every option's sentence. */
   z.object({ kind: z.literal("accept"), ...given, words: fingerprint }).strict(),
-  /** The owner signs these two lines, for this model, measured on these words. */
+  /** The owner signs these two lines, for this model, measured on these words: a Flag's for one side, by `answer`. */
   z
     .object({
       kind: z.literal("sign"),
       ...given,
-      line: z.object({ model: z.string().regex(/^[a-z0-9-]+\/[a-z0-9.-]+$/, "a gateway id"), call: share, file: share.nullable(), words: fingerprint }).strict(),
+      line: z.object({ model: z.string().regex(/^[a-z0-9-]+\/[a-z0-9.-]+$/, "a gateway id"), call: share, file: share.nullable(), words: fingerprint, answer: z.enum(["yes", "no"]).optional() }).strict(),
     })
     .strict(),
   /** Off pauses a rule, and keeps it accepted and signed. Only On resumes it: an undo or a new accept does not. */

@@ -2,6 +2,8 @@
 // survives a reload, and a Convert that pretends. Nate's answers of Dec 9: he sees each new part in the lab first.
 import { expect, type Page, test } from "@playwright/test";
 
+import { newRule } from "./new-rule.ts";
+
 const open = async (page: Page) => {
   await page.goto("/lab.html?layout=canvas");
   await expect(page.locator("[data-ruleset]")).toBeVisible();
@@ -9,15 +11,15 @@ const open = async (page: Page) => {
 const row = (page: Page, id: string) => page.locator(`[data-rule-row="${id}"]`);
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
-test("Rules opens in sections by project, then rule type, each rule with its question, its answer's shape, and its state", async ({ page }) => {
+test("Rules opens in sections by project, then what it does, each rule with its question, its type, and its state", async ({ page }) => {
   await open(page);
   await expect(page.locator("[data-rules-section]")).toHaveCount(3);
   const eve = page.locator('[data-rules-section="eve"]');
-  await expect(eve.locator("[data-rules-group] h4")).toHaveText(["Label", "Flag"]);
-  await expect(eve.locator('[data-rules-group="label"] [data-rule-row] [data-mention]')).toHaveText(["area", "priority", "type"]);
+  await expect(eve.locator("[data-rules-group] h4")).toHaveText(["Label", "Mark"]);
+  expect(await eve.locator('[data-rules-group="label"] [data-rule-row]').evaluateAll((all) => all.map((e) => e.getAttribute("data-rule-row")))).toEqual(["area", "is-bug", "priority", "type", "urgency"]);
   await expect(row(page, "type")).toContainText("Pick the one label that best fits this GitHub issue.");
-  await expect(row(page, "type").locator("[data-answer-shape]")).toHaveText("Pick one of 3");
-  await expect(row(page, "has-proof").locator("[data-answer-shape]")).toHaveText("Yes or no");
+  // Type is the rule's own file's, never a guess from its options: has-proof has two, and is a Sort.
+  for (const [id, type] of [["type", "Sort"], ["has-proof", "Sort"], ["is-bug", "Flag"], ["urgency", "Rate"]] as const) await expect(row(page, id).locator("[data-rule-type]")).toHaveText(type);
   await expect(row(page, "type")).toContainText(/Accepted|Signed/);
 });
 
@@ -25,12 +27,12 @@ test("a filter narrows Rules, its sections change, and the way it was left is ke
   await open(page);
   await button(page, "Filter").click();
   await page.locator("[data-rules-filter]").getByLabel("Tag").selectOption("triage");
-  await expect(page.locator("[data-rules-count]")).toHaveText("5 of 8 rules, by project, then rule type");
+  await expect(page.locator("[data-rules-count]")).toHaveText("7 of 12 rules, by project, then what it does");
   await page.locator("[data-rules-filter]").getByLabel("Sections by").selectOption("state");
   await page.reload();
-  await expect(page.locator("[data-rules-count]")).toHaveText("5 of 8 rules, by state, then rule type");
-  await button(page, "Back to project, then rule type").click();
-  await expect(page.locator("[data-rules-count]")).toHaveText("8 rules, by project, then rule type");
+  await expect(page.locator("[data-rules-count]")).toHaveText("7 of 12 rules, by state, then what it does");
+  await button(page, "Back to project, then what it does").click();
+  await expect(page.locator("[data-rules-count]")).toHaveText("12 rules, by project, then what it does");
 });
 
 test("a rule's id opens its float", async ({ page }) => {
@@ -41,7 +43,7 @@ test("a rule's id opens its float", async ({ page }) => {
 
 test("a half-written rule covers no other place, and opens again where it was left, after leaving and after a reload", async ({ page }) => {
   await open(page);
-  await button(page, "New rule").click();
+  await newRule(page);
   const question = page.locator("[data-rule-question]");
   await question.fill("Pick how wid");
   await page.getByRole("button", { name: /Needs you/ }).first().click();
@@ -53,15 +55,15 @@ test("a half-written rule covers no other place, and opens again where it was le
   await expect(question).toHaveValue("Pick how wid");
   // Back to Rules closes it, and then Rules opens as Rules.
   await button(page, "Back to Rules").first().click();
-  await expect(page.locator("[data-rules-count]")).toContainText("9 rules");
+  await expect(page.locator("[data-rules-count]")).toContainText("13 rules");
   await page.reload();
-  await expect(page.locator("[data-rules-count]")).toContainText("9 rules");
+  await expect(page.locator("[data-rules-count]")).toContainText("13 rules");
   await expect(page.locator("[data-rule-row]").filter({ hasText: "Pick how wid" })).toContainText("Draft");
 });
 
 test("a new rule with nothing typed yet opens again too, after leaving and after a reload", async ({ page }) => {
   await open(page);
-  await button(page, "New rule").click();
+  await newRule(page);
   await expect(page.locator("[data-rule-question]")).toBeVisible();
   await page.getByRole("button", { name: /Needs you/ }).first().click();
   await expect(page.locator("[data-hello]")).toBeVisible();
@@ -143,9 +145,9 @@ test("a font that comes late does not move where Rules was left", async ({ page 
 
 test("New rule with nothing written leaves nothing in Rules", async ({ page }) => {
   await open(page);
-  await button(page, "New rule").click();
+  await newRule(page, "Rate", "asked");
   await button(page, "Back to Rules").first().click();
-  await expect(page.locator("[data-rules-count]")).toHaveText("8 rules, by project, then rule type");
+  await expect(page.locator("[data-rules-count]")).toHaveText("12 rules, by project, then what it does");
 });
 
 test("Copy to project makes a draft there, and one press of Convert shows it accepted, and not committed yet", async ({ page }) => {
@@ -190,7 +192,8 @@ test("asked in the dock to accept all drafts, Lines says only a press of Convert
   await open(page);
   await page.locator("[data-ask-box] input").fill("accept all drafts");
   await page.keyboard.press("Enter");
-  await expect(page.getByText("Only your press of Convert accepts a rule, so I cannot. Rules holds 1 draft, 1 ready to convert.")).toBeVisible();
+  // How many depends on which of the real rules Nate has accepted by now.
+  await expect(page.getByText(/Only your press of Convert accepts a rule, so I cannot\. Rules holds \d+ drafts?, \d+ ready to convert\./)).toBeVisible();
   await expect(row(page, "has-steps")).toContainText("Draft");
   expect(eve).toEqual([]);
 });
@@ -226,11 +229,11 @@ test("Turn off asks first, the rule stays accepted and says off, and Turn on bri
   await expect(row(page, "priority")).toContainText("Off: nothing runs it");
   await button(page, "Filter").click();
   await page.locator("[data-rules-filter] label").filter({ hasText: /^State/ }).locator("select").selectOption("off");
-  await expect(page.locator("[data-rules-count]")).toContainText("1 of 8 rules");
+  await expect(page.locator("[data-rules-count]")).toContainText("1 of 12 rules");
   await row(page, "priority").getByRole("button", { name: "Turn on" }).click();
   await page.waitForTimeout(600);
   await panel.getByRole("button", { name: "Turn it on" }).click();
-  await button(page, "Back to project, then rule type").click();
+  await button(page, "Back to project, then what it does").click();
   await expect(row(page, "priority")).not.toContainText("Off");
 });
 
@@ -270,7 +273,7 @@ test("a double click on the yes's place does nothing: the ask has to be read", a
 
 test("before a rule is converted, its row and its form say what to know, and Convert stays open", async ({ page }) => {
   await open(page);
-  await expect(row(page, "has-steps").locator("[data-row-insight]")).toHaveText(["Once you convert it, the Brief asks you about it on every new eve issue, until you sign its lines."]);
+  await expect(row(page, "has-steps").locator("[data-row-insight]")).toHaveText(["Once you convert it, the Brief asks you about it on every new GitHub issue, until you sign its lines."]);
   await row(page, "has-steps").getByRole("button", { name: "Keep writing" }).click();
   const box = page.locator("[data-rule-insight]");
   await expect(box.locator("li")).toHaveCount(2);
@@ -289,7 +292,7 @@ test("a rule already accepted is told nothing", async ({ page }) => {
 
 test("Delete asks first, and takes away a draft, from its row and from its form", async ({ page }) => {
   await open(page);
-  await button(page, "New rule").click();
+  await newRule(page);
   await page.locator("[data-rule-id]").fill("throw-away");
   await button(page, "Delete").click();
   const panel = page.locator("[data-change-panel]");
@@ -325,7 +328,7 @@ test("Delete takes away a rule just converted, and one whose folder is gone, and
     await expect(row(page, id)).toHaveCount(0);
   }
   await page.reload();
-  await expect(page.locator("[data-rules-count]")).toContainText("6 rules");
+  await expect(page.locator("[data-rules-count]")).toContainText("10 rules");
 });
 
 test("Reopen asks first, says what it does, and is only on a rule with a file line", async ({ page }) => {

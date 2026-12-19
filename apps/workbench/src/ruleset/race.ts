@@ -1,18 +1,27 @@
 // What a race is, to the page: what it would ask, what it cost, what it found, and how its lines read in words. Where one is
 // run is given: the hosted workbench's server, or the lab's, which pretends.
 import type { Converted } from "./convert.ts";
+import type { Form, SidedLine } from "./types.ts";
 
 export type RaceModel = { id: string; usdPerInputToken: number; usdPerCall: number; zeroDataRetention: "all" | "some" | "none" };
-export type RaceWant = { rule: string; models: readonly string[]; from: "issues" | "taps" | "labels"; most: number };
-export type RacePlan = { cases: number; byOption: Readonly<Record<string, number>>; models: readonly { id: string; calls: number; usd: number }[]; calls: number; estimateUsd: number; capUsd: number; /** Each model left out before any call, and why, in the engine's words. */ dropped?: readonly { id: string; why: string }[]; /** The server's own name for this plan, which a run names to race exactly its cases. */ plan?: string };
-export type RaceLine = { call: number; file: number | null };
-export type RacedModel = { id: string; asked: number; failed: number; right: number; rightRate: number | null; lowestRate: number | null; spentUsd: number; line: RaceLine | null; why: string | null };
-export type Race = { id: string; rule: string; by: string; startedAt: string; endedAt: string | null; why: string | null; /** A race as it goes, numbers only, as the server keeps it. */ progress?: import("./race-track.tsx").RaceProgress | null; run: { models: readonly RacedModel[]; spentUsd: number; capUsd: number; stopped: string | null; cases: Readonly<Record<string, number>> } | null };
-export type RaceLook = { models: readonly RaceModel[]; capUsd: number; mostUsd: number; repo: string | null; taps: boolean; can: boolean; /** Who looks may start one. A member may only read. */ may?: boolean; /** How many cases each rule has labeled by a person, wb-14. */ labeled?: Readonly<Record<string, number>>; races: readonly Race[] };
+export type RaceWant = { rule: string; models: readonly string[]; from: "issues" | "taps" | "labels" | "race"; most: number; /** The rule whose race the cases come from, when they come from one. */ of?: string | undefined };
+export type RacePlan = { cases: number; byOption: Readonly<Record<string, number>>; models: readonly { id: string; calls: number; usd: number }[]; calls: number; estimateUsd: number; capUsd: number; /** Each model left out before any call, and why, in the engine's words. */ dropped?: readonly { id: string; why: string }[]; /** The server's own name for this plan, which a run names to race exactly its cases. */ plan?: string; /** Its type, when it is a Flag or a Rate. */ form?: Form; /** Its options in the rule's own order, lowest level first. */ options?: readonly string[]; /** Of another rule's race, how many cases could not be read again. */ leftOut?: number };
+export type RaceLine = SidedLine & { /** What it was measured on: how many cases sit at or above each line. */ evidence?: { aboveCall: { cases: number; right: number }; aboveFile: { cases: number; right: number } | null } };
+/** One side of a Flag, from one model: the cases it answered that way, and the lines they propose, or why none. */
+export type RacedSide = { cases: number; right: number; rightRate: number | null; lowestRate: number | null; line: RaceLine | null; why: string | null; callWants: number | null; fileWants: number | null };
+export type Side = "yes" | "no";
+export const SIDES: readonly Side[] = ["yes", "no"];
+/** A Rate's wrong answers, by how far and which way. Low is a level under the right one. */
+export type Misses = { oneLow: number; oneHigh: number; moreLow: number; moreHigh: number };
+/** The other rule whose cases these were, and how the two did on the ones both answered. */
+export type SameAs = { rule: string; ranAt: string; left: number; models: readonly { id: string; cases: number; right: number; wasRight: number }[] };
+export type RacedModel = { id: string; asked: number; failed: number; right: number; rightRate: number | null; lowestRate: number | null; spentUsd: number; line: RaceLine | null; why: string | null; /** A Flag's two sides. Its own line is null. */ sides?: Readonly<Record<Side, RacedSide>>; /** How many real yeses a sure no would have let past. */ letPast?: number | null; misses?: Misses };
+export type Race = { id: string; rule: string; by: string; startedAt: string; endedAt: string | null; why: string | null; /** A race as it goes, numbers only, as the server keeps it. */ progress?: import("./race-track.tsx").RaceProgress | null; run: { models: readonly RacedModel[]; spentUsd: number; capUsd: number; stopped: string | null; cases: Readonly<Record<string, number>>; ranAt?: string; form?: Form; levels?: readonly string[]; /** The answers it is never sure of, at any score. */ askOnly?: readonly string[]; sameAs?: SameAs } | null };
+export type RaceLook = { models: readonly RaceModel[]; capUsd: number; mostUsd: number; repo: string | null; taps: boolean; can: boolean; /** Who looks may start one. A member may only read. */ may?: boolean; /** How many cases each rule has labeled by a person, wb-14. */ labeled?: Readonly<Record<string, number>>; /** The owner looks: they alone may list the issues a sure no would let past. */ owner?: boolean; /** Other rules whose race's cases this one could use, and how many. */ others?: readonly { rule: string; cases: number; ranAt: string; /** The models that race was run on. */ models?: readonly string[] }[]; races: readonly Race[] };
 export type Refusal = { why: string };
 
 /** wb-14: what labeling a rule shows: its question and options, the counts so far, and the next closed issues with no label. */
-export type LabelLook = { rule: string; question: string; options: readonly { id: string; sentence: string }[]; wayOut: string | null; repo: string; labeled: number; byOption: Readonly<Record<string, number>>; next: readonly { id: string; title: string; body: string }[] };
+export type LabelLook = { rule: string; form?: Form; question: string; options: readonly { id: string; sentence: string }[]; wayOut: string | null; repo: string; labeled: number; byOption: Readonly<Record<string, number>>; next: readonly { id: string; title: string; body: string }[] };
 export type LabelDoor = {
   look(rule: string): Promise<LabelLook | Refusal>;
   /** A label, or null to take one back. */
@@ -20,10 +29,14 @@ export type LabelDoor = {
 };
 
 export type RaceDoor = {
-  look(): Promise<RaceLook | Refusal>;
+  /** With the rule a panel is for, the other races whose cases it could use too. A page watching a race asks with none. */
+  look(rule?: string): Promise<RaceLook | Refusal>;
   plan(want: RaceWant): Promise<RacePlan | Refusal>;
   run(want: RaceWant, go: { estimateUsd: number; capUsd: number; typed: string; plan?: string | undefined }): Promise<Race | Refusal>;
-  sign(race: Race, model: string, typed: string): Promise<Converted>;
+  /** `sides` is which sides of a Flag are signed. A Sort and a Rate name none. */
+  sign(race: Race, model: string, typed: string, sides?: readonly Side[]): Promise<Converted>;
+  /** For the owner alone: the issues whose real yes a sure no would have let past. */
+  missed?(race: string, model: string): Promise<{ issues: readonly string[] } | Refusal>;
 };
 
 /** Money, in the words a person says it in. */
@@ -38,12 +51,37 @@ export function money(usd: number): string {
   return `$${usd.toFixed(2)}`;
 }
 export const percent = (rate: number | null): string => (rate === null ? "none" : `${Math.floor(rate * 100)}%`);
-const score = (n: number): string => String(Number(n.toFixed(3)));
+const all = (xs: readonly string[]) => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
+/**
+ * How the other rule's answers were read, in one sentence, or null where they were read as they are. Its right rate here is by this reading,
+ * so it may not be the rate its own lines were signed on.
+ */
+export function readAsWords(rule: string, read: Readonly<Record<string, string>> | undefined, form: Form | undefined): string | null {
+  const pairs = Object.entries(read ?? {});
+  if (!pairs.length) return null;
+  const to = (answer: string) => pairs.filter(([, t]) => t === answer).map(([from]) => from);
+  const is = (answer: string) => `${all(to(answer))} ${to(answer).length === 1 ? "is" : "are"} ${answer}`;
+  if (form === "flag") return `${rule}'s answers are read as yes or no here: ${to("yes").length ? `${is("yes")}${to("no").length ? `, ${to("no").length === 1 ? is("no") : "the rest are no"}` : ""}` : is("no")}.`;
+  return `${rule}'s answers are read as this rule's here: ${[...new Set(pairs.map(([, t]) => t))].map(is).join(", ")}.`;
+}
 
-/** What two lines come to, said plainly. */
-export function linesInWords({ call, file }: RaceLine): string {
-  const asks = `Below ${score(call)}, it asks you.`;
-  return file === null ? `${asks} From ${score(call)} up, it suggests an answer, and you decide. It never files by itself.` : `${asks} From ${score(call)} up, it suggests an answer. From ${score(file)} up, it files by itself, and you can undo it.`;
+/** The lines a raced model proposes: one, or one for each side of a Flag that has them, yes first. */
+export const linesOfModel = (m: Pick<RacedModel, "line" | "sides">): readonly RaceLine[] => (m.sides ? SIDES.flatMap((s) => (m.sides?.[s].line ? [{ ...m.sides[s].line, answer: s }] : [])) : m.line ? [m.line] : []);
+
+/** Whether a box that asks for a yes holds one: in any letters, with any space around it. */
+export const saysYes = (typed: string): boolean => typed.trim().toLowerCase() === "yes";
+
+/** The models, those the other rule was measured on first: only they can be set side by side with it. The rest stay in their order. */
+export const measuredFirst = <M extends { id: string }>(models: readonly M[], measured: readonly string[] | undefined): readonly M[] => [...models.filter((m) => measured?.includes(m.id)), ...models.filter((m) => !measured?.includes(m.id))];
+
+/**
+ * What a rule's report says of the answers it is never sure of, as its form does, or null where there are none. Its way out is left out,
+ * since picking that already hands the case to a person.
+ */
+export function neverSure(never: readonly string[] | undefined, wayOut: string | null, asked: boolean): string | null {
+  const ids = (never ?? []).filter((id) => id !== wayOut);
+  if (!ids.length) return null;
+  return asked ? `It is never sure of ${all(ids)}, at any score. At most, it answers ${all(ids)} as likely.` : `${all(ids)} only ${ids.length === 1 ? "asks" : "ask"} you, at any score: it never files ${ids.length === 1 ? "it" : "them"} by itself.`;
 }
 
 /** A cap to begin with: the admin's own when the race fits well under it, and otherwise room for what it may really cost. */

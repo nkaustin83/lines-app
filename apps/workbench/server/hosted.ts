@@ -11,7 +11,9 @@ import { keptRoutes } from "./kept.ts";
 import { commentRoutes, forgetGone } from "./comments.ts";
 import { peopleRoutes, type PeoplePool } from "./people.ts";
 import { type AppPool, appKeyRoutes, appToken } from "./app-token.ts";
+import { clashOf, openPulls } from "./pulls.ts";
 import { type RaceKit, raceRoutes } from "./race.ts";
+import { behindOf, runningRoutes } from "./running.ts";
 import { setupRoutes } from "./setup/hosted-setup.ts";
 import type { SettingsPool } from "./settings.ts";
 import { admin, AT, callback, member, enterCode, linkGitHub, refused, ROUTES, sendCode, signIn, signOut, unlinkGitHub, who } from "./sign-in.ts";
@@ -22,7 +24,11 @@ type Result = { ok: true; files: Record<string, string | null>; message: string 
 /** `via` says the yes was given here, by the owner signed in: Nate's answer on hosted-yes. Nothing but these routes sets it. */
 type Given = { by: string; at: string; typed?: string; via: "hosted" };
 export type Rules = {
-  giveYes(files: Texts, ask: { kind: string; rule: string; words?: string; line?: unknown }, given: Given): Promise<Result>;
+  giveYes(files: Texts, ask: { kind: string; rule: string; words?: string; line?: unknown; lines?: readonly unknown[] }, given: Given): Promise<Result>;
+  /** A rule's words and labels, saved: nothing about an accepted rule changes but where it runs. Left out, where it runs cannot be changed here. */
+  saveDraft?(files: Texts, draft: { rule: unknown; labels: unknown }): Promise<Result>;
+  /** Whether the running build holds a rule as the repo has it: the engine's, with what RaceKit's running gives. */
+  buildHolds?(build: { ruleFiles: readonly unknown[] }, id: string, state: unknown): boolean;
   convert(files: Texts, draft: { rule: never; labels: never }, given: Given): Promise<Result>;
   githubRepo(at: { token: string; owner: string; repo: string; branch: string; pullRequest?: boolean }): {
     read(): Promise<{ files: Texts; at: string }>;
@@ -39,7 +45,7 @@ export type Route = { readonly method: "GET" | "POST"; readonly path: string; re
 export const RULES = `${AT}/rules`;
 export const BRIEF_TODAY = `${AT}/brief-today`;
 /** The last Brief: when, how many it filed and asked, and each issue's name, never its words. */
-export type BriefToday = { at: string | null; filed: number; asked: number; items: readonly { subject: string; rule: string; pick: string | null; filed: boolean }[] };
+export type BriefToday = { at: string | null; filed: number; asked: number; /** A Flag's sure noes: they do nothing, so they are in neither count, and are counted here. */ sureNo?: number; items: readonly { subject: string; rule: string; pick: string | null; filed: boolean }[] };
 
 export const answer = (status: number, body: unknown): Response => Response.json(body, { status });
 export const no = (status: number, why: string, more: object = {}): Response => answer(status, { why, ...more });
@@ -65,7 +71,7 @@ const FINGERPRINT = /^sha256:[a-f0-9]{64}$/;
 /** Far more than a rule's words. */
 const MOST = 100_000;
 
-type Asked = { do: "convert"; id: string; draft: { rule: never; labels: never } } | { do: "off" | "on" | "reopen"; id: string } | { do: "undo" | "delete"; id: string; words: string };
+type Asked = { do: "where"; id: string; runs: "brief" | "asked" } | { do: "convert"; id: string; draft: { rule: never; labels: never } } | { do: "off" | "on" | "reopen"; id: string } | { do: "undo" | "delete"; id: string; words: string };
 
 /** What the page sent, or null when it is not a plain object of a plain size. */
 export async function bodyOf(request: Request): Promise<Record<string, unknown> | null> {
@@ -92,6 +98,7 @@ async function askedOf(request: Request): Promise<Asked | null> {
   }
   const id = b["rule"];
   if (typeof id !== "string" || !SLUG.test(id)) return null;
+  if (b["do"] === "where") return b["runs"] === "brief" || b["runs"] === "asked" ? { do: "where", id, runs: b["runs"] } : null;
   if (b["do"] === "off" || b["do"] === "on" || b["do"] === "reopen") return { do: b["do"], id };
   if ((b["do"] === "undo" || b["do"] === "delete") && typeof b["words"] === "string" && FINGERPRINT.test(b["words"])) return { do: b["do"], id, words: b["words"] };
   return null;
@@ -101,13 +108,15 @@ async function askedOf(request: Request): Promise<Asked | null> {
 export const timeOf = (now: () => number): string => new Date(now()).toISOString();
 
 /** The admin's repo, with their own token, or the answer to give instead. And what to say when GitHub did not do it. */
-export function repoDoor(rules: Rules, env: Env) {
+export function repoDoor(rules: Rules, env: Env, send?: typeof fetch | undefined) {
   const at = async (a: Admin) => {
     const repo = repoOf(env);
     const token = await a.token();
     if (!repo) return no(500, NOT_SET);
     if (!token) return a.github ? no(401, SIGN_IN_AGAIN, { again: true }) : no(403, NO_GITHUB);
-    return { ...repo, door: rules.githubRepo({ token, owner: repo.owner, repo: repo.repo, branch: repo.branch, ...(repo.via === "pr" ? { pullRequest: true } : {}) }) };
+    /** Lines' own pull requests still open, where a yes goes into one: server/pulls.ts. Null where a yes is a commit, GitHub did not say, or no way to ask it was handed in. */
+    const open = () => (repo.via === "pr" && send ? openPulls(repo, token, send) : Promise.resolve(null));
+    return { ...repo, open, door: rules.githubRepo({ token, owner: repo.owner, repo: repo.repo, branch: repo.branch, ...(repo.via === "pr" ? { pullRequest: true } : {}) }) };
   };
   /** What went wrong. packages/rules' own words are fit to show, and hold no token. Any other error's may not be. */
   const trouble = (e: unknown): Response => {
@@ -118,12 +127,34 @@ export function repoDoor(rules: Rules, env: Env) {
   return { at, trouble };
 }
 
+/**
+ * Where a rule runs: in the Brief, on each new issue, or only when asked. It is one of its labels and not a word of it, so the rule
+ * stays accepted and signed. As the command line's lines runs does it. Nate's order of Dec 18, Phase H, item 10.
+ */
+async function moveRule(rules: Rules, files: Texts, { id, runs }: { id: string; runs: "brief" | "asked" }, given: Given): Promise<Result> {
+  const parsed = (path: string): Record<string, unknown> | null => {
+    try {
+      const v = JSON.parse(files[path] ?? "null") as unknown;
+      return v && typeof v === "object" ? (v as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  };
+  const [rule, labels, brief] = [parsed(`rules/${id}/rule.json`), parsed(`rules/${id}/labels.json`), parsed("rules/brief.json")];
+  if (!rules.saveDraft) return { ok: false, why: "This Lines cannot change where a rule runs yet. Nothing changed." };
+  if (!rule || !labels) return { ok: false, why: `There is no rule ${id} here that can be read. Nothing changed.` };
+  if (runs === "brief" && !brief) return { ok: false, why: "rules/brief.json does not say which project and workflow the Brief runs. Nothing changed." };
+  const { runs: _was, ...rest } = labels;
+  const saved = await rules.saveDraft(files, { rule, labels: runs === "asked" ? { ...rest, runs } : { ...rest, project: brief?.["project"], workflow: brief?.["workflow"] } });
+  return saved.ok ? { ...saved, message: `rules/${id}: runs ${runs === "brief" ? "in the Brief" : "only when asked"}, by ${given.by} at ${given.at}` } : saved;
+}
+
 /** The last Brief, as the runs lane's reader gives it: the issue's name only, never its words, and at most 30 items. */
 function briefRoute(read: () => Promise<BriefToday>, outside: Outside) {
   return member(async () => {
     try {
       const b = await read();
-      return answer(200, { at: b.at, filed: b.filed, asked: b.asked, items: b.items.slice(0, 30).map((i) => ({ subject: i.subject, rule: i.rule, pick: i.pick, filed: i.filed })) });
+      return answer(200, { at: b.at, filed: b.filed, asked: b.asked, ...(typeof b.sureNo === "number" ? { sureNo: b.sureNo } : {}), items: b.items.slice(0, 30).map((i) => ({ subject: i.subject, rule: i.rule, pick: i.pick, filed: i.filed })) });
     } catch {
       return no(503, "Lines could not read the last Brief.");
     }
@@ -137,19 +168,23 @@ export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number
   const rulesAt = repoOf(env);
   // One with no GitHub writes through Lines' own GitHub App, where the owner kept its key: C6. Never by another person's token.
   const outside = { ...given, ...(!given.appToken && base && rulesAt ? { appToken: () => appToken(env, base as () => AppPool, rulesAt, given.send ? { send: given.send } : {}) } : {}) };
-  const { at, trouble } = repoDoor(rules, env);
+  const { at, trouble } = repoDoor(rules, env, given.send);
 
+  const behind = behindOf(given.race, rules);
   const read = admin(async (_request, a) => {
     const repo = await at(a);
     if (repo instanceof Response) return repo;
     try {
       const got = await repo.door.read();
+      // After the branch, never beside it: a merge between the two would show a rule as accepted and its pull request as still open.
+      const pulls = await repo.open();
       // Only what Rules reads, whatever else the package may hold.
       const files = Object.fromEntries(Object.entries(got.files).filter(([path]) => path.startsWith("rules/") && path.endsWith(".json")));
       // A rule the owner deleted takes its comments with it, however it was deleted: shell Part 6.
       const talkPool = outside.pool ?? outside.race?.pool;
       if (talkPool) await forgetGone(talkPool as () => PeoplePool, files).catch(() => undefined);
-      return answer(200, { files, at: got.at, repo: `${repo.owner}/${repo.repo}`, branch: repo.branch, via: repo.via });
+      const waits = await behind(got.files, got.at).catch(() => null);
+      return answer(200, { files, ...(waits ? { behind: waits } : {}), ...(pulls ? { pulls } : {}), at: got.at, repo: `${repo.owner}/${repo.repo}`, branch: repo.branch, via: repo.via });
     } catch (e) {
       return trouble(e);
     }
@@ -158,13 +193,16 @@ export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number
   const press = admin(async (request, a) => {
     const asked = await askedOf(request);
     if (!asked) return no(400, "That is not a press Lines knows. Nothing changed.");
+    if (asked.do === "where" && a.role !== "owner") return no(403, "Only this Lines' owner says where a rule runs. Nothing changed.");
     const repo = await at(a);
     if (repo instanceof Response) return repo;
     // Who pressed, and when, are the server's to say, never the page's.
     const given: Given = { by: a.handle, at: timeOf(now), via: "hosted" };
     try {
+      const clash = clashOf(await repo.open(), asked.id);
+      if (clash) return clash;
       const before = await repo.door.read();
-      const result = asked.do === "convert" ? await rules.convert(before.files, asked.draft, given) : await rules.giveYes(before.files, { kind: asked.do, rule: asked.id, ...("words" in asked ? { words: asked.words } : {}) }, given);
+      const result = asked.do === "where" ? await moveRule(rules, before.files, asked, given) : asked.do === "convert" ? await rules.convert(before.files, asked.draft, given) : await rules.giveYes(before.files, { kind: asked.do, rule: asked.id, ...("words" in asked ? { words: asked.words } : {}) }, given);
       if (!result.ok) return result.stale === true ? no(409, MOVED, { stale: true }) : no(409, result.why);
       const saved = await repo.door.write(result, before.at);
       return answer(200, { at: saved.at, url: saved.url ?? null, via: repo.via });
@@ -205,5 +243,7 @@ export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number
     // The setup page, Phase D: only where there is a database to keep what it sets.
     ...(pool ? setupRoutes(outside, { pool: pool as () => SettingsPool, base: given.base ?? env, send: given.send ?? fetch, slackLink: given.slackLink, rules }) : []),
     ...(outside.race ? raceRoutes(outside.race, rules, { ...outside, now }) : []),
+    // Which rules the running build does not hold yet: Phase H.
+    ...(outside.race ? runningRoutes(behind, rules, outside) : []),
   ];
 }

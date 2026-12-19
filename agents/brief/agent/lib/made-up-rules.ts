@@ -148,8 +148,121 @@ export const madeUpRuleFiles: readonly unknown[] = [
     "draftedBy": "made-up-person",
     "acceptedBy": "made-up-person",
     "acceptedAt": "2026-12-07T00:00:00.000Z"
+  },
+  // A Flag and a Rate in the Brief, and one of each that runs only when asked.
+  {
+    "kind": "lines-rule",
+    "version": 1,
+    "id": "needs-docs",
+    "form": "flag",
+    "question": "This GitHub issue asks for a change to the docs.",
+    "options": [
+      {
+        "id": "yes",
+        "sentence": "The docs are wrong, missing, or hard to follow."
+      },
+      {
+        "id": "no",
+        "sentence": "It is about the app itself, and the docs can stay as they are."
+      }
+    ],
+    "wayOut": null,
+    "floor": "ask",
+    "undo": true,
+    "outsideEffect": false,
+    "askOnly": [],
+    "draftedBy": "made-up-person",
+    "acceptedBy": "made-up-person",
+    "acceptedAt": "2026-12-07T00:00:00.000Z"
+  },
+  {
+    "kind": "lines-rule",
+    "version": 1,
+    "id": "effort",
+    "form": "rate",
+    "question": "How much work does this GitHub issue ask for?",
+    "options": [
+      {
+        "id": "small",
+        "sentence": "An hour or two, in one place."
+      },
+      {
+        "id": "medium",
+        "sentence": "A day or two, in a few places."
+      },
+      {
+        "id": "large",
+        "sentence": "A week or more, or a new part of the app."
+      }
+    ],
+    "wayOut": null,
+    "floor": "ask",
+    "undo": true,
+    "outsideEffect": false,
+    "askOnly": [],
+    "draftedBy": "made-up-person",
+    "acceptedBy": "made-up-person",
+    "acceptedAt": "2026-12-07T00:00:00.000Z"
+  },
+  {
+    "kind": "lines-rule",
+    "version": 1,
+    "id": "shows-secret",
+    "form": "flag",
+    "question": "This GitHub issue shows a secret, such as a key or a password.",
+    "options": [
+      {
+        "id": "yes",
+        "sentence": "A key, a password, or a token can be read in it."
+      },
+      {
+        "id": "no",
+        "sentence": "Nothing in it would let anyone in."
+      }
+    ],
+    "wayOut": null,
+    "floor": "ask",
+    "undo": true,
+    "outsideEffect": false,
+    "askOnly": [],
+    "draftedBy": "made-up-person",
+    "acceptedBy": "made-up-person",
+    "acceptedAt": "2026-12-07T00:00:00.000Z"
+  },
+  // Its levels are named 3, 2, 1, lowest first, which a record would put in number order.
+  {
+    "kind": "lines-rule",
+    "version": 1,
+    "id": "severity",
+    "form": "rate",
+    "question": "How bad is what this GitHub issue reports?",
+    "options": [
+      {
+        "id": "3",
+        "sentence": "It is a nuisance, and work goes on."
+      },
+      {
+        "id": "2",
+        "sentence": "It stops one person's work."
+      },
+      {
+        "id": "1",
+        "sentence": "It stops everyone's work."
+      }
+    ],
+    "wayOut": null,
+    "floor": "ask",
+    "undo": true,
+    "outsideEffect": false,
+    "askOnly": [],
+    "draftedBy": "made-up-person",
+    "acceptedBy": "made-up-person",
+    "acceptedAt": "2026-12-07T00:00:00.000Z"
   }
 ];
 
+/** The ones a made-up Brief runs, in card order. The rest run only when asked. */
+export const madeUpBriefRules: readonly string[] = ["type", "priority", "area", "has-proof", "needs-docs", "effort"];
+
 /** What each does, as its labels.json would say. */
-export const madeUpRuleTypes: Readonly<Record<string, string>> = {"type": "label", "priority": "label", "area": "label", "has-proof": "flag"};
+export const madeUpRuleTypes: Readonly<Record<string, string>> = {"type": "label", "priority": "label", "area": "label", "has-proof": "mark", "needs-docs": "label", "effort": "label", "shows-secret": "mark", "severity": "label"};

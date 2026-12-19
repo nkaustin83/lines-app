@@ -16,7 +16,7 @@ export class BriefError extends Error {
 
 /**
  * Posts the Brief, and says what it held, as counts alone. By a mention or by the morning, both through here: with no rule
- * accepted, its head says so, and where to accept one.
+ * in the Brief, its head says so, and what to do on the Rules page.
  */
 export async function postBrief(send: Send, rules: readonly unknown[] = jobs): Promise<BriefCounts> {
   const calls: CallLogEntry[] = [];
@@ -67,5 +67,5 @@ export async function briefOnAsk(send: Send, tell: (text: string) => Promise<unk
 
 /** The morning run's one log line on a good run: counts alone. */
 export function morningSaid(held: BriefCounts): string {
-  return `The morning Brief posted: ${held.issues} issues, ${held.cards} cards, ${held.filed} labels put on by itself, ${held.asking} questions, ${held.waiting} left for the next.`;
+  return `The morning Brief posted: ${held.issues} issues, ${held.cards} cards, ${held.filed} labels put on by itself, ${held.sureNo} sure no with nothing to do, ${held.asking} questions, ${held.waiting} left for the next.`;
 }

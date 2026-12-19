@@ -6,9 +6,12 @@
 // Every press here is made with admin(), so neither a visitor nor a member starts anything. A member may read what was raced. A race is kept in the admin's own database: numbers, picks,
 // and each case's name, and never a case's words.
 import { answer, bodyOf, no, type Route, repoDoor, repoOf, type Rules, SLUG, type Texts, timeOf } from "./hosted.ts";
-import { type Admin, admin, AT, member, type Outside } from "./sign-in.ts";
+import { clashOf } from "./pulls.ts";
+import { type Admin, admin, AT, member, type Outside, owner } from "./sign-in.ts";
 
 export const RACE = `${AT}/race`;
+/** Which real yeses a Flag's sure no would have let past, by issue: the owner's alone. Everyone else has the count. Phase H, item 8. */
+export const MISSED = `${RACE}/missed`;
 /** wb-14: a person labels a rule's cases, one closed issue at a time. Kept in Lines' own database, never in the cases repo. */
 export const LABELS = `${AT}/labels`;
 
@@ -19,7 +22,7 @@ type Left = readonly { id: string; why: string }[];
 /** The models a plan left out, each with its words: only an id and words a person reads, never anything else the engine gave. */
 export const leftOf = (p: { dropped?: unknown }): Left =>
   Array.isArray(p.dropped) ? p.dropped.flatMap((d) => (d && typeof d.id === "string" && typeof d.why === "string" && d.why.trim() ? [{ id: d.id, why: d.why.trim() }] : [])) : [];
-type Plan = { cases: readonly { id: string }[]; byOption: Readonly<Record<string, number>>; models: readonly { id: string; calls: number; usd: number }[]; calls: number; estimateUsd: number; dropped?: Left };
+type Plan = { rule?: { form?: string; options: readonly { id: string }[] }; sameAs?: SameAs; cases: readonly { id: string }[]; byOption: Readonly<Record<string, number>>; models: readonly { id: string; calls: number; usd: number }[]; calls: number; estimateUsd: number; dropped?: Left };
 type Raced = { models: readonly { id: string }[]; spentUsd: number; stopped: string | null; rows: unknown[] };
 /** One call back, as runRace's onRow tells it: which model, what it picked, the truth, what it cost, and any error. */
 type Row = { model: string; pick: string | null; truth: string; usd?: number | undefined; error?: unknown };
@@ -29,14 +32,59 @@ type Row = { model: string; pick: string | null; truth: string; usd?: number | u
  * reads, and the Work pane, shell Part 3, reads each write as one progress event of the race's run. `from` is when the first was
  * written, with nothing back: the grid, so a page that came in after it still starts its cars there.
  */
-type Progress = { calls: number; back: number; spentUsd: number; capUsd: number; seq?: number; at?: number; from?: number; /** Each model the plan left out, and why: so the page says why a car is missing. */ left?: Left; models: { id: string; calls: number; back: number; right: number; failed: number; spentUsd: number; dropped: boolean }[] };
+type Progress = { calls: number; back: number; spentUsd: number; capUsd: number; seq?: number; at?: number; from?: number; /** Each model the plan left out, and why: so the page says why a car is missing. */ left?: Left; /** Of a race on another rule's cases, how that rule's answers were read as this one's: bug is yes. Only those that were. */ read?: Readonly<Record<string, string>>; models: { id: string; calls: number; back: number; right: number; failed: number; spentUsd: number; dropped: boolean }[] };
 /**
  * How often, at most, a race writes its progress while it runs: as calls come back, the first at once. Nate's "now" order of Dec 17,
  * part 3: "the server writes progress as calls come back, at most every 250 ms".
  */
 export const PROGRESS_MS = 250;
-type State = { id: string; rule: unknown; state: "draft" | "accepted" | "signed" };
+/**
+ * Writes what comes in at most once every `ms`: the first at once, and each after it as soon as `ms` has passed since the last. Each write
+ * is told its own time, read once. A timer may fire a moment before its time by this clock, and then two writes were 249 ms apart, as a
+ * test caught under load, Dec 18. So a timer that fires early waits out the rest.
+ */
+export function atMostEvery(ms: number, write: (at: number) => void, { now, later = (f, wait) => { const t = setTimeout(f, wait); return () => clearTimeout(t); } }: { now: () => number; later?: (f: () => void, wait: number) => () => void }) {
+  let wrote: number | null = null;
+  let waits: (() => void) | null = null;
+  const soon = (): void => {
+    if (waits) return;
+    const at = now();
+    const wait = wrote === null ? 0 : wrote + ms - at;
+    if (wait <= 0) {
+      wrote = at;
+      return write(at);
+    }
+    waits = later(() => {
+      waits = null;
+      soon();
+    }, wait);
+  };
+  return {
+    soon,
+    stop() {
+      waits?.();
+      waits = null;
+    },
+  };
+}
+
+type State = { id: string; rule: unknown; state: "draft" | "accepted" | "signed"; lines?: readonly { evidence?: { measuredAt?: string } }[] };
 type Said = { why: string };
+/** Another rule's race, as these cases came from it: how many of its cases could not be read again. The rest is the engine's own. */
+type SameAs = { left: number; fold?: Readonly<Record<string, string>>; race?: { rows?: readonly { truth: string; pick: string | null }[] } };
+type Side = "yes" | "no";
+
+/**
+ * How another rule's answers were read as this one's, where they were: each answer that race recorded or picked which is not one of this
+ * rule's own, and what it counts as. None where the two share their answers, as a Rate and the Sort beside it do.
+ */
+export function readAs(plan: Plan): Readonly<Record<string, string>> | null {
+  const { fold = {}, race } = plan.sameAs ?? {};
+  const own = new Set(plan.rule?.options.map((o) => o.id) ?? []);
+  const said = new Set((race?.rows ?? []).flatMap((r) => (r.pick === null ? [r.truth] : [r.truth, r.pick])));
+  const used = Object.entries(fold).filter(([from, to]) => said.has(from) && !own.has(from) && own.has(to));
+  return used.length ? Object.fromEntries(used) : null;
+}
 
 /** What the channel hands it: packages/race, packages/rules' reader, the Gateway, and a pg Pool. */
 export type RaceKit = {
@@ -44,9 +92,20 @@ export type RaceKit = {
   /** Newest first, at most `most`. GitHub lists pull requests among them, so fewer is fewer pages to read. */
   closedIssues(repo: string, reader: { token: string }, most?: number): Promise<CaseFile>;
   casesFor(file: CaseFile, rule: never, labels: never): { id: string }[];
-  planRace(of: { rule: unknown; cases: never; from: CaseFile["from"]; models: never; exceptions: Record<string, string> }): { plan: Plan } | Said;
+  planRace(of: { rule: unknown; cases: never; from: CaseFile["from"]; models: never; exceptions: Record<string, string>; sameAs?: never }): { plan: Plan } | Said;
   runRace(plan: never, how: { capUsd: number; ask: never; report: string; signal: AbortSignal; onRow?: (row: Row) => void }): Promise<{ run: Raced } | Said>;
   lineToSign(run: never, model: string): { line: unknown } | Said;
+  /** A rule's lines to sign, whole: one, or the sides of a Flag named. With none handed in, a Flag's lines cannot be signed here. */
+  linesToSign?(run: never, model: string, sides: readonly Side[]): { lines: readonly unknown[] } | Said;
+  /** Which real yeses a sure no would have let past, by each case's name. */
+  missedYesesOf?(run: never, model: string): string[];
+  /** The cases another rule was raced on, as this rule's: which it has an answer for, and those with their words read fresh. */
+  raceCases?(race: never, rule: never, labels: never): readonly { id: string }[];
+  casesOfRace?(of: { race: never; rule: never; labels: never; read: (ids: readonly string[]) => Promise<unknown> }): Promise<{ cases: unknown[]; from: CaseFile["from"]; sameAs: SameAs } | Said>;
+  /** Many issues' words at once, by owner/repo#12, read only. */
+  issuesByNumber?(ids: readonly string[], reader: { token: string }): Promise<unknown>;
+  /** What this build was made with, where it knows: server/running.ts. */
+  running?(): { ruleFiles: readonly unknown[] };
   parseRaceRun(value: unknown): unknown;
   readRuleset(files: Texts): Promise<{ owner: string | null; rules: readonly State[] }>;
   /** The owner's taps in the Brief, as cases. Left out where there are none to have. */
@@ -95,12 +154,14 @@ const CUT_OFF = "interval '10 minutes'";
 const cents = (usd: number): string => `${Number((usd * 100).toFixed(2))} cents`;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
-type Wanted = { rule: string; models: string[]; from: "issues" | "taps" | "labels"; most: number };
+/** `of` is the rule whose race the cases come from, when they come from one. Then it is every case of that race, and `most` is not read. */
+type Wanted = { rule: string; models: string[]; from: "issues" | "taps" | "labels" | "race"; most: number; of: string | null };
 function wantedOf(b: Record<string, unknown>): Wanted | null {
-  const { rule, models, from, most = 150 } = b;
-  if (typeof rule !== "string" || !SLUG.test(rule) || (from !== "issues" && from !== "taps" && from !== "labels")) return null;
+  const { rule, models, from, most = 150, of } = b;
+  if (typeof rule !== "string" || !SLUG.test(rule) || (from !== "issues" && from !== "taps" && from !== "labels" && from !== "race")) return null;
+  if (from === "race" && (typeof of !== "string" || !SLUG.test(of) || of === rule)) return null;
   if (!Array.isArray(models) || !models.length || models.length > 10 || !models.every((m): m is string => typeof m === "string" && /^[a-z0-9-]+\/[a-z0-9.-]+$/.test(m))) return null;
-  return typeof most === "number" && Number.isInteger(most) && most > 0 && most <= MOST_CASES ? { rule, models, from, most } : null;
+  return typeof most === "number" && Number.isInteger(most) && most > 0 && most <= MOST_CASES ? { rule, models, from, most, of: from === "race" ? (of as string) : null } : null;
 }
 
 /** The models the rule's lines carry an exception for, signed by the owner: they keep what they are sent. */
@@ -125,7 +186,7 @@ const NO_DATABASE = "This Lines could not reach its database, so nothing was cal
 const NO_MODELS = "This Lines may not call a model here. A race runs where Lines is deployed. Nothing was called.";
 const ONE_AT_A_TIME = "A race is running already. Wait for it to end. Nothing was called.";
 
-export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now: () => number }): Route[] {
+export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now: () => number; send?: typeof fetch }): Route[] {
   /**
    * A cases repo's closed issues, with the person's token: their own, or Lines' App's for one with no GitHub. The App's is made for the
    * rules repo, and GitHub's docs say nothing of it reading another owner's public repo. So when GitHub refuses the App's read (401,
@@ -148,11 +209,11 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
     }
   };
   const { env, now } = outside;
-  const { at, trouble } = repoDoor(rules, env);
+  const { at, trouble } = repoDoor(rules, env, outside.send);
   const query = async (sql: string, values: unknown[] = []) => (await kit.pool().query(sql, values)).rows;
   /** Plans by their id, oldest first. */
   const kept = new Map<string, { at: number; by: string; want: string; plan: Plan }>();
-  const wantOf = (w: Wanted) => JSON.stringify([w.rule, [...w.models].sort(), w.from, w.most]);
+  const wantOf = (w: Wanted) => JSON.stringify([w.rule, [...w.models].sort(), w.from, w.most, w.of]);
   const keep = (a: Admin, w: Wanted, plan: Plan): string => {
     for (const [id, k] of kept) if (now() - k.at > KEPT_MS) kept.delete(id);
     while (kept.size >= MOST_KEPT) kept.delete(kept.keys().next().value as string);
@@ -168,6 +229,44 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
     return k && k.by === a.id && k.want === wantOf(w) && now() - k.at <= KEPT_MS ? { plan: k.plan } : null;
   };
 
+  /**
+   * Another rule's race, whole, with its rows: the one its signed lines were measured on, or its newest. By rule, so an old one is found
+   * however many have run since.
+   */
+  const raceOf = async (rule: string, signed: State["lines"]): Promise<{ rows?: { case: string; model: string }[]; ranAt?: string } | null> => {
+    const at = (signed ?? []).flatMap((l) => (typeof l.evidence?.measuredAt === "string" ? [l.evidence.measuredAt] : []));
+    const [on] = at.length ? await query(`select run from lines_races where rule = $1 and run is not null and run->>'ranAt' = any($2::text[]) order by started_at desc limit 1`, [rule, at]) : [];
+    const row = on ?? (await query("select run from lines_races where rule = $1 and run is not null order by started_at desc limit 1", [rule]))[0];
+    return row?.["run"] ? (kit.parseRaceRun(row["run"]) as { rows?: { case: string; model: string }[]; ranAt?: string }) : null;
+  };
+  /** Whether a race's cases are issues of the repo this Lines reads cases from: its one way out to them. */
+  const ofOurRepo = (ids: readonly string[]) => {
+    const repo = casesRepo(env);
+    return repo !== null && ids.length > 0 && ids.every((id) => id.toLowerCase().startsWith(`${repo.toLowerCase()}#`));
+  };
+  /**
+   * The other rules whose race's cases this rule could be raced on, each with how many, for the cases box; and the models that race was run
+   * on, since only those can be set side by side with it.
+   */
+  const othersFor = async (a: Admin, id: string): Promise<{ rule: string; cases: number; ranAt: string; models: string[] }[]> => {
+    if (!kit.casesOfRace || !kit.raceCases || !kit.issuesByNumber) return [];
+    const raced = (await query("select distinct rule from lines_races where run is not null and rule <> $1 order by rule", [id])).map((r) => String(r["rule"]));
+    if (!raced.length) return [];
+    const repo = await at(a);
+    if (repo instanceof Response) return [];
+    const { files } = await repo.door.read();
+    const set = await kit.readRuleset(files);
+    const mine = set.rules.find((r) => r.id === id);
+    if (!mine) return [];
+    const out: { rule: string; cases: number; ranAt: string; models: string[] }[] = [];
+    for (const rule of raced) {
+      const race = await raceOf(rule, set.rules.find((r) => r.id === rule)?.lines).catch(() => null);
+      const cases = race ? kit.raceCases(race as never, mine.rule as never, labelsOf(files, id) as never) : [];
+      if (race && ofOurRepo(cases.map((c) => c.id))) out.push({ rule, cases: cases.length, ranAt: String(race.ranAt), models: [...new Set((race.rows ?? []).map((r) => r.model))] });
+    }
+    return out;
+  };
+
   /** What a race would ask, and about what it costs. It calls no model. */
   const plan = async (a: Admin, w: Wanted): Promise<{ plan: Plan } | Response> => {
     const repo = await at(a);
@@ -180,6 +279,26 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
     if (!state) return no(404, `There is no rule ${w.rule}.`);
     if (state.state === "draft") return no(409, `${w.rule} is a draft. Accept it before you race it.`);
     const of = casesRepo(env);
+    const listed = async () => {
+      const all = await kit.listModels();
+      const missing = w.models.find((id) => !all.some((m) => m.id === id));
+      return missing ? no(409, `The gateway does not list ${missing}.`) : w.models.map((id) => all.find((m) => m.id === id));
+    };
+    const planned = (got: { plan: Plan } | Said) => ("why" in got ? no(409, got.why) : got);
+    if (w.from === "race") {
+      const name = w.of as string;
+      if (!kit.casesOfRace || !kit.issuesByNumber) return no(409, "This Lines cannot read another rule's race yet. Nothing was called.");
+      const race = await raceOf(name, set.rules.find((r) => r.id === name)?.lines);
+      if (!race) return no(409, `There is no race of ${name} here. Nothing was called.`);
+      const ids = [...new Set((race.rows ?? []).map((r) => r.case))];
+      if (!ofOurRepo(ids)) return no(409, `${name}'s race was on issues this Lines does not read: it reads ${of ?? "no repo"}. Nothing was called.`);
+      const { issuesByNumber } = kit;
+      const got = await kit.casesOfRace({ race: race as never, rule: state.rule as never, labels: labelsOf(files, w.rule) as never, read: (all) => issuesByNumber(all, { token }) });
+      if ("why" in got) return no(409, got.why);
+      const models = await listed();
+      if (models instanceof Response) return models;
+      return planned(kit.planRace({ rule: state.rule, cases: got.cases as never, from: got.from, models: models as never, exceptions: exceptionsOf(files, w.rule, set.owner), sameAs: got.sameAs as never }));
+    }
     if (w.from !== "taps" && !of) return no(409, "This Lines does not know which repo's issues to race on. Its owner sets LINES_CASES_REPO, or LINES_REPO, on Vercel.");
     if (w.from === "taps" && !kit.taps) return no(409, "There are no taps here to race on.");
     const file = w.from === "taps" ? await kit.taps!(token) : await casesOf(a, of ?? "", token);
@@ -189,15 +308,14 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
       file.cases = file.cases.filter((c) => given.has(String((c as { id: unknown }).id))).map((c) => ({ ...(c as object), picks: { [w.rule]: given.get(String((c as { id: unknown }).id)) } }));
       if (!file.cases.length) return no(409, `No case of ${w.rule} is labeled yet. Label cases first. Nothing was called.`);
     }
-    const listed = await kit.listModels();
-    const models = w.models.map((id) => listed.find((m) => m.id === id));
-    const missing = w.models.find((_, i) => !models[i]);
-    if (missing) return no(409, `The gateway does not list ${missing}.`);
+    const models = await listed();
+    if (models instanceof Response) return models;
     const cases = kit.casesFor(file, state.rule as never, labelsOf(files, w.rule) as never).slice(0, w.most);
-    const got = kit.planRace({ rule: state.rule, cases: cases as never, from: file.from, models: models as never, exceptions: exceptionsOf(files, w.rule, set.owner) });
-    return "why" in got ? no(409, got.why) : got;
+    return planned(kit.planRace({ rule: state.rule, cases: cases as never, from: file.from, models: models as never, exceptions: exceptionsOf(files, w.rule, set.owner) }));
   };
-  const told = ({ plan: p }: { plan: Plan }) => ({ cases: p.cases.length, byOption: p.byOption, models: p.models.map(({ id, calls, usd }) => ({ id, calls, usd })), calls: p.calls, estimateUsd: p.estimateUsd, dropped: leftOf(p) });
+  // Its type and its options in order, since a record puts levels named 3, 2, 1 in number order. And, from another rule's race, how many
+  // of its cases could not be read again, so they are left out.
+  const told = ({ plan: p }: { plan: Plan }) => ({ cases: p.cases.length, ...(p.rule?.form ? { form: p.rule.form } : {}), ...(p.rule ? { options: p.rule.options.map((o) => o.id) } : {}), ...(p.sameAs ? { leftOut: p.sameAs.left } : {}), byOption: p.byOption, models: p.models.map(({ id, calls, usd }) => ({ id, calls, usd })), calls: p.calls, estimateUsd: p.estimateUsd, dropped: leftOf(p) });
 
   /** A race as a page may read it: its numbers, and none of its rows, which name each case. */
   const asRead = ({ id, rule, by, started_at, ended_at, why, run, progress }: Record<string, unknown>) => {
@@ -225,30 +343,18 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
       return (e as { code?: unknown } | null)?.code === "23505" ? no(409, ONE_AT_A_TIME) : no(503, NO_DATABASE);
     }
     // Its progress, written as calls come back, at most once a second, so a page can draw the race and one that left can come back.
-    const progress: Progress = { calls: planned.plan.calls, back: 0, spentUsd: 0, capUsd, ...(leftOf(planned.plan).length ? { left: leftOf(planned.plan) } : {}), models: planned.plan.models.map((m) => ({ id: m.id, calls: m.calls, back: 0, right: 0, failed: 0, spentUsd: 0, dropped: false })) };
+    const progress: Progress = { calls: planned.plan.calls, back: 0, spentUsd: 0, capUsd, ...(leftOf(planned.plan).length ? { left: leftOf(planned.plan) } : {}), ...(readAs(planned.plan) ? { read: readAs(planned.plan)! } : {}), models: planned.plan.models.map((m) => ({ id: m.id, calls: m.calls, back: 0, right: 0, failed: 0, spentUsd: 0, dropped: false })) };
     let writing: Promise<unknown> = Promise.resolve();
     let seq = 0;
-    let wrote = 0;
-    const from = now();
-    let later: ReturnType<typeof setTimeout> | null = null;
-    /** The progress as it is now, numbered and timed: what one write keeps. */
-    const stamped = () => JSON.stringify({ ...progress, seq: seq++, at: seq === 1 ? from : now(), from });
-    const write = () => {
-      wrote = now();
-      const kept = stamped();
+    let from: number | null = null;
+    /** The progress as it is now, numbered and timed: what one write keeps. `from` is when the first was, at the grid. */
+    const stamped = (at: number) => JSON.stringify({ ...progress, seq: seq++, at, from: (from ??= at) });
+    // A call came back: write now, or as soon as PROGRESS_MS has passed since the last write.
+    const { soon, stop } = atMostEvery(PROGRESS_MS, (at) => {
+      const kept = stamped(at);
       writing = writing.then(() => query("update lines_races set progress = $2 where id = $1 and ended_at is null", [id, kept])).catch(() => undefined);
-    };
-    /** A call came back: write now, or as soon as PROGRESS_MS has passed since the last write. */
-    const soon = () => {
-      if (later) return;
-      const wait = wrote + PROGRESS_MS - now();
-      if (wait <= 0) return write();
-      later = setTimeout(() => {
-        later = null;
-        write();
-      }, wait);
-    };
-    write();
+    }, { now });
+    soon();
     const onRow = (row: Row) => {
       const m = progress.models.find((x) => x.id === row.model);
       if (!m) return;
@@ -273,36 +379,59 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
     } catch {
       why = "It stopped, and Lines does not know why.";
     }
-    if (later) clearTimeout(later);
-    later = null;
+    stop();
     await writing;
-    const [row] = await query("update lines_races set ended_at = now(), why = $2, run = $3, progress = $4 where id = $1 returning *", [id, why, run ? JSON.stringify(run) : null, stamped()]);
+    const [row] = await query("update lines_races set ended_at = now(), why = $2, run = $3, progress = $4 where id = $1 returning *", [id, why, run ? JSON.stringify(run) : null, stamped(now())]);
     return row ? answer(200, asRead(row)) : no(503, NO_DATABASE);
   };
 
   const sign = async (a: Admin, b: Record<string, unknown>): Promise<Response> => {
-    const { race, model, typed } = b;
-    if (typeof race !== "string" || !UUID.test(race) || typeof model !== "string" || typeof typed !== "string") return no(400, "That is not a press Lines knows. Nothing changed.");
+    const { race, model, typed, sides = [] } = b;
+    // The sides of a Flag the owner signs: yes, no, or both. A Sort and a Rate name none.
+    const isSides = (v: unknown): v is Side[] => Array.isArray(v) && v.every((s) => s === "yes" || s === "no") && new Set(v).size === v.length;
+    if (typeof race !== "string" || !UUID.test(race) || typeof model !== "string" || typeof typed !== "string" || !isSides(sides)) return no(400, "That is not a press Lines knows. Nothing changed.");
     const [row] = await query("select * from lines_races where id = $1", [race]);
     if (!row?.["run"]) return no(404, "That race is not here. Nothing changed.");
     const rule = String(row["rule"]);
-    const got = kit.lineToSign(kit.parseRaceRun(row["run"]) as never, model);
+    const run = kit.parseRaceRun(row["run"]) as never;
+    const one = kit.linesToSign ? null : kit.lineToSign(run, model);
+    const got = kit.linesToSign ? kit.linesToSign(run, model, sides) : "why" in one! ? one : { lines: [one!.line] };
     if ("why" in got) return no(409, got.why);
     const repo = await at(a);
     if (repo instanceof Response) return repo;
+    const clash = clashOf(await repo.open(), rule);
+    if (clash) return clash;
     const before = await repo.door.read();
-    const result = await rules.giveYes(before.files, { kind: "sign", rule, line: got.line }, { by: a.handle, at: timeOf(now), typed, via: "hosted" });
+    const result = await rules.giveYes(before.files, { kind: "sign", rule, ...(sides.length ? { lines: got.lines } : { line: got.lines[0] }) }, { by: a.handle, at: timeOf(now), typed, via: "hosted" });
     if (!result.ok) return no(409, result.why, result.stale ? { stale: true } : {});
     const saved = await repo.door.write(result, before.at);
     return answer(200, { at: saved.at, url: saved.url ?? null, via: repo.via });
   };
 
-  const look = member(async (_request, a) => {
+  const look = member(async (request, a) => {
+    // With a rule named, as its race panel opens: the races whose cases it could use too. A page watching a race asks with none.
+    const rule = new URL(request.url).searchParams.get("rule") ?? "";
+    const others = SLUG.test(rule) && a.role !== "member" ? await othersFor(a, rule).catch(() => []) : [];
     const models = await kit.listModels().catch(() => []);
     try {
       const races = await query("select id, rule, by, started_at, ended_at, why, run, progress from lines_races order by started_at desc limit 20");
       const labeled = Object.fromEntries((await query(`select "rule", count(*)::int as n from "lines_labels" group by "rule"`).catch(() => [])).map((r) => [String(r["rule"]), Number(r["n"])]));
-      return answer(200, { labeled, models, capUsd: capOf(env), mostUsd: MOST_CAP, repo: casesRepo(env), taps: kit.taps !== undefined, can: kit.ask !== null, may: a.role !== "member", races: races.map(asRead) });
+      return answer(200, { labeled, models, capUsd: capOf(env), mostUsd: MOST_CAP, repo: casesRepo(env), taps: kit.taps !== undefined, can: kit.ask !== null, may: a.role !== "member", owner: a.role === "owner", others, races: races.map(asRead) });
+    } catch {
+      return no(503, NO_DATABASE);
+    }
+  }, outside);
+
+  /** The issues behind a Flag's count of yeses a sure no would let past. The owner alone: not an admin, a member, or a visitor. */
+  const missed = owner(async (request) => {
+    const asked = new URL(request.url).searchParams;
+    const [race, model] = [asked.get("race") ?? "", asked.get("model") ?? ""];
+    if (!UUID.test(race) || !model || model.length > 200) return no(400, "Say which race, and which model.");
+    if (!kit.missedYesesOf) return no(409, "This Lines cannot list them yet.");
+    try {
+      const [row] = await query("select run from lines_races where id = $1", [race]);
+      if (!row?.["run"]) return no(404, "That race is not here.");
+      return answer(200, { issues: kit.missedYesesOf(kit.parseRaceRun(row["run"]) as never, model) });
     } catch {
       return no(503, NO_DATABASE);
     }
@@ -325,14 +454,14 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
   }, outside);
 
   /** A rule's options, as its rule.json in the repo has them, or the answer to give instead. */
-  const optionsOf = async (a: Admin, rule: string): Promise<{ question: string; options: { id: string; sentence: string }[]; wayOut: string | null } | Response> => {
+  const optionsOf = async (a: Admin, rule: string): Promise<{ question: string; form?: string; options: { id: string; sentence: string }[]; wayOut: string | null } | Response> => {
     const repo = await at(a);
     if (repo instanceof Response) return repo;
     try {
-      const parsed = JSON.parse((await repo.door.read()).files[`rules/${rule}/rule.json`] ?? "null") as { question?: unknown; options?: unknown; wayOut?: unknown } | null;
+      const parsed = JSON.parse((await repo.door.read()).files[`rules/${rule}/rule.json`] ?? "null") as { form?: unknown; question?: unknown; options?: unknown; wayOut?: unknown } | null;
       const options = Array.isArray(parsed?.options) ? parsed.options.flatMap((o) => (o && typeof o.id === "string" ? [{ id: o.id as string, sentence: String(o.sentence ?? "") }] : [])) : [];
       if (!parsed || !options.length) return no(404, `There is no rule ${rule}.`);
-      return { question: String(parsed.question ?? ""), options, wayOut: typeof parsed.wayOut === "string" ? parsed.wayOut : null };
+      return { question: String(parsed.question ?? ""), ...(parsed.form === "flag" || parsed.form === "rate" ? { form: parsed.form } : {}), options, wayOut: typeof parsed.wayOut === "string" ? parsed.wayOut : null };
     } catch (e) {
       return trouble(e);
     }
@@ -385,6 +514,7 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
   return [
     { method: "GET", path: RACE, handler: look },
     { method: "POST", path: RACE, handler: press },
+    { method: "GET", path: MISSED, handler: missed },
     { method: "GET", path: LABELS, handler: toLabel },
     { method: "POST", path: LABELS, handler: label },
   ];

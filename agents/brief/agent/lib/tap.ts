@@ -80,7 +80,9 @@ async function act(tap: Tap): Promise<string> {
     const [top] = tickets;
     if (top === undefined || open.length !== tickets.length) throw new TicketRefusedError("This card is already answered.");
     await store.put(...open.map((ticket): Ticket => ({ ...ticket, state: "superseded" })));
-    await keep(top, "not-this", null, leads(tickets) ? top.pick : null);
+    // On a Sort it says none of these fits. On a Flag or a Rate the person is not saying, so it is no case: kept as "not yes",
+    // it would read as a no.
+    if (top.form === undefined) await keep(top, "not-this", null, leads(tickets) ? top.pick : null);
     return none;
   }
 

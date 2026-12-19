@@ -3,6 +3,7 @@
 // null, so its figure says so, never a number made up. What was read is kept for ten seconds, so the Brief and the glance asking
 // at once read once.
 import type { RaceDoor } from "../ruleset/race.ts";
+import type { SignedLine } from "../ruleset/ruleset.ts";
 import type { RaceNow, ShellNow } from "../seam/needs.ts";
 import type { Inbox } from "./hosted-place.ts";
 import type { PeopleDoor } from "./people-door.ts";
@@ -17,7 +18,7 @@ export type ShellParts = {
   readonly inbox: Inbox | null;
   readonly race: RaceDoor | undefined;
   /** Rules' items, as Rules shows them. */
-  readonly rules: () => readonly { key: string; state: string; signedLine?: { model: string; call: number; file: number | null } | undefined }[];
+  readonly rules: () => readonly { key: string; state: string; signedLines?: readonly SignedLine[] | undefined }[];
   readonly get: typeof fetch;
   readonly now?: () => number;
 };
@@ -38,7 +39,8 @@ export async function briefOf(get: typeof fetch): Promise<ShellNow["brief"]> {
       const x = (i ?? {}) as Record<string, unknown>;
       return typeof x["subject"] === "string" && typeof x["rule"] === "string" ? [{ subject: x["subject"], rule: x["rule"], pick: typeof x["pick"] === "string" ? x["pick"] : null, filed: x["filed"] === true }] : [];
     });
-    return { at, filed, asked, items };
+    const sureNo = n(b["sureNo"]);
+    return { at, filed, asked, ...(sureNo === null ? {} : { sureNo }), items };
   } catch {
     return null;
   }
@@ -70,7 +72,7 @@ export function shellReader(parts: ShellParts): () => Promise<ShellNow> {
           .catch(() => null)
       : Promise.resolve(null);
     const [w, s, r, brief] = await Promise.all([waiting, sent, races, briefOf(parts.get)]);
-    const rules = parts.rules().flatMap((i) => (i.key.startsWith("rule:") ? [{ id: i.key.slice("rule:".length), state: i.state, signedLine: i.signedLine }] : []));
+    const rules = parts.rules().flatMap((i) => (i.key.startsWith("rule:") ? [{ id: i.key.slice("rule:".length), state: i.state, signedLines: i.signedLines }] : []));
     return { owner: parts.owner, ownerId: parts.ownerId, readAt: new Date(clock()).toISOString(), waiting: w, sent: s, rules, races: r, brief };
   };
   return () => {

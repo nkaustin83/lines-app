@@ -2,7 +2,7 @@
 // skips it.
 import { parseArgs } from "node:util";
 
-import { brief, except, init, newRule, sign, status, yes } from "./rules.ts";
+import { brief, except, init, newRule, runsIn, sign, status, yes } from "./rules.ts";
 import { cases, models, race } from "./race.ts";
 import { setup } from "./setup.ts";
 
@@ -34,7 +34,9 @@ Start
   lines status                    Your rules, and what each may do.
 
 A rule
-  lines new <rule>                Write one. It is a draft.
+  lines new <rule>                Write one: a Sort, a Flag, or a Rate. It is a draft.
+  lines runs <rule> <brief|asked>
+                                  Where it runs: in the Brief, on new GitHub issues, or only when asked.
   lines accept <rule>             Say yes to its words. It asks from now on.
   lines undo <rule>               Back to a draft.
   lines off <rule>, on <rule>     Pause it, and bring it back.
@@ -47,10 +49,13 @@ Its lines
   lines models                    The decision models, what each costs, and which keep what they are sent.
   lines race <rule> --cases <file> --models <id,id>
                                   What a race would cost. Add --go --cap <dollars> to run it.
+  lines race <rule> --same-as <rule> --models <id,id>
+                                  The same, on the very cases another rule was last raced on, side by side.
   lines except <rule> --model <id>
                                   Let a model that keeps what it is sent race it, on public or made-up cases only.
   lines sign <rule> [--model <id>]
                                   Sign the lines its last race proposes. Then it files and suggests.
+                                  A Flag has lines for yes and for no. Add --side yes, or --side no, to sign one.
   lines reopen <rule>             Open a file line that shut when you took back too many.
 
 The Brief
@@ -65,6 +70,8 @@ const OPTIONS = {
   address: { type: "string" },
   commit: { type: "boolean" },
   cases: { type: "string" },
+  "same-as": { type: "string" },
+  side: { type: "string" },
   models: { type: "string" },
   model: { type: "string" },
   race: { type: "string" },
@@ -106,6 +113,9 @@ export async function runCli(argv: readonly string[], io: Io): Promise<number> {
         return await status(io);
       case "new":
         return await newRule(io, one());
+      case "runs":
+        if (rest.length !== 2) throw new Stop("Say which rule, and where: lines runs <rule> brief, or lines runs <rule> asked.");
+        return await runsIn(io, flags, rest[0] as string, rest[1] as string);
       case "accept":
       case "undo":
       case "delete":

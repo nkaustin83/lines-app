@@ -22,7 +22,7 @@ try {
     const started = Date.now();
     const response = await post(base, ISSUE, from("203.0.113.1"));
     const { rules } = await response.json();
-    check("It answers with each signed rule's pick, score, and what the dial does", response.status === 200 && rules.map((r) => `${r.rule}:${r.does}`).join() === "type:file,priority:ask,area:ask", rules.map((r) => `${r.rule} ${r.pick} ${r.score} ${r.does}`).join("; "));
+    check("It answers with the pick, the score, and what the dial does, of each signed rule the Brief runs", response.status === 200 && rules.map((r) => `${r.rule}:${r.does}`).join() === "type:file,priority:ask,area:ask,needs-docs:nothing,effort:ask", rules.map((r) => `${r.rule} ${r.pick} ${r.score} ${r.does}`).join("; "));
 
     const word = `zyxword${Date.now()}`;
     await post(base, { title: `A ${word} crash`, body: word }, from("203.0.113.1"));

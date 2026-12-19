@@ -1,17 +1,21 @@
-export { OptionSchema, parseRule, RuleSchema, ruleJsonSchema, type Rule, type RuleOption } from "./rule.ts";
-export { parseTicket, TicketSchema, ticketJsonSchema, type Ticket, type TicketState } from "./ticket.ts";
+export { formOf, FORMS, LEVELS, OptionSchema, parseRule, RuleSchema, ruleJsonSchema, type Form, type Rule, type RuleOption } from "./rule.ts";
+export { doesNothing, labelFor, labelsFor, parseTicket, TicketSchema, ticketJsonSchema, type Picked, type Ticket, type TicketState } from "./ticket.ts";
 export {
   AboveLineSchema,
+  ASKED_AS,
   EvidenceSchema,
   LineSchema,
   LinesFileSchema,
   linesJsonSchema,
   parseLines,
+  type AskedAs,
   type LinesFile,
   type SignedLine,
+  WAYS,
 } from "./lines.ts";
-export { askedOf, questionCanonical, wordsFingerprint, type Asked } from "./fingerprint.ts";
+export { askedOf, optionList, questionCanonical, wordsFingerprint, type Asked } from "./fingerprint.ts";
 export {
+  doesOf,
   labelsJsonSchema,
   LabelsSchema,
   listsJsonSchema,
@@ -19,6 +23,8 @@ export {
   offTheLists,
   parseLabels,
   parseLists,
+  runsInBrief,
+  typesOf,
   type Labels,
   type Lists,
 } from "./labels.ts";

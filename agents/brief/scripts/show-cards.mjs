@@ -53,7 +53,7 @@ const shown = [];
 const add = (name, why, blocks) => shown.push({ name, why, blocks });
 // With the model off, each rule returns its floor, as one with no signed line does: the cards are the same.
 const today = await morning("off", titles.map((t) => [t]));
-add("With the model off", "Every card asks, and says why. It shows the rule's first three options, each with its sentence, in the rule's own order, and the rest in a list. Each button says which label goes on which issue, and one leaves the issue as it is.", today.blocks);
+add("With the model off", "Every card asks, and says why. A Sort shows its first three options, each with its sentence, in the rule's own order, and the rest in a list. A Flag shows Yes then No, and a Rate every level, lowest first. Each button says which label goes on which issue, and one leaves the issue as it is.", today.blocks);
 const signed = await morning("mock", [[titles[0]], [titles[1]], [titles[2], "bug"]]);
 add("With your signed lines", "A sure one is put on by itself, with how sure and the line that let it, and a button to take it off. A likely one leads with its pick. An unsure one asks, and says how sure Lines was and the number it files at. The third issue already had a type label, so type asks nothing there.", signed.blocks);
 add("After your taps", "Three taps on the Brief above: yes to the likely card, then taking back the one put on by itself, then leaving a priority as it is. Each answers its own card, says what is on GitHub now, and the count follows.", await taps(signed.blocks, [
@@ -61,6 +61,13 @@ add("After your taps", "Three taps on the Brief above: yes to the likely card, t
   (blocks) => blocks.find((b) => b.accessory?.action_id === "lines:undo").accessory,
   leave("*Priority of #" + (number - 2)),
 ]));
+// A Flag and a Rate by themselves: one Lines suggests, one it is unsure of, one it puts on by itself, and a sure no.
+const ofForms = (items) => items.filter((i) => i.job.form !== undefined);
+const forms = await morning("mock", [[titles[1]], [titles[2]], ["The docs say the wrong port"], [titles[0]]]);
+const drawn = briefBlocks(forms.brief.repo, ofForms(forms.items));
+add("A Flag and a Rate, with your signed lines", "The first issue: Lines suggests an answer, marked with its score. The second: it is unsure, so it suggests none. The third: a sure yes puts on the label named after the rule. The last: a sure no puts nothing on and asks no one, so it is one line in the folded group.", drawn.blocks);
+await taps(drawn.blocks, [button("No, "), button("Yes: put"), leave("*Effort of #" + (number - 3))]);
+add("A Flag and a Rate, after your taps", "No to the first, which puts nothing on GitHub. Yes to the second. And the first issue's effort left as it is, which says nothing of the answer.", briefBlocks(forms.brief.repo, ofForms(await itemsOf(forms.brief))).blocks);
 add("When Undo gets too common", "At 3 undos in the last 20 it filed, a rule stops filing by itself, and the Brief says so. Only you can start it again.", briefBlocks(today.brief.repo, today.items, { shut: ["type"] }).blocks);
 const busy = await morning("off", Array.from({ length: 12 }, (_, i) => [`Made-up issue ${i + 1}`]));
 add("A busy morning: twelve new issues", "Slack allows 50 blocks in a message. The Brief takes the oldest issues that fit, and says how many wait.", busy.blocks);

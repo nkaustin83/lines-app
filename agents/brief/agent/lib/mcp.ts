@@ -1,11 +1,11 @@
 // The owner's signed rules, asked by a person's own coding agent over eve's MCP channel, at /eve/v1/mcp. One tool, ask, with
 // no model turn. Nate's G2 redo order, Dec 18: the agent signs in through Lines, the person's role is read again on every
-// call, and the tool is made from the same list the Brief runs, so it can never fall out of step.
+// call, and the tool is made from the one list every yes writes, so it can never fall out of step.
 //
 // Who is calling is the workbench's to say, by one function, agentCaller: it checks the access token, that the person has not
 // pressed Disconnect, and that they are still let in. This file holds what comes after: the caller as eve takes one, what a
 // rule answers, and what the tool says of itself.
-import { decide, type CallLogEntry, type Job, type Line, type Store } from "@eve-lines/lane";
+import { decide, formOf, optionList, type CallLogEntry, type FlagLines, type Job, type Line, type Store } from "@eve-lines/lane";
 import type { Experimental_DecisionModel as DecisionModel } from "ai";
 
 import { aboutACall, type Prices } from "./prices";
@@ -67,14 +67,29 @@ export const NOT_OVER_MCP = "This tool is the Brief's own. Over MCP, use ask.";
 /** The ask tool is for a person's agent alone, so the Brief's own chat never spends on it. */
 export const ONLY_OVER_MCP = "ask answers only over MCP, to a signed-in person's agent.";
 
+/** What every answer says beside the answer itself. */
+interface Told {
+  readonly rule: string;
+  readonly status: "answered";
+  readonly band: "sure" | "likely";
+  readonly model: string;
+  readonly costUsd: number | null;
+}
+
 export type RuleAnswer =
-  | { readonly rule: string; readonly status: "answered"; readonly pick: string; readonly score: number; readonly band: "sure" | "likely"; readonly model: string; readonly costUsd: number | null }
+  /** A Sort: the option it picked, and its score. */
+  | (Told & { readonly pick: string; readonly score: number })
+  /** A Flag: yes or no, and how likely yes is, whichever it answered. */
+  | (Told & { readonly answer: "yes" | "no"; readonly likelyYes: number })
+  /** A Rate: the level, its place counted from 1, the lowest, among how many, and its score. */
+  | (Told & { readonly level: string; readonly place: number; readonly of: number; readonly score: number })
   | { readonly rule: string; readonly status: "approval required" | "not on"; readonly why: string; readonly costUsd: number | null };
 
 /** Why a rule asks a person, in words a caller can show. */
 const ASKS: Readonly<Record<string, string>> = {
   "model-off": "No model is on for this rule, so a person decides.",
   "line-closed": "This rule has no signed line, so a person decides.",
+  "side-closed": "The owner has signed no line for the side it answered, so a person decides. They can sign one on the Rules page.",
   "missing-number": "The model gave no score, so a person decides.",
   "model-mismatch": "A model other than the one signed for answered, so a person decides.",
   "below-call-line": "The score is below the line the owner signed, so a person decides.",
@@ -92,7 +107,7 @@ export const notOn = (name: string, ids: readonly string[]): RuleAnswer => ({ ru
  * call here never counts toward the Brief's day. One log line says the rule, the model, the cost and how it ended, never
  * who asked or a word of the issue.
  */
-export async function askRule(job: Job, state: { readonly title: string; readonly body: string }, asking: { readonly model: DecisionModel | null; readonly line: Line | null }, abortSignal?: AbortSignal): Promise<RuleAnswer> {
+export async function askRule(job: Job, state: { readonly title: string; readonly body: string }, asking: { readonly model: DecisionModel | null; readonly line: Line | FlagLines | null }, abortSignal?: AbortSignal): Promise<RuleAnswer> {
   if (asking.model === null || asking.line === null) {
     console.log(`MCP: ${job.id}, no model called, approval required.`);
     return { rule: job.id, status: "approval required", why: asksBecause(asking.model === null ? "model-off" : "line-closed"), costUsd: 0 };
@@ -106,7 +121,14 @@ export async function askRule(job: Job, state: { readonly title: string; readonl
   console.log(`MCP: ${job.id}, ${call?.requestedModel ?? "no model"}, ${costUsd === null ? "cost not reported" : `$${costUsd.toFixed(6)}`}, ${call?.outcome === "answered" ? (asks ? "approval required" : result.band) : (call?.outcome ?? "no call")}.`);
   if (call?.outcome === "error") throw new Error(`The model call failed (${call.error ?? "no label"}). Nothing was decided.`);
   if (asks) return { rule: job.id, status: "approval required", why: asksBecause(result.reason), costUsd };
-  return { rule: job.id, status: "answered", pick: reading.pick!, score: reading.probability!, band: result.band === "sure" ? "sure" : "likely", model: call?.answeredModel ?? call?.requestedModel ?? asking.line.model, costUsd };
+  const told = { band: result.band === "sure" ? ("sure" as const) : ("likely" as const), model: call?.answeredModel ?? call?.requestedModel ?? asking.line.model, costUsd };
+  const [pick, score] = [reading.pick!, reading.probability!];
+  if (job.form === "flag") return { rule: job.id, status: "answered", answer: pick === "yes" ? "yes" : "no", likelyYes: reading.probabilities["yes"] ?? (pick === "yes" ? score : 1 - score), ...told };
+  if (job.form === "rate") {
+    const levels = optionList(job).map((level) => level.id);
+    return { rule: job.id, status: "answered", level: pick, place: levels.indexOf(pick) + 1, of: levels.length, score, ...told };
+  }
+  return { rule: job.id, status: "answered", pick, score, ...told };
 }
 
 /** A signed rule that is on, with the model its line names. */
@@ -115,15 +137,30 @@ export interface SignedRule {
   readonly model: string;
 }
 
+/** What each type of rule answers, said once, and only for the types there are. */
+const ANSWERS = {
+  sort: "A Sort answers one option and its score.",
+  flag: "A Flag answers yes or no, and likelyYes, how likely yes is.",
+  rate: "A Rate answers one level, its place counted from 1, the lowest, and its score.",
+} as const;
+
+/** A rule's type, and its words: a Sort's options, a Flag's two answers, or a Rate's levels in order. */
+function wordsOf(job: Job): string {
+  const form = formOf(job);
+  const options = optionList(job).map(({ id, sentence }) => `${id}: ${sentence}`).join(" ");
+  const named = { sort: ["a Sort", "Options."], flag: ["a Flag", "Answers."], rate: ["a Rate", "Levels, lowest first."] }[form];
+  return `${job.id}, ${named[0]}. ${job.instructions} ${named[1]} ${options}`;
+}
+
 /**
  * What the ask tool says it is, for the caller's model. The rules' names and how to ask come first, since a client may cut a
- * long description: Claude Code cuts at 4,096 characters. Then each rule: its question, its options, and about what a call costs.
+ * long description: Claude Code cuts at 4,096 characters. Then each rule: its type, its question, its options, and about what a
+ * call costs.
  */
 export function askDescription(rules: readonly SignedRule[], prices: Prices): string {
-  const head = `Ask one of this Lines' signed rules about one issue. ${named(rules.map((r) => r.job.id))} Send the rule's name, and the issue's title and body as they were written. It answers a pick with its score and its band, sure or likely, or "approval required" when a person decides. No generative model runs. Each call is paid from the owner's AI Gateway, and each answer says what it cost.`;
-  const each = rules.map(({ job, model }) => {
-    const options = Object.entries(job.options).map(([id, sentence]) => `${id}: ${sentence}`).join(" ");
-    return [`${job.id}. ${job.instructions} Options. ${options}`, aboutACall(job, model, prices)].filter(Boolean).join(" ");
-  });
+  const here = new Set(rules.map(({ job }) => formOf(job)));
+  const types = (["sort", "flag", "rate"] as const).filter((form) => here.has(form)).map((form) => ANSWERS[form]).join(" ");
+  const head = `Ask one of this Lines' signed rules about one issue. ${named(rules.map((r) => r.job.id))} Send the rule's name, and the issue's title and body as they were written. It answers with its band, sure or likely, or "approval required" when a person decides.${types === "" ? "" : ` ${types}`} No generative model runs. Each call is paid from the owner's AI Gateway, and each answer says what it cost.`;
+  const each = rules.map(({ job, model }) => [wordsOf(job), aboutACall(job, model, prices)].filter(Boolean).join(" "));
   return [head, ...each].join("\n\n");
 }

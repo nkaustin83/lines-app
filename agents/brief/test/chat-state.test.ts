@@ -55,9 +55,34 @@ test("what cannot be read is said to be, and the rest is still told", async () =
 
 test("one who may not read the rules' repo is told the rules that run, as they were deployed", () => {
   const line = { rule: "kind-of", model: "made-up/sure", call: 0.5, file: 0.9, zeroDataRetention: true, signedBy: "ana", signedAt: "2026-12-11T00:00:00.000Z", evidence: { cases: 200, rightRate: 0.95, aboveCall: { cases: 190, right: 185 }, aboveFile: { cases: 150, right: 149 } } };
-  const { rules, note } = rulesAsBuilt([RULE as never, { ...RULE, id: "other" } as never], [line as never], "ana");
-  assert.deepEqual(rules.map((r) => [r.id, r.signedLine?.fileLine ?? null]), [["kind-of", 0.9], ["other", null]]);
+  const { rules, note } = rulesAsBuilt([RULE as never, { ...RULE, id: "other" } as never], [line as never], "ana", ["kind-of"]);
+  assert.deepEqual(rules.map((r) => [r.id, r.type, r.runs, r.signedLine?.fileLine ?? null]), [["kind-of", "Sort", "in the Brief, on new GitHub issues", 0.9], ["other", "Sort", "only when asked", null]]);
   assert.match(note, /last deploy/);
+});
+
+test("each rule's type, its sides, its levels in order, and where it runs", () => {
+  const side = (answer: string, file: number) => ({ rule: "is-odd", answer, model: "made-up/sure", call: 0.6, file, zeroDataRetention: true, signedBy: "ana", signedAt: "2026-12-18T00:00:00.000Z", evidence: { cases: 200, rightRate: 0.95, aboveCall: { cases: 190, right: 185 }, aboveFile: { cases: 150, right: 149 } } });
+  const flag = { ...RULE, id: "is-odd", form: "flag", options: [{ id: "yes", sentence: "It is." }, { id: "no", sentence: "It is not." }] };
+  const rate = { ...RULE, id: "how-odd", form: "rate", options: ["3", "2", "1"].map((id) => ({ id, sentence: `Level ${id}.` })) };
+  const told = (lines: object[]) => rulesAsBuilt([flag as never, rate as never], lines as never, "ana", []).rules as any[];
+  const [odd, how] = told([side("no", 0.9)]);
+  assert.deepEqual([odd.type, odd.runs, odd.signedLines.no.fileLine, odd.signedLines.yes], ["Flag", "only when asked", 0.9, "not signed, so it always asks about this answer"]);
+  assert.equal(told([])[0].signedLines, null, "with neither side signed");
+  assert.deepEqual([how.type, how.options.map((o: any) => o.id), how.signedLine], ["Rate", ["3", "2", "1"], null]);
+});
+
+test("a Flag's sure no waits for no one, a person's no has no label, and a race says each side", async () => {
+  const flag = { rule: "is-odd", form: "flag" as const };
+  const tickets = [ticket(1, { ...flag, pick: "no" }), ticket(2, { ...flag, pick: "no", band: "unsure", state: "applied", appliedBy: "slack:T0:U0OWNER", ...did }), ticket(3, { ...flag, pick: "yes", state: "applied", appliedBy: "lines:morning-brief", ...did })];
+  const cards = [1, 2, 3].map((n) => ({ ...card(n), rule: "is-odd" }));
+  const proposal = (line: object | null) => ({ cases: 100, right: 96, rightRate: 0.96, lowestRate: 0.9, line, why: line === null ? "Too few cases." : null, callWants: 0, fileWants: null });
+  const run = { estimateUsd: 0.01, spentUsd: 0.009, stopped: null, models: [{ id: "made-up/sure", asked: 200, failed: 0, right: 190, rightRate: 0.95, line: null, why: null, sides: { yes: proposal({ call: 0.6, file: 0.9 }), no: proposal(null) }, letPast: 2 }] };
+  const state = (await linesState({ ...from, races: async () => [{ rule: "is-odd", run }], store: async () => ({ list: () => tickets, briefs: () => [{ at: "2026-12-18T00:00:00.000Z", repo: "made-up/sandbox", waiting: 0, cards }] }) })) as any;
+  assert.deepEqual(state.theBrief.last.cards.map((c: any) => [c.is, c.picked, c.label]), [["a sure no, so no one was asked", null, null], ["picked by a person", "no", null], ["filed by Lines", "yes", "is-odd"]]);
+  assert.deepEqual(state.theBrief.soFar["is-odd"].became, { "a sure no, so no one was asked": 1, "picked by a person": 1, "filed by Lines": 1 });
+  const [model] = state.lastRaces[0].models;
+  assert.deepEqual([model.sides.yes.proposedLines, model.sides.no.proposedLines, model.sides.no.noLinesBecause, model.realYesesASureNoWouldLetPast], [{ callLine: 0.6, fileLine: 0.9 }, null, "Too few cases.", 2]);
+  assert.equal("proposedLines" in model, false, "a Flag has no one line");
 });
 
 test("it only reads", () => {

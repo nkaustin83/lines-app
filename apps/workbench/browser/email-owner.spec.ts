@@ -9,6 +9,8 @@ import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 
 import { type Browser, expect, type Page, test } from "@playwright/test";
+
+import { newRule } from "./new-rule.ts";
 import { PGlite } from "@electric-sql/pglite";
 import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
@@ -107,15 +109,12 @@ const fresh = async (browser: Browser, colorScheme: "light" | "dark") => {
 };
 /** A new rule, written by hand in Rules. */
 const write = async (page: Page, id: string) => {
-  await button(page, "New rule").click();
-  const labels = page.locator("[data-rule-labels]");
-  await labels.getByLabel("Project").selectOption("eve");
-  await labels.getByLabel("Workflow").selectOption("new-issues");
-  await labels.getByLabel("Rule type").selectOption("flag");
+  await newRule(page);
+  await page.locator("[data-rule-labels]").getByRole("combobox", { name: "Does", exact: true }).selectOption("mark");
   await page.locator("[data-rule-id]").fill(id);
   await page.locator("[data-rule-question]").fill("Pick whether this GitHub issue is stale.");
   for (const [k, [o, s]] of [["stale", "Nothing new in a year."], ["not-stale", "Something new."]].entries()) {
-    await page.locator(`[data-rule-option="${k}"]`).getByLabel("Id", { exact: true }).fill(o ?? "");
+    await page.locator(`[data-rule-option="${k}"]`).getByLabel("Name", { exact: true }).fill(o ?? "");
     await page.locator(`[data-rule-option="${k}"]`).getByLabel("Sentence").fill(s ?? "");
   }
 };
@@ -147,7 +146,7 @@ test("an owner who claimed Lines by email converts a rule, and the commit names 
     // As the repo step writes it: config/owner.json in the Lines form alone, no GitHub.
     const account = env["LINES_OWNER_ACCOUNT"] ?? "";
     expect(account).toMatch(/^lines:[A-Za-z0-9]+ C12 Owner$/);
-    const files: Record<string, string> = { "rules/lists.json": text("rules/lists.json"), "config/owner.json": `${JSON.stringify({ github: null, lines: account }, null, 2)}\n` };
+    const files: Record<string, string> = { "rules/lists.json": text("rules/lists.json"), "rules/brief.json": text("rules/brief.json"), "config/owner.json": `${JSON.stringify({ github: null, lines: account }, null, 2)}\n` };
     for (const id of RULES) for (const f of ["rule.json", "labels.json"]) files[`rules/${id}/${f}`] = text(`rules/${id}/${f}`);
     gitHub = standInGitHub(files, { token: TOKEN, owner: "dana", repo: "rules" });
 

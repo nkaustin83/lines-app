@@ -7,20 +7,20 @@ import hasProof from "../../../../rules/has-proof/rule.json" with { type: "json"
 import priority from "../../../../rules/priority/rule.json" with { type: "json" };
 import typeRule from "../../../../rules/type/rule.json" with { type: "json" };
 import { parseRule } from "@eve-lines/shapes";
-import { parseRuleDraft } from "../drafts/rule-draft.ts";
-import { answerShape, copyToProject, defaultView, isBlank, isDefault, type Labels, narrowChoices, noLabels, parseView, type RulesetItem, sectionsOf, slugOf, tagsOf, slugWords } from "./ruleset.ts";
+import { emptyRule, parseRuleDraft } from "../drafts/rule-draft.ts";
+import { copyToProject, defaultView, isBlank, isDefault, type Labels, narrowChoices, noLabels, parseView, type RulesetItem, runAt, sectionsOf, whereOf, slugOf, tagsOf, slugWords } from "./ruleset.ts";
 
 const item = (raw: unknown, labels: Partial<Labels> = {}, more: Partial<RulesetItem> = {}): RulesetItem => {
   const rule = parseRule(raw);
   return { key: rule.id, rule, labels: { ...noLabels(), ...labels }, state: "accepted", uncommitted: false, off: false, converted: false, noDelete: false, waiting: false, madeUp: false, needs: null, ...more };
 };
 const eve = { project: "eve", workflow: "new-issues" };
-const FOUR = [item(typeRule, { ...eve, type: "label", tags: ["github"] }), item(hasProof, { ...eve, type: "flag" }), item(area, { ...eve, type: "label", tags: ["github"] }), item(priority, { ...eve, type: "label", tags: ["github"] })];
-const LISTS = { project: ["eve"], workflow: ["new-issues"], type: ["label", "route", "flag"] };
+const FOUR = [item(typeRule, { ...eve, type: "label", tags: ["github"] }), item(hasProof, { ...eve, type: "mark" }), item(area, { ...eve, type: "label", tags: ["github"] }), item(priority, { ...eve, type: "label", tags: ["github"] })];
+const LISTS = { project: ["eve"], workflow: ["new-issues"], type: ["label", "route", "mark"] };
 const shown = (s: ReturnType<typeof sectionsOf>) => s.map((x) => [x.words, x.groups.map((g) => [g.words, g.items.map((i) => i.rule.id)])]);
 
-test("by default: project, then rule type, in the order of Nate's list of types", () => {
-  assert.deepEqual(shown(sectionsOf(FOUR, defaultView(), LISTS)), [["Eve", [["Label", ["area", "priority", "type"]], ["Flag", ["has-proof"]]]]]);
+test("by default: project, then what each rule does, in the order of Nate's list of types", () => {
+  assert.deepEqual(shown(sectionsOf(FOUR, defaultView(), LISTS)), [["Eve", [["Label", ["area", "priority", "type"]], ["Mark", ["has-proof"]]]]]);
 });
 
 test("a rule with no project yet comes first, in a section that says so", () => {
@@ -29,26 +29,38 @@ test("a rule with no project yet comes first, in a section that says so", () => 
 });
 
 test("every rule shows once, whatever the sections", () => {
-  for (const by of ["project", "type", "workflow", "state"] as const) {
+  for (const by of ["project", "form", "type", "workflow", "state"] as const) {
     const all = sectionsOf(FOUR, { ...defaultView(), by, then: "none" }, LISTS).flatMap((s) => s.groups.flatMap((g) => g.items));
     assert.equal(all.length, 4, by);
   }
 });
 
-test("the filter narrows by project, workflow, tag, rule type, and state", () => {
+test("the filter narrows by project, workflow, tag, type, what it does, and state", () => {
   const some = [...FOUR, item(typeRule, { project: "shop", workflow: "orders", type: "route", tags: ["triage"] }, { key: "x", uncommitted: true })];
   const count = (show: object) => sectionsOf(some, { ...defaultView(), show: { ...defaultView().show, ...show } }, LISTS).reduce((n, s) => n + s.items.length, 0);
-  assert.deepEqual([count({ project: "shop" }), count({ workflow: "new-issues" }), count({ tag: "github" }), count({ type: "flag" }), count({ state: "not-committed-yet" }), count({ state: "draft" }), count({ project: "eve", type: "label" })], [1, 4, 3, 1, 1, 0, 3]);
+  assert.deepEqual([count({ project: "shop" }), count({ workflow: "new-issues" }), count({ tag: "github" }), count({ type: "mark" }), count({ state: "not-committed-yet" }), count({ state: "draft" }), count({ project: "eve", type: "label" })], [1, 4, 3, 1, 1, 0, 3]);
   assert.deepEqual(narrowChoices(some).state, ["accepted", "not-committed-yet"]);
 });
 
-test("the answer's shape, read from each rule's options", () => {
-  assert.deepEqual(FOUR.map((i) => [i.rule.id, answerShape(i.rule)]), [["type", "Pick one of 3"], ["has-proof", "Yes or no"], ["area", "Pick one of 11"], ["priority", "Pick one of 3"]]);
-  const of = (wayOut: string | null, ...ids: string[]) => answerShape({ wayOut, options: ids.map((id) => ({ id, sentence: id })) });
-  assert.equal(of("cannot-tell", "stale", "not-stale", "cannot-tell"), "Yes or no");
-  // Two options are not a yes and a no unless one of them says no.
-  assert.equal(of(null, "large", "small"), "Pick one of 2");
-  assert.equal(of(null, "", ""), "No options yet");
+test("Type is read from the rule's file and never guessed: has-proof, with two options, is a Sort", () => {
+  const flag = item({ ...priority, id: "is-bug", form: "flag", options: [{ id: "yes", sentence: "It is." }, { id: "no", sentence: "It is not." }], askOnly: [] }, { ...eve, type: "label" });
+  const view = { ...defaultView(), by: "form", then: "none" } as const;
+  assert.deepEqual(shown(sectionsOf([flag, ...FOUR], view, LISTS)).map((x) => [x[0], (x[1] as [string, string[]][])[0]![1]]), [["Sort", ["area", "has-proof", "priority", "type"]], ["Flag", ["is-bug"]]]);
+  assert.deepEqual(narrowChoices([flag, ...FOUR]).form, ["sort", "flag"]);
+  assert.deepEqual(sectionsOf([flag, ...FOUR], { ...view, show: { ...view.show, form: "flag" } }, LISTS).flatMap((x) => x.items.map((i) => i.rule.id)), ["is-bug"]);
+});
+
+test("where a rule runs, from its labels: the Brief's own project and workflow, unless it is kept for when asked", () => {
+  const brief = { project: "eve", workflow: "new-issues" };
+  const l = { ...noLabels(), ...eve, type: "label" };
+  assert.deepEqual([whereOf(l, brief), whereOf({ ...l, runs: "asked" }, brief), whereOf({ ...l, project: "shop" }, brief), whereOf(noLabels(), brief), whereOf(l, null)], ["brief", "asked", "asked", null, "asked"]);
+  assert.deepEqual(runAt(noLabels(), "brief", brief), { ...noLabels(), ...eve });
+  assert.deepEqual(runAt(noLabels(), "asked", brief), { ...noLabels(), ...eve, runs: "asked" });
+  assert.deepEqual(runAt({ ...l, project: "shop", runs: "asked" }, "brief", brief), l);
+  assert.deepEqual(runAt({ ...l, project: "shop" }, "asked", brief), { ...l, project: "shop", runs: "asked" });
+  // With no Brief to take them from, the only project and workflow there are, and none where there is a pick to make.
+  assert.deepEqual(runAt(noLabels(), "asked", null, { project: ["shop"], workflow: ["orders"] }), { ...noLabels(), project: "shop", workflow: "orders", runs: "asked" });
+  assert.deepEqual(runAt(noLabels(), "asked", null, { project: ["shop", "shed"], workflow: [] }), { ...noLabels(), runs: "asked" });
 });
 
 test("Copy to project: the same words, its own id, a draft, with none of the lines' rule's acceptance", () => {
@@ -90,4 +102,7 @@ test("a new rule with nothing in it is blank, and one word is not", () => {
   assert.ok(isBlank(blank));
   assert.ok(!isBlank({ ...blank, labels: { ...noLabels(), tags: ["a"] } }));
   assert.ok(!isBlank({ ...blank, rule: { ...blank.rule, question: "P" } }));
+  // What New rule picks before a word is written, its type and where it runs, leaves nothing behind.
+  for (const form of ["sort", "flag", "rate"] as const) assert.ok(isBlank({ rule: emptyRule("x", form), labels: { project: "eve", workflow: "new-issues", type: "label", runs: "asked", tags: [] } }), form);
+  assert.ok(!isBlank({ rule: { ...emptyRule("x", "flag"), options: [{ id: "yes", sentence: "It is." }, { id: "no", sentence: "" }] }, labels: noLabels() }));
 });

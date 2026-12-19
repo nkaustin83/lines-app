@@ -98,6 +98,22 @@ test("a draft is a whole rule no one has accepted, whatever the model says of it
   assert.ok(asked[0]!.messages[0]!.content.includes('{"id":"has-steps"}'), "it is given the draft in hand");
 });
 
+test("a Flag or a Rate it drafts comes back whole, with its type and its levels in order, and a Sort says no type", async () => {
+  const of = async (more: object) => (await (await lines({ says: answered({ says: "Here.", advice: [], draft: { ...DRAFT, ...more } }) }).post(ASK)).json()) as any;
+  const flag = await of({ form: "flag", options: [{ id: "yes", sentence: "It does." }, { id: "no", sentence: "It does not." }] });
+  assert.deepEqual([flag.draft.form, flag.draft.options.map((o: any) => o.id), flag.draft.wayOut, flag.note], ["flag", ["yes", "no"], null, null]);
+  const rate = await of({ form: "rate", options: ["3", "2", "1"].map((id) => ({ id, sentence: `Level ${id}.` })) });
+  assert.deepEqual([rate.draft.form, rate.draft.options.map((o: any) => o.id)], ["rate", ["3", "2", "1"]]);
+  assert.equal("form" in (await of({ form: "sort" })).draft, false);
+  // One that breaks its type's shape is left out, and it says so.
+  for (const bad of [{ form: "flag" }, { form: "rate" }]) {
+    const got = await of(bad);
+    assert.deepEqual([got.draft, /does not fit a rule/.test(got.note)], [null, true], JSON.stringify(bad));
+  }
+  const { instructions } = asked.at(-1)!;
+  for (const type of ["Sort", "Flag", "Rate"]) assert.ok(instructions.includes(type), type);
+});
+
 test("it says whether a draft is the one in hand, changed, or a new rule", async () => {
   const changes = async (inHand: object | null, said: unknown) => (await (await lines({ says: answered({ says: "Here.", advice: [], draft: DRAFT, changes: said }) }).post({ ...ASK, draft: inHand })).json()).changes;
   assert.equal(await changes({ id: "has-steps" }, false), true, "the same id is the same draft");
@@ -224,6 +240,10 @@ test("nothing the chat can reach acts: no tool, no Slack, no label, no yes", () 
   // refused.ts, its words for a refused call, imports types alone.
   for (const file of ["chat.ts", "chat-state.ts", "refused.ts"]) {
     const imports = [...readFileSync(new URL(`../agent/lib/${file}`, import.meta.url), "utf8").matchAll(/^import (type )?.* from "([^"]+)";$/gm)].filter((m) => !m[1]).map((m) => m[2]);
-    assert.deepEqual(imports, file === "chat.ts" ? ["@eve-lines/lane", "@eve-lines/shapes", "zod", "../../../../apps/workbench/src/agent/eve-draft.ts", "./refused.ts", "./where.ts"] : []);
+    assert.deepEqual(imports, file === "chat.ts" ? ["@eve-lines/lane", "@eve-lines/shapes", "zod", "../../../../apps/workbench/src/agent/eve-draft.ts", "./refused.ts", "./where.ts"] : file === "chat-state.ts" ? ["@eve-lines/lane", "@eve-lines/shapes"] : []);
   }
+  // Of the lane, which can act, the state takes three readers of a ticket or a rule, by name, and nothing more.
+  const state = readFileSync(new URL("../agent/lib/chat-state.ts", import.meta.url), "utf8");
+  const taken = [...state.matchAll(/^import \{([^}]*)\} from/gm)].flatMap((m) => m[1]!.split(",").map((n) => n.trim())).filter((n) => n !== "" && !n.startsWith("type "));
+  assert.deepEqual(taken.sort(), ["formOf", "isSureNo", "labelFor"]);
 });

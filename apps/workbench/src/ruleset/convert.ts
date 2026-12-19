@@ -21,9 +21,10 @@ export type Convert = (draft: { rule: Rule; labels: Labels }, who: Actor) => Pro
 export function needsOf(rule: Rule, labels: Labels): string | null {
   const fit = parseRuleDraft(rule);
   if ("problem" in fit) return fit.problem;
+  if (!labels.project && !labels.workflow && !labels.runs) return "say where it runs";
   if (!labels.project) return "it needs a project";
   if (!labels.workflow) return "it needs a workflow";
-  return labels.type ? null : "it needs a rule type";
+  return labels.type ? null : "say what it does";
 }
 
 /** One press at a time: a press while the last one is still at work, from the press until its write is done, does nothing. */

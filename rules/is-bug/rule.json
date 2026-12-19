@@ -1,0 +1,25 @@
+{
+  "kind": "lines-rule",
+  "version": 1,
+  "id": "is-bug",
+  "form": "flag",
+  "question": "Is this GitHub issue a bug report?",
+  "options": [
+    {
+      "id": "yes",
+      "sentence": "Something is broken or behaves the wrong way."
+    },
+    {
+      "id": "no",
+      "sentence": "Nothing is broken: it asks for something new, for something to work better, or for a new integration."
+    }
+  ],
+  "wayOut": null,
+  "floor": "ask",
+  "undo": true,
+  "outsideEffect": false,
+  "askOnly": [],
+  "draftedBy": "Claude, in the Lines engine lane",
+  "acceptedBy": "nkaustin83",
+  "acceptedAt": "2026-12-19T05:21:23.747Z"
+}

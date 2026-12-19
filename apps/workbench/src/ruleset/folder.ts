@@ -3,10 +3,10 @@
 // Nate's main checkout holds sheets/data/answers.json, and a press there is saved as one of his answers, as the sheet's Save
 // saves one. Planning's word, Dec 9: "Convert writes, and Rules reads, the same folder: the main checkout, as every lane does with
 // answers.json. Rules reads it live through my folder grant." Any other folder keeps its yeses in rules/: place.ts.
-import { type Labels as LabelsFile, parseLabels, parseRule, type Rule, wordsFingerprint } from "@eve-lines/shapes";
+import { doesOf, type Labels as LabelsFile, parseLabels, parseRule, type Rule, wordsFingerprint } from "@eve-lines/shapes";
 
 import { type Answers, answersOf, type Ends, type Files, type OffOn, type Reopen, type Yes } from "./read.ts";
-import type { Place } from "./place.ts";
+import { asLabels, type Place } from "./place.ts";
 import type { Labels } from "./ruleset.ts";
 
 /** What this reads and writes of a folder the browser gave. */
@@ -110,6 +110,7 @@ export async function readFolder(dir: Dir): Promise<{ files: Files; answers: Ans
   }
   await keep("rules", "lists.json");
   await keep("rules", "yeses.json");
+  await keep("rules", "brief.json");
   return { files, answers: answersOf(await textAt(dir, ANSWERS)) };
 }
 
@@ -121,7 +122,7 @@ const MANY = { project: "projects", workflow: "workflows", type: "types" } as co
  */
 export async function writeConverted(dir: Dir, { rule, labels }: { rule: Rule; labels: Labels }, when: string): Promise<void> {
   const draft = parseRule({ ...rule, acceptedBy: null, acceptedAt: null });
-  const beside: LabelsFile = parseLabels({ kind: "lines-rule-labels", version: 1, project: labels.project, workflow: labels.workflow, type: labels.type, tags: labels.tags });
+  const beside: LabelsFile = parseLabels(asLabels(labels));
   // Read before anything is written, so a folder that lost its answers is left as it was.
   if (!answersOf(await textAt(dir, ANSWERS))) throw new Error("your answers file could not be read");
   const listsText = await textAt(dir, ["rules", "lists.json"]);
@@ -133,7 +134,9 @@ export async function writeConverted(dir: Dir, { rule, labels }: { rule: Rule; l
     let added = false;
     for (const name of Object.keys(MANY) as (keyof typeof MANY)[]) {
       const list = lists[MANY[name]];
-      if (!Array.isArray(list) || list.includes(picked[name])) continue;
+      // "flag" on a list from before Dec 18, 2026 is "mark", so neither is added beside the other.
+      const named = (x: unknown) => (name === "type" && typeof x === "string" ? doesOf(x) : x);
+      if (!Array.isArray(list) || list.map(named).includes(named(picked[name]))) continue;
       lists[MANY[name]] = [...list, picked[name]];
       added = true;
     }

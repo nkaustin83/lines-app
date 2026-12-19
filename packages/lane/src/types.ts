@@ -1,4 +1,7 @@
 // The lane's types.
+import type { AskedAs, Form } from "@eve-lines/shapes";
+
+export type { AskedAs, Form };
 
 /** Three bands. Sure files. Likely leads with a call. Unsure asks. */
 export type Band = "sure" | "likely" | "unsure";
@@ -15,6 +18,13 @@ export interface Job {
   readonly id: string;
   /** Option key to the sentence a person wrote for it, once, by hand. */
   readonly options: Readonly<Record<string, string>>;
+  /** The type of rule: a Flag or a Rate. Absent means a Sort. */
+  readonly form?: Form | undefined;
+  /**
+   * The options as an ordered list: read it through optionList. A record puts names that look like numbers in number
+   * order, so a Rate's levels and every card are made from this.
+   */
+  readonly list?: readonly { readonly id: string; readonly sentence: string }[] | undefined;
   /** What the decision model is asked. Fixed text, never generated. */
   readonly instructions: string;
   /** True when the action can be taken back. Only then can a job file. */
@@ -51,6 +61,8 @@ export interface Evidence {
    * asked alone. Asking together changes what the model sees, so a line opens only when the rule is asked the same way.
    */
   readonly askedWith: readonly string[];
+  /** How the model was asked while the line was measured. Absent means as a choice. decide asks the same way. */
+  readonly askedAs?: AskedAs | undefined;
   /** Path to the calibration report. */
   readonly report: string;
   readonly measuredAt: string;
@@ -62,6 +74,8 @@ export interface Evidence {
  */
 export interface Line {
   readonly job: string;
+  /** The side of a Flag this line is for. Absent for a Sort and a Rate. */
+  readonly answer?: "yes" | "no" | undefined;
   /** The pinned model id. */
   readonly model: string;
   /** At or above: sure. Null where the job has no file line. */
@@ -78,7 +92,21 @@ export interface Line {
   readonly evidence: Evidence;
 }
 
-/** What the adapter reads from any vendor's answer. A null is a missing number. */
+/**
+ * A Flag's open lines: one for each side the owner signed. A side with no line always asks. Both sides are of one model,
+ * asked one way, since one call answers both. Its file line, the undo guard's to shut, is the yes side's: a sure no does nothing.
+ */
+export interface FlagLines {
+  readonly job: string;
+  readonly model: string;
+  readonly zeroDataRetention: boolean;
+  readonly exemptionSignedBy?: string;
+  readonly askedAs: AskedAs;
+  readonly yes: Line | null;
+  readonly no: Line | null;
+}
+
+/** What the adapter reads from any vendor's answer. A null is a missing number. A missing confidence is normal on a Flag. */
 export interface Reading {
   readonly pick: string | null;
   readonly probability: number | null;
@@ -87,6 +115,8 @@ export interface Reading {
   readonly ranked: readonly string[];
   /** Each option's probability, as the vendor gave it. Empty when no distribution came back. Never filled in. */
   readonly probabilities: Readonly<Record<string, number>>;
+  /** Where a Rate's answer sits on its scale, from 0, the lowest level, as the vendor gave it. For a report. */
+  readonly place?: number | null | undefined;
   /** The model id that answered, as the response reports it. */
   readonly modelId: string | null;
 }
@@ -98,6 +128,8 @@ export interface BandResult {
   readonly reason:
     | "model-off"
     | "line-closed"
+    /** A Flag answered on the side the owner has not signed. It asks, with its numbers: the rule is not at its floor. */
+    | "side-closed"
     | "missing-number"
     | "model-mismatch"
     | "above-file-line"

@@ -19,7 +19,7 @@ const setUp = (drafts: { needs: string | null }[] = []) => {
 test("a rule asked for in the dock lands in Rules, a draft no one accepted, and the dock says so", async () => {
   const { think, started } = setUp();
   assert.deepEqual(await think(ask("create a rule for stale issues"), none), {
-    says: 'I drafted stale. It is in Rules, a draft, and nothing changes until you press Convert. Think about this first. It says "stale", so a date may decide it. Code can read a date, with no model to race and no line to sign.',
+    says: 'I drafted stale, a Sort. It is in Rules, a draft, and nothing changes until you press Convert. Think about this first. It says "stale", so a date may decide it. Code can read a date, with no model to race and no line to sign.',
   });
   assert.deepEqual(started.map((r) => [r.id, r.draftedBy, r.acceptedBy]), [["stale", "eve, a model, in the workbench", null]]);
 });
@@ -49,8 +49,8 @@ test("a drafted rule that gives pause says so in the dock, in Lines' own words, 
     const think = rulesThink({ eveSays: true, eve: async () => ({ fields: fields as never, advice: [] }), drafts: () => [], start: () => {} });
     return ((await think(ask("a rule"), none)) as { says: string }).says;
   };
-  assert.equal(await of("Pick whether this issue is stale."), "I drafted check. It is in Rules, a draft, and nothing changes until you press Convert. Think about this first. It says \"stale\", so a date may decide it. Code can read a date, with no model to race and no line to sign.");
-  assert.equal(await of("Pick whether this issue is polite."), "I drafted check. It is in Rules, a draft, and nothing changes until you press Convert.");
+  assert.equal(await of("Pick whether this issue is stale."), "I drafted check, a Sort. It is in Rules, a draft, and nothing changes until you press Convert. Think about this first. It says \"stale\", so a date may decide it. Code can read a date, with no model to race and no line to sign.");
+  assert.equal(await of("Pick whether this issue is polite."), "I drafted check, a Sort. It is in Rules, a draft, and nothing changes until you press Convert.");
 });
 
 test("eve's own words: in the dock as eve's, and with the draft, and neither when they are held back", async () => {
@@ -58,7 +58,7 @@ test("eve's own words: in the dock as eve's, and with the draft, and neither whe
     const kept: unknown[] = [];
     const think = rulesThink({ eveSays, eve: async () => ({ fields: { ...FIELDS, id: "check", question: "Pick whether this issue is polite.", options: [{ id: "yes", sentence: "Yes." }, { id: "no", sentence: "No." }] } as never, advice: ["Most issues are."] }), drafts: () => [], start: (_, advice) => void kept.push(advice) });
     const { says } = (await think(ask("a rule"), none)) as { says: string };
-    assert.equal(says, `I drafted check. It is in Rules, a draft, and nothing changes until you press Convert.${eveSays ? " eve says: Most issues are." : ""}`);
+    assert.equal(says, `I drafted check, a Sort. It is in Rules, a draft, and nothing changes until you press Convert.${eveSays ? " eve says: Most issues are." : ""}`);
     assert.deepEqual(kept, [eveSays ? ["Most issues are."] : []]);
   }
 });

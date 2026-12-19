@@ -38,8 +38,20 @@ test("the last Brief: when, filed by Lines, asked of a person, and each issue by
   ]);
 });
 
+test("a Flag's sure no is neither filed nor asked, and in no item, and a filed yes is said by the label it put on", async () => {
+  const flag = { rule: "is-odd", form: "flag" as const };
+  const cards = [1, 2, 3].map((n) => ({ ...card(n), rule: "is-odd" }));
+  const today = await briefToday(kept([{ ...LAST, cards }], [
+    ticket(1, { ...flag, pick: "no" }), ticket(1, { ...flag, pick: "yes", rank: 1, probability: 0.07 }),
+    ticket(2, { ...flag, pick: "yes", state: "applied", appliedBy: "lines:morning-brief", ...did }),
+    ticket(3, { ...flag, pick: "no", band: "likely" }),
+  ]));
+  assert.deepEqual([today.filed, today.asked, today.sureNo], [1, 1, 1]);
+  assert.deepEqual(today.items, [{ subject: "made-up/sandbox#2", rule: "is-odd", pick: "is-odd", filed: true }, { subject: "made-up/sandbox#3", rule: "is-odd", pick: "no", filed: false }]);
+});
+
 test("no Brief yet is said as none, with nothing counted", async () => {
-  assert.deepEqual(await briefToday(kept([])), { at: null, filed: 0, asked: 0, items: [] });
+  assert.deepEqual(await briefToday(kept([])), { at: null, filed: 0, asked: 0, sureNo: 0, items: [] });
 });
 
 test("an issue is named by its repo and number alone: nothing else of a ticket reaches the page", async () => {

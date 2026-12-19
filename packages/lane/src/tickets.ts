@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { parseTicket } from "@eve-lines/shapes";
+import { doesNothing, parseTicket } from "@eve-lines/shapes";
 
 import type { Store } from "./store.ts";
 import type { Actor, BriefRecord, CallLogEntry, LabeledCase, Ticket } from "./types.ts";
@@ -144,9 +144,17 @@ export class TicketStore implements Store {
   }
 }
 
-/** True when the app may act on this ticket with no person's yes. */
+/**
+ * A Flag's sure no: the rule answered, it is at or above its side's file line, and there is nothing to do. It opens no
+ * card and asks no one. The run counts it.
+ */
+export function isSureNo(ticket: Ticket): boolean {
+  return ticket.band === "sure" && !ticket.floor && ticket.rank === 0 && doesNothing(ticket);
+}
+
+/** True when the app may act on this ticket with no person's yes. Never a Flag's no: it has nothing to do. */
 export function appMayApply(ticket: Ticket): boolean {
-  return ticket.band === "sure" && !ticket.floor && ticket.undo && !ticket.outsideEffect && ticket.rank === 0;
+  return !doesNothing(ticket) && ticket.band === "sure" && !ticket.floor && ticket.undo && !ticket.outsideEffect && ticket.rank === 0;
 }
 
 /**

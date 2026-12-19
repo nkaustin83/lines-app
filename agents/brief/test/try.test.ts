@@ -31,13 +31,14 @@ beforeEach(() => {
   for (const file of ["tries.json", "calls.jsonl"]) rmSync(join(dir, file), { force: true });
 });
 
-test("it asks the three signed rules, and says each one's pick, score, and what the dial does", async () => {
+test("it asks the Brief's signed rules, never one kept for when asked, and says each one's pick, score, and what the dial does", async () => {
   const response = await ask();
   assert.equal(response.status, 200);
   const { rules } = (await response.json()) as any;
-  assert.deepEqual(rules.map((r: any) => r.rule), ["type", "priority", "area"]);
+  assert.deepEqual(rules.map((r: any) => r.rule), ["type", "priority", "area", "needs-docs", "effort"]);
   assert.deepEqual(rules[0], { rule: "type", pick: "bug", score: 0.93, does: "file" });
   assert.equal(rules[1].does, "ask");
+  assert.deepEqual(rules[3], { rule: "needs-docs", pick: "no", score: 0.96, does: "nothing" }, "a Flag's sure no files nothing");
   const likely = ((await (await ask({ title: "A dark theme", body: "" })).json()) as any).rules[0];
   assert.deepEqual([likely.pick, likely.does], ["enhancement", "suggest"]);
   assert.deepEqual(new TicketStore(dir).list(), [], "no ticket is kept, so there is nothing to apply");
@@ -146,7 +147,7 @@ test("a browser that asks first is told yes for a listed site, and no for any ot
 test("twenty tries an hour, then 429, and no model is called", async () => {
   for (let i = 0; i < TRIES_AN_HOUR; i += 1) assert.equal((await ask()).status, 200, `try ${i + 1}`);
   const before = calls().length;
-  assert.equal(before, TRIES_AN_HOUR * 3);
+  assert.equal(before, TRIES_AN_HOUR * 5);
   const past = await ask();
   assert.equal(past.status, 429);
   assert.equal(past.headers.get("retry-after"), "2400", "forty minutes to the hour");
@@ -196,7 +197,7 @@ test("nothing a visitor types is kept, logged, or sent back", async (t) => {
 
 test("a try's calls are marked as a visitor's, with counts, cost, and time alone, and never count toward the Brief's cap", async () => {
   await ask();
-  assert.equal(calls().length, 3);
+  assert.equal(calls().length, 5);
   for (const call of calls()) {
     assert.equal((call as any).visitor, true);
     assert.deepEqual(Object.keys(call).filter((k) => !["at", "rule", "requestedModel", "answeredModel", "inputTokens", "outputTokens", "costUsd", "ms", "zeroDataRetention", "outcome", "error", "visitor"].includes(k)), []);

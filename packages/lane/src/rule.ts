@@ -10,6 +10,8 @@ export function jobOfRule(rule: ReturnType<typeof parseRule>): Job {
     id: rule.id,
     instructions: rule.question,
     options: Object.fromEntries(rule.options.map((option) => [option.id, option.sentence])),
+    list: rule.options,
+    ...(rule.form === undefined ? {} : { form: rule.form }),
     undo: rule.undo,
     outsideEffect: rule.outsideEffect,
     floor: rule.floor,

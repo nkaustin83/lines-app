@@ -12,7 +12,7 @@ export function readOnlyDoor({ built, owner, store, person, signIn }: Given): Ru
   // A rule no one has accepted is Nate's own business, so a visitor is not shown one.
   const items = rulesOf(built, owner).filter((i) => i.state !== "draft" && i.state !== "gone");
   const ids = new Set(items.map((i) => i.rule.id));
-  const now = { items, lists: built.lists, problems: [], folder: signIn ? { says: "You can read these rules here. Only this Lines' admins can change one.", press: "Sign in" } : null };
+  const now = { items, lists: built.lists, briefOf: built.briefOf ?? null, problems: [], folder: signIn ? { says: "You can read these rules here. Only this Lines' admins can change one.", press: "Sign in" } : null };
   return {
     now: () => now,
     listen: () => () => {},
@@ -28,7 +28,7 @@ export function readOnlyDoor({ built, owner, store, person, signIn }: Given): Ru
     left: leftIn(store, `wx.lines.rules-left.${person}`),
     viewKey: `wx.lines.rules-view.${person}`,
     // No yeses: a visitor's page gets no trail and finds no rule by its signer, so it holds nothing it did not hold before Part 4.
-    rulesNow: () => ({ live: false, items, yeses: [], rules: built.rules.filter((r) => ids.has(r.folder)) }),
+    rulesNow: () => ({ live: false, items, brief: built.briefOf ?? null, yeses: [], rules: built.rules.filter((r) => ids.has(r.folder)) }),
     refresh: async () => {},
     draftsElsewhere: () => {},
   };

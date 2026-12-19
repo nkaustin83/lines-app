@@ -55,7 +55,7 @@ export function LabelPanel({ rule, door, onDone }: { rule: string; door: LabelDo
             <p className="m-0 text-sm font-label">{look.question}</p>
           </div>
           <p data-label-count="" className="m-0 text-sm text-text-2">
-            {look.labeled} labeled{look.labeled ? `: ${look.options.map((o) => `${o.id} ${look.byOption[o.id] ?? 0}`).join(", ")}` : ""}. A line needs about {ENOUGH} cases above it. The closed issues of {look.repo}, which Lines only reads.
+            {look.labeled} labeled{look.labeled ? `: ${look.options.map((o) => `${o.id} ${look.byOption[o.id] ?? 0}`).join(", ")}` : ""}. {look.form === "flag" ? `A Flag's lines need about ${ENOUGH} cases on each side.` : `A line needs about ${ENOUGH} cases above it.`} The closed issues of {look.repo}, which Lines only reads.
           </p>
           {issue ? (
             <IssueView id={issue.id} title={issue.title} body={issue.body} />
@@ -67,7 +67,7 @@ export function LabelPanel({ rule, door, onDone }: { rule: string; door: LabelDo
             {issue
               ? look.options.map((o) => (
                   <Button key={o.id} disabled={busy} title={o.sentence} onClick={() => void give(issue.id, o.id)}>
-                    {o.id}
+                    {look.form === "flag" ? o.id.replace(/^./, (c) => c.toUpperCase()) : o.id}
                   </Button>
                 ))
               : null}

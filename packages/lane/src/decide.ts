@@ -1,10 +1,12 @@
 import type { Experimental_DecisionModel as DecisionModel, Experimental_DecisionState as DecisionState } from "ai";
 
+import { optionList, WAYS } from "@eve-lines/shapes";
+
 import { askModel, NO_READING } from "./ask.ts";
-import { band } from "./band.ts";
+import { band, isFlagLines } from "./band.ts";
 import type { Store } from "./store.ts";
 import { newDecisionId, newTicketId } from "./tickets.ts";
-import type { BandResult, Job, Line, Reading, Ticket } from "./types.ts";
+import type { AskedAs, BandResult, FlagLines, Job, Line, Reading, Ticket } from "./types.ts";
 
 export interface DecideArgs {
   readonly job: Job;
@@ -16,8 +18,8 @@ export interface DecideArgs {
    * nothing and returns the floor. Law 3: every rule has a floor with the model off.
    */
   readonly model: DecisionModel | null;
-  /** The job's open line, or null for the floor. */
-  readonly line: Line | null;
+  /** The job's open line, a Flag's lines by side, or null for the floor: linesOf gives it. */
+  readonly line: Line | FlagLines | null;
   readonly store: Pick<Store, "put" | "logCall">;
   /**
    * Overrides the line's setting. Zero retention is on unless the open line
@@ -39,7 +41,17 @@ export interface Decision {
 }
 
 /**
- * Ask one choice question and return tickets. The model never writes and
+ * How to ask a rule: the way its line was measured. A line from before Phase H says nothing, and was asked as a choice.
+ * A line that names a way the rule cannot be asked never opened, so a wrong one here is asked the rule's own way.
+ */
+function wayOf(job: Job, line: Line | FlagLines): AskedAs {
+  const said = (isFlagLines(line) ? line.askedAs : line.evidence.askedAs) ?? "choice";
+  const ways = WAYS[job.form ?? "sort"];
+  return ways.includes(said) ? said : (ways[0] as AskedAs);
+}
+
+/**
+ * Ask one question and return tickets. The model never writes and
  * never acts. Any failure returns the job's floor.
  *
  * With the model off, or no line open, it calls nothing: the answer could only be thrown away, since a rule with no
@@ -54,7 +66,7 @@ export async function decide(args: DecideArgs): Promise<Decision> {
   }
   const zeroDataRetention = args.zeroDataRetention ?? line?.zeroDataRetention ?? true;
   const requestedModel = typeof model === "string" ? model : model.modelId;
-  const { reading, error, ...cost } = await askModel({ job, state, model, zeroDataRetention, abortSignal });
+  const { reading, error, ...cost } = await askModel({ job, askedAs: wayOf(job, line), state, model, zeroDataRetention, abortSignal });
   await store.logCall({
     at: new Date().toISOString(),
     rule: job.id,
@@ -77,7 +89,7 @@ export async function decide(args: DecideArgs): Promise<Decision> {
 async function ticketsFor(job: Job, subject: string, reading: Reading, result: BandResult, store: Pick<Store, "put">): Promise<{ decisionId: string; tickets: Ticket[] }> {
   const decisionId = newDecisionId();
   const createdAt = new Date().toISOString();
-  const all = Object.keys(job.options);
+  const all = optionList(job).map((o) => o.id);
   const order = !result.floor ? [...new Set([...shortList(reading, job), ...all])] : job.floor === "ask" ? all : [];
 
   const tickets = order.map(
@@ -85,6 +97,7 @@ async function ticketsFor(job: Job, subject: string, reading: Reading, result: B
       id: newTicketId(),
       decisionId,
       rule: job.id,
+      ...(job.form === "flag" || job.form === "rate" ? { form: job.form } : {}),
       subject,
       pick,
       rank,

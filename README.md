@@ -4,24 +4,36 @@
 
 Lines builds decision rules for your EVE agent: race decision models on your own examples, sign the winner, and your agent acts, suggests, or asks.
 
-An agent makes the same small choices all day. Which label fits this issue? How urgent is it? Lines turns each one into a **decision rule**: one question, with fixed options, each described in a sentence a person wrote. A decision model scores the options. You decide how sure it has to be before your agent acts, and you sign that.
+An agent makes the same small choices all day. Which label fits this issue? Is it a bug report? How urgent is it? Lines turns each one into a **decision rule**: one question, and the answers it may give, each described in a sentence a person wrote. A decision model scores the answers. You decide how sure it has to be before your agent acts, and you sign that.
 
-1. **Write the rule.** Type its question and options, or draft them with the agent in the workbench.
+1. **Write the rule.** Pick its type, then write its question and answers, or draft them with the agent in the workbench.
 2. **Race models on your own examples.** A case is something the rule was asked, with the answer a person gave. Closed GitHub issues are the first source. You see the cost before anything is called.
-3. **Sign the winner's two lines.**
-4. **Your agent runs it.** It files, suggests, or asks. Every filing has Undo.
+3. **Sign the winner's lines.**
+4. **Your agent runs it.** In the Brief, it files, suggests, or asks, and every filing has Undo. Asked by your coding agent, it answers, and files nothing.
 
-Two lines on the model's score decide what your agent does:
+A rule is one of three types:
 
-| The score | Your agent |
+| Type | What it asks | What it answers |
+|---|---|---|
+| **Sort** | Which one of its options fits? | One option |
+| **Flag** | Is this so? | Yes or no |
+| **Rate** | Which level is it, on a scale of three to seven levels? | One level |
+
+A signed rule has up to two lines on the model's score, and they decide what happens. In the Brief:
+
+| The score | The Brief |
 |---|---|
 | At or above the file line | **Files it.** It does the thing, and you can Undo |
 | Between the two lines | **Suggests it.** It leads with its pick, and you say yes |
-| Below the call line | **Asks.** It shows the options, and you choose |
+| Below the call line | **Asks.** It shows the answers, and you choose |
 
-**You sign both lines.** With none signed, or with the model off, a rule asks, or, if all it does is mark something, it adds nothing. It never files what cannot be undone, or anything that reaches outside, such as a comment.
+A Flag has its own two lines for yes and for no, and you may sign one side alone. When the Brief is sure of a no, it does nothing.
 
-**Models never write.** They pick from options a person wrote.
+Asked by your coding agent, a rule files nothing at any score. Its answer says sure or likely, or that a person decides.
+
+**You sign every line.** With none signed, or with the model off, a rule asks, or, if all it does is mark something, it adds nothing. It never files what cannot be undone, or anything that reaches outside, such as a comment.
+
+**Models never write.** They pick from answers a person wrote.
 
 **It has run for real.** A race on 150 closed issues of [vercel/eve](https://github.com/vercel/eve) got 140 right, for under one cent. In Slack, the Brief has labeled real GitHub issues by itself on signed lines, and a real Undo took one back.
 
@@ -129,7 +141,7 @@ pnpm lines new size
 pnpm lines accept size
 ```
 
-The first asks for the rule's question and its options. The second shows you its words. To accept it, or to give any yes here, you type the rule's name. It now asks you about every case.
+The first asks for the rule's type, where it runs, its question, and its answers. A rule runs in the Brief, on each new issue, or only when asked, by your coding agent. The second shows you its words. To accept it, or to give any yes here, you type the rule's name. In the Brief, it now asks you about every case.
 
 ### 4. Race models on your cases
 
@@ -139,7 +151,7 @@ pnpm lines models
 pnpm lines race size --cases owner-name --models vendor/model,vendor/other-model
 ```
 
-A case is a closed issue whose label is one of your rule's options. You can also use your own taps, or [write your own](packages/race/README.md). The race says what it would cost, and calls nothing. Add `--go --cap 0.25` to run it, and it stops before it spends more than 25 cents. A race runs on your machine, so it needs a key: put `AI_GATEWAY_API_KEY` in `.env.local` at the top of your clone. On the web, a race reads its cases from `LINES_CASES_REPO`: the repo whose closed issues it reads, as owner/name, such as vercel/eve. Read only. Unset, `LINES_REPO`.
+A case is a closed issue whose label is one of your rule's options. A Flag's answers are yes and no, so you first say which labels mean each: [how, and the other places cases come from](packages/race/README.md), such as your own taps. The race says what it would cost, and calls nothing. Add `--go --cap 0.25` to run it, and it stops before it spends more than 25 cents. A race runs on your machine, so it needs a key: put `AI_GATEWAY_API_KEY` in `.env.local` at the top of your clone. On the web, a race reads its cases from `LINES_CASES_REPO`: the repo whose closed issues it reads, as owner/name, such as vercel/eve. Read only. Unset, `LINES_REPO`.
 
 ### 5. Sign its lines
 
@@ -147,7 +159,7 @@ A case is a closed issue whose label is one of your rule's options. You can also
 pnpm lines sign size
 ```
 
-It shows the winner, how often it was right, and where its two lines sit. If no model did well enough, there is nothing to sign, and the rule keeps asking.
+It shows the winner, how often it was right, and where its lines sit. A Flag shows its yes and its no apart, and `--side yes` signs that side alone. If no model did well enough, there is nothing to sign, and the rule keeps asking.
 
 ### 6. Run the Brief
 
@@ -163,7 +175,7 @@ Commit, push, and let Vercel deploy. Then, in your channel, mention Lines with t
 
 ### 7. Use your rules in your coding agent
 
-Your signed rules can answer your coding agent too. On Windows, put your app's own address in this, and paste it in PowerShell:
+Your signed rules can answer your coding agent too, those in the Brief and those that run only when asked. On Windows, put your app's own address in this, and paste it in PowerShell:
 
 ```sh
 claude mcp add --transport http --scope user lines https://<your app's address>/eve/v1/mcp; claude mcp login lines
@@ -171,7 +183,13 @@ claude mcp add --transport http --scope user lines https://<your app's address>/
 
 Your account, at `<your app's address>/admin`, shows the same command with your address already in it, and a Copy button. No secret is in it. Claude Code opens Lines in your browser: sign in as you always do, then press **Allow**. The same line is written for Terminal on a Mac or Linux, but it has not been tried there yet.
 
-Then ask, in Claude Code, by the rule's name: "Ask Lines for the type of owner/name issue 123." It answers with a pick, a score, and what the call cost, or says a person should decide. It files nothing.
+Then ask, in Claude Code, by the rule's name: "Ask Lines for the type of owner/name issue 123." It files nothing. What comes back:
+
+- **A Sort:** its pick, and the score.
+- **A Flag:** yes or no, and how likely yes is.
+- **A Rate:** its level, the level's place on the scale, and the score.
+
+Each says whether it is sure or likely, which model answered, and what the call cost. Where a person is needed, it says "approval required", and why.
 
 - **Who can connect one:** you, an admin, or a member. Never an account that waits.
 - **Every call spends your AI Gateway.** Lines puts no cap on it by day or by person, so put a budget on the Gateway.
@@ -184,11 +202,11 @@ Then ask, in Claude Code, by the rule's name: "Ask Lines for the type of owner/n
 
 [EVE](https://eve.dev) already has an approval helper called `auto()`. It asks a decision model to review one tool call. A `clear` runs, and a `caution` goes to a person. Lines does not replace it. Keep using it to guard your tools.
 
-Lines adds what `auto()` does not have: a choice among your own options, a score, two lines you set for each rule from your own cases, and your signature on them.
+Lines adds what `auto()` does not have: answers you wrote, a score, lines you set for each rule from your own cases, and your signature on them.
 
 ## Mount a rule in your own EVE agent
 
-Each rule's folder, such as [`rules/type`](rules/type), has a `SKILL.md` you can hand to a coding agent, and a ready-made mount. By hand, it is three steps:
+A rule's folder, such as [`rules/type`](rules/type), has a `SKILL.md` you can hand to a coding agent, and a ready-made mount. The mount takes a Sort alone today. It refuses a Flag or a Rate, and says why. Your coding agent can still ask those, as in step 7. By hand, it is three steps:
 
 1. Install the extension: `pnpm add @eve-lines/eve`.
 2. Copy the rule's `rule.json` and its mount into your agent.
@@ -203,19 +221,23 @@ Your agent gets one tool. A person gets the question, and your function gets the
 |---|---|
 | Rules: write, accept, pause, undo, delete | Works |
 | Cases, the race, and signing, from the command line | Works |
+| The three types of rule: Sort, Flag, and Rate | Works. One of each has been raced on real issues, signed, and asked by a coding agent |
+| Where a rule runs: in the Brief, or only when asked | Works. Live, only Sorts have run in the Brief. A Flag and a Rate have run only when asked |
+| A Flag's and a Rate's cards in Slack | Tested on stand-ins only. No real Slack has shown one yet |
 | The Brief in Slack, and its taps | Runs on a real Slack and GitHub. It labels by itself on signed lines, and a tap labels |
 | Undo | Works on a real Slack and GitHub: it takes the label off the issue, and the rule counts it |
 | The stop at 3 undos | Tested on stand-ins. Live, it has counted one undo, not yet three |
 | Connecting Slack from one link | Proven live: the app made from the link, its address verified, the owner's claim, and a Brief with cards |
 | Postgres | Runs on Neon. Tested with Neon's driver and the standard one, on a Postgres inside the tests |
-| Export: a rule's folder, with its mount | Works. The mount is on npm as [`@eve-lines/eve`](https://www.npmjs.com/package/@eve-lines/eve) |
+| Export: a rule's folder, with its mount | Works, for a Sort alone. The mount is on npm as [`@eve-lines/eve`](https://www.npmjs.com/package/@eve-lines/eve) |
 | The workbench, on your own machine | Works |
 | The workbench, on the web: sign-in, accounts, and People | Works with real GitHub sign-in, tested with a second real person |
 | The workbench, on the web: the chat | Works. A real model answers and drafts rules |
 | The workbench, on the web: a race | Works. The 150-issue race above ran there |
-| The workbench, on the web: a yes becomes a commit | Proven live on a real repo: an owner signed in by email accepts, and a member's draft the owner accepted, each a commit naming the owner |
+| The workbench, on the web: a Flag and a Rate | Proven live, on closed issues of vercel/eve: each accepted, raced, and signed by the owner. The Flag's model was right on 713 of 750. The Rate's picked the exact level on 514 of 720, and its signed lines answer about one issue in three. The rest go to a person |
+| The workbench, on the web: a yes becomes a commit | Proven live on a real repo: an owner signed in by email accepts, and a member's draft the owner accepted, each a commit naming the owner. A pull request in its place is tested on stand-ins only |
 | The workbench, on the web: sign-in by email | Proven live: sign-up by a code, a wrong or spent code refused, the limit on codes, and an unknown address answered like a known one |
-| Your rules in your coding agent | Works on a live Lines: Claude Code, on Windows, signed in and asked a signed rule, and a real model answered. Not yet tried on a Mac, on Linux, or on a new copy |
+| Your rules in your coding agent | Works on a live Lines: Claude Code, on Windows, signed in and asked three signed rules, once each. The Sort and the Flag answered. The Rate's score was below its call line, so it said a person decides. A Rate that answers with a level is tested on stand-ins only. Not yet tried on a Mac, on Linux, or on a new copy |
 | Deploy it, on a new copy | Proven live: by the button and the setup page, in about 19 minutes |
 | On a new copy: a member's chat, an admin's race, and the owner's sign | Proven with stand-ins only. Live model calls on a Vercel Hobby team need bought AI Gateway credit, and the page has no exception press yet |
 

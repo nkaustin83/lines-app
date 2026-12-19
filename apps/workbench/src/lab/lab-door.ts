@@ -8,9 +8,9 @@ import { changer } from "../ruleset/change.ts";
 import { converter, needsOf } from "../ruleset/convert.ts";
 import { keptDrafts, labelsOf } from "../ruleset/drafts.ts";
 import { leftIn } from "../ruleset/left.ts";
-import { isBlank, type Labels, type Lists, noLabels, type RulesetItem } from "../ruleset/ruleset.ts";
+import { isBlank, type Labels, type Lists, noLabels, runAt, type RulesetItem, type SignedLine } from "../ruleset/ruleset.ts";
 import type { Ruleset, RulesetDoor } from "../ruleset/ruleset-view.tsx";
-import { LAB_DRAFTS, LAB_GONE, LAB_LABELS, LAB_LISTS, LAB_RULES } from "./lab-rules.ts";
+import { LAB_BRIEF, LAB_DRAFTS, LAB_GONE, LAB_LABELS, LAB_LISTS, LAB_RULES } from "./lab-rules.ts";
 
 type Store = Pick<Storage, "getItem" | "setItem">;
 type Kept = { rule: Rule; labels: Labels };
@@ -40,15 +40,17 @@ export function labDoor({ read, signed, fileLines, store, me, owner, drafter }: 
   let gone = (parsed(store, goneKey) as string[] | null) ?? [...LAB_GONE];
   const setOff = (ids: string[]) => store.setItem(offKey, JSON.stringify((off = ids)));
   const setUndone = (ids: string[]) => store.setItem(undoneKey, JSON.stringify((undone = ids)));
+  // Where each rule moved to runs.
+  const moved = (parsed(store, "lines-lab.moved") as Record<string, "brief" | "asked"> | null) ?? {};
   const ears = new Set<() => void>();
 
   const inRules = (): RulesetItem[] => {
     const real = read.flatMap((r) => ("rule" in r ? [{ rule: r.rule, labels: LAB_LABELS[r.rule.id] ?? noLabels(), state: !r.rule.acceptedBy ? ("draft" as const) : signed.includes(r.rule.id) ? ("signed" as const) : ("accepted" as const), fileLine: fileLines.includes(r.rule.id) }] : []));
-    const before = [...real, ...LAB_RULES];
+    const before: { rule: Rule; labels: Labels; state: RulesetItem["state"]; fileLine: boolean; signedLines?: readonly SignedLine[] }[] = [...real, ...LAB_RULES];
     const all = before.filter((r) => !undone.includes(r.rule.id) && !converted.some((c) => c.rule.id === r.rule.id));
     return [
-      ...all.map((r) => ({ key: `rule:${r.rule.id}`, rule: r.rule, labels: r.labels, state: r.state, fileLine: r.fileLine, uncommitted: false, off: off.includes(r.rule.id), converted: false, noDelete: false, waiting: false, madeUp: r.rule.madeUp === true, needs: null })),
-      ...converted.map((c) => ({ key: `rule:${c.rule.id}`, rule: c.rule, labels: c.labels, state: "accepted" as const, uncommitted: true, off: off.includes(c.rule.id), converted: true, waiting: false, noDelete: before.some((r) => r.rule.id === c.rule.id), madeUp: false, needs: null })),
+      ...all.map((r) => ({ key: `rule:${r.rule.id}`, rule: r.rule, labels: moved[r.rule.id] ? runAt(r.labels, moved[r.rule.id]!, LAB_BRIEF) : r.labels, state: r.state, fileLine: r.fileLine, signedLines: r.signedLines, uncommitted: false, off: off.includes(r.rule.id), converted: false, noDelete: false, waiting: false, madeUp: r.rule.madeUp === true, needs: null })),
+      ...converted.map((c) => ({ key: `rule:${c.rule.id}`, rule: c.rule, labels: moved[c.rule.id] ? runAt(c.labels, moved[c.rule.id]!, LAB_BRIEF) : c.labels, state: "accepted" as const, uncommitted: true, off: off.includes(c.rule.id), converted: true, waiting: false, noDelete: before.some((r) => r.rule.id === c.rule.id), madeUp: false, needs: null })),
     ];
   };
   const build = (): Ruleset => ({
@@ -56,6 +58,7 @@ export function labDoor({ read, signed, fileLines, store, me, owner, drafter }: 
     lists,
     problems: read.flatMap((r) => ("problem" in r ? [{ file: r.file, problem: r.problem }] : [])),
     folder: null,
+    briefOf: LAB_BRIEF,
   });
   let now = build();
   const changed = () => {
@@ -121,10 +124,23 @@ export function labDoor({ read, signed, fileLines, store, me, owner, drafter }: 
     },
     start(rule = emptyRule(drafter), labels = noLabels(), advice) {
       const blank = isBlank({ rule, labels }) ? drafts.list().find(isBlank) : undefined;
-      if (blank) return blank.key;
+      if (blank) {
+        drafts.save({ ...blank, rule, labels, savedAt: new Date().toISOString() });
+        return blank.key;
+      }
       const key = `draft-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
       drafts.save({ key, rule, labels, savedAt: new Date().toISOString(), advice });
       return key;
+    },
+    write(form, where) {
+      return this.start(emptyRule(drafter, form), { ...runAt(noLabels(), where, LAB_BRIEF), type: "label" });
+    },
+    async where(key, to) {
+      const id = key.slice("rule:".length);
+      moved[id] = to;
+      store.setItem("lines-lab.moved", JSON.stringify(moved));
+      changed();
+      return { outcome: "done", says: `${id} runs ${to === "brief" ? "in the Brief" : "only when asked"}. ${PRETEND}` };
     },
     edit: (key) => key,
     openFolder: async () => {},
@@ -146,7 +162,7 @@ export function labDoor({ read, signed, fileLines, store, me, owner, drafter }: 
     },
     change: (key, what, yes) => change(key, what, yes, me),
     left: leftIn(store, "lines-lab.left"),
-    note: "The lab: nothing here reaches Lines, and Convert only pretends. The four rules under Eve are yours, with the labels you picked. Every rule marked Made up, and has-steps, are examples. A new tab starts it over.",
+    note: "The lab: nothing here reaches Lines, and Convert only pretends. The rules under Eve are yours, with the labels you picked. Every rule marked Made up, and has-steps, are examples, with one of each type. A new tab starts it over.",
     viewKey: "lines-lab.rules-view",
     /** Every rule on the page, as the floats read them. */
     rules: () => inRules().map((i) => ({ folder: i.rule.id, file: i.madeUp ? "The lab, made up" : i.uncommitted ? "The lab, not committed" : `rules/${i.rule.id}/rule.json`, rule: i.rule })),

@@ -1,6 +1,4 @@
 // What the Brief does on GitHub, all of it through the one door. A stand-in GitHub is what the proofs use.
-import type { Ticket } from "@eve-lines/lane";
-
 import { briefRepo, callGitHub, issueAt, OutsideRefusedError } from "./outside";
 
 export interface Issue {
@@ -76,14 +74,14 @@ export function repoIssues(): Issues {
   };
 }
 
-export async function addLabel(ticket: Ticket): Promise<void> {
-  const { repo, number } = issueAt(ticket.subject);
-  await ok(await callGitHub("POST", `/repos/${repo}/issues/${number}/labels`, { labels: [ticket.pick] }), "adding a label");
+export async function addLabel(subject: string, label: string): Promise<void> {
+  const { repo, number } = issueAt(subject);
+  await ok(await callGitHub("POST", `/repos/${repo}/issues/${number}/labels`, { labels: [label] }), "adding a label");
 }
 
-export async function takeLabel(ticket: Ticket): Promise<void> {
-  const { repo, number } = issueAt(ticket.subject);
-  const response = await callGitHub("DELETE", `/repos/${repo}/issues/${number}/labels/${ticket.pick}`);
+export async function takeLabel(subject: string, label: string): Promise<void> {
+  const { repo, number } = issueAt(subject);
+  const response = await callGitHub("DELETE", `/repos/${repo}/issues/${number}/labels/${label}`);
   // Already gone is what Undo wanted.
   if (response.status !== 404) await ok(response, "taking a label back");
 }

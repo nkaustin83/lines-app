@@ -1,5 +1,6 @@
 // The export: a SKILL.md and a ready-made eve mount beside each accepted rule's rule.json. They name the rule and
-// nothing it says, so a word changed in rule.json, or a line signed, never leaves them stale.
+// nothing it says, so a word changed in rule.json, or a line signed, never leaves them stale. Sorts alone: the mount on npm,
+// @eve-lines/eve 0.1.1, knows no other type, and refuses a rule.json that names one.
 //
 //   node agents/brief/scripts/export-rules.mjs
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -65,15 +66,34 @@ export default lines({
 });
 `;
 
-/** Each accepted rule's folder, with the files the export puts in it. */
-export function exported(rules = RULES) {
-  return readdirSync(rules, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && existsSync(join(rules, d.name, "rule.json")))
-    .filter((d) => JSON.parse(readFileSync(join(rules, d.name, "rule.json"), "utf8")).acceptedBy !== null)
-    .map(({ name }) => ({ id: name, files: { "SKILL.md": skill(name), [`eve/${name.replace(/-/g, "_")}.ts`]: mount(name) } }));
+/**
+ * Why a rule cannot be mounted yet, in plain words, or null when it can. A Sort's file never says its type: whatever writes a
+ * rule leaves it out. This never takes it out itself, since that file is the one its owner accepted.
+ */
+export function notMounted({ id, form }) {
+  if (form === undefined) return null;
+  if (form === "sort") return `${id} is a Sort, and its rule.json says so in "form". The mount on npm refuses a file with that field. Save the rule again in the workbench, which leaves it out, then export it.`;
+  return `${id} is a ${form === "flag" ? "Flag" : "Rate"}. Only a Sort can be mounted in another agent today: the mount on npm, @eve-lines/eve 0.1.1, does not know the other types. Your coding agent can still ask it over MCP.`;
 }
 
+const acceptedIn = (rules) =>
+  readdirSync(rules, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && existsSync(join(rules, d.name, "rule.json")))
+    .map((d) => ({ ...JSON.parse(readFileSync(join(rules, d.name, "rule.json"), "utf8")), id: d.name }))
+    .filter((rule) => rule.acceptedBy !== null);
+
+/** Each accepted Sort's folder, with the files the export puts in it. */
+export function exported(rules = RULES) {
+  return acceptedIn(rules)
+    .filter((rule) => notMounted(rule) === null)
+    .map(({ id }) => ({ id, files: { "SKILL.md": skill(id), [`eve/${id.replace(/-/g, "_")}.ts`]: mount(id) } }));
+}
+
+/** Why each accepted rule that is not exported is not. */
+export const refused = (rules = RULES) => acceptedIn(rules).map(notMounted).filter((why) => why !== null);
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  for (const why of refused()) console.log(`Not exported: ${why}`);
   for (const { id, files } of exported()) {
     for (const [file, text] of Object.entries(files)) {
       mkdirSync(dirname(join(RULES, id, file)), { recursive: true });

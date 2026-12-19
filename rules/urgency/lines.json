@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "lines": [
+    {
+      "rule": "urgency",
+      "model": "typesafe-ai/jev-1.14.0",
+      "file": 0.95,
+      "call": 0.88,
+      "zeroDataRetention": true,
+      "signedBy": "nkaustin83",
+      "signedAt": "2026-12-19T05:39:01.854Z",
+      "evidence": {
+        "model": "typesafe-ai/jev-1.14.0",
+        "questionFingerprint": "sha256:491b4325e35a6f7f19bb39a03dd16156a930438e4dd4908c8641f7895f4ea11f",
+        "cases": 720,
+        "rightRate": 0.7139,
+        "aboveCall": {
+          "cases": 250,
+          "right": 235
+        },
+        "aboveFile": {
+          "cases": 180,
+          "right": 178
+        },
+        "askedWith": [],
+        "askedAs": "score",
+        "report": "lines_races 83057dfb-4c30-431c-9ec0-683ce04f44ab",
+        "measuredAt": "2026-12-19T05:35:28.171Z"
+      }
+    }
+  ]
+}

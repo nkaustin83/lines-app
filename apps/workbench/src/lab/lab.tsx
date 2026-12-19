@@ -22,7 +22,7 @@ import { LAB_LABELS } from "./lab-rules.ts";
 const built = await readRuleset(rulesetFiles, null, owners);
 const door = labDoor({ read: rulesRead.rules.filter((r) => r.folder in LAB_LABELS), signed: built.signed, fileLines: built.fileLines, store: sessionStorage, me, owner, drafter: `${me.name}, by hand` });
 // Lines' own seam. A rule's float reads what the lab's Rules shows.
-const seam = linesSeam({ owner, rules: () => ({ rules: door.rules(), readAt: rulesRead.readAt, how: "in the lab", more: inFloat(door.now().items) }) });
+const seam = linesSeam({ owner, rules: () => ({ rules: door.rules(), readAt: rulesRead.readAt, how: "in the lab", more: inFloat(door.now().items, door.now().briefOf) }) });
 
 // The dock drafts with eve, as in the workbench, and its draft lands in Rules. One draft costs about a twentieth of a cent.
 const think = rulesThink({ eve: eveDrafts(location.origin), drafts: () => door.now().items.filter((i) => i.state === "draft"), start: (rule, advice) => void door.start(rule, undefined, advice), eveSays: true });

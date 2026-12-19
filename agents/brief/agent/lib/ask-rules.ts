@@ -1,12 +1,13 @@
-// The rules the ask tool answers, made each time Lines starts from the list the Brief runs: each rule accepted, on, and signed.
+// The rules the ask tool answers, made each time Lines starts from the one list every yes writes: each rule accepted, on, and
+// signed, whether the Brief runs it or it is kept for when asked.
 // There is no file for a rule, and no script to run: sign, Off, On, Undo or delete one, and the next deploy's tool says so.
 import type { Channel, RouteHandlerArgs as RouteArgs } from "eve/channels";
 
-import { jobs, signedLineOf } from "./lane";
+import { allJobs, signedLineOf } from "./lane";
 import { askDescription, type SignedRule } from "./mcp";
 import { prices, type PriceBook } from "./prices";
 
-export const askRules: readonly SignedRule[] = jobs.flatMap((job) => {
+export const askRules: readonly SignedRule[] = allJobs.flatMap((job) => {
   const line = signedLineOf(job);
   return line === null ? [] : [{ job, model: line.model }];
 });

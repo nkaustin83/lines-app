@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { shutRules } from "../lib/act";
 import { labelIssue } from "../lib/label";
+import { labelOf } from "../lib/lane";
 import { byAgent, NOT_OVER_MCP } from "../lib/mcp";
 import { linesEnvFresh } from "../lib/outside";
 import { mayApply } from "../lib/owner";
@@ -31,7 +32,9 @@ export default defineTool({
       if (ticket.state !== "open") return { type: "denied", reason: `This ticket is ${ticket.state}.` };
       // A ticket can be sure from before the guard shut its rule's file line. It asks now.
       const shut = shutRules(await store.list()).has(ticket.rule);
-      words.set(id, `Add "${ticket.pick}" to ${ticket.subject}?`);
+      const label = labelOf(ticket);
+      words.set(id, label === null ? `Say ${ticket.pick} to ${ticket.rule} for ${ticket.subject}? No label goes on.` : `Add "${label}" to ${ticket.subject}?`);
+      // A Flag's no, however sure, is never approved by itself: appMayApply says so, since there is nothing to file.
       return appMayApply(ticket) && !shut ? "approved" : "user-approval";
     },
     // Only the owner answers. Nate's Dec 7 ruling: anyone else's yes does nothing and says why.

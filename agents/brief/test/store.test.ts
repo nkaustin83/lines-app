@@ -69,8 +69,8 @@ test("the whole Brief runs on Postgres: it posts, takes a tap, undoes one, and a
   assert.ok(header.includes(`${held.asking} question`), header);
   if (held.filed > 0) assert.ok(header.includes(`Lines put ${held.filed} label`), header);
   const said = morningSaid(held);
-  assert.equal(said, `The morning Brief posted: ${held.issues} issues, ${held.cards} cards, ${held.filed} labels put on by itself, ${held.asking} questions, ${held.waiting} left for the next.`);
-  assert.ok(held.issues > 0 && held.asking > 0, said);
+  assert.equal(said, `The morning Brief posted: ${held.issues} issues, ${held.cards} cards, ${held.filed} labels put on by itself, ${held.sureNo} sure no with nothing to do, ${held.asking} questions, ${held.waiting} left for the next.`);
+  assert.ok(held.issues > 0 && held.asking > 0 && held.sureNo === 1, said);
   assert.doesNotMatch(said, /#|made-up|sandbox|U0NATE|[A-Z][a-z]+ [a-z]+ when/);
   const cards = (blocks: any[]) => blocks.filter((b) => b.type === "actions").length;
   assert.equal((await store.briefs()).length, 1);

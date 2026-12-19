@@ -57,6 +57,17 @@ try {
     await sendTap(base, { action_id: "lines:pick", picked }, ts);
     await until(() => text(slack.messages.get(ts)).includes("You put *another-area* on"), 8000);
     check("A pick past the first three is added", text(slack.messages.get(ts)).includes("You put *another-area* on"));
+    // A Flag and a Rate, Phase H: a sure no for the crash, and a person's own no, which touches nothing on GitHub.
+    check("A Flag's sure no opens no card, and the folded group says its issue", text(blocks).includes("a sure no, so nothing went on and no one is asked. #1") && !blocks.some((b) => b.text?.text.startsWith("*Needs docs, #1*")));
+    const order = buttons(blocks).filter((b) => b.block_id === blocks[blocks.findIndex((x) => x.text?.text.startsWith("*Effort of #2*")) + 1]?.block_id).map((b) => b.text.text);
+    check("A Rate shows every level, lowest first, the suggested one with its score", order.join() === "Put small on #2,Put medium on #2, 70%,Put large on #2,Leave #2 as it is", order.join("; "));
+    const no = buttons(blocks).find((b) => b.text.text === "No, 70%: put nothing on #2");
+    const writes = () => github.calls.filter((c) => c.method !== "GET").length;
+    const wrote = writes();
+    await sendTap(base, no, ts);
+    await until(() => text(slack.messages.get(ts)).includes("You said *no* to needs docs for #2"), 8000);
+    check("A person's No is kept, and puts nothing on GitHub", text(slack.messages.get(ts)).includes("You said *no* to needs docs for #2") && writes() === wrote);
+    check("No label called yes or no was ever put on", github.calls.some((c) => c.body.includes("labels")) && github.calls.every((c) => !/"(yes|no)"/.test(c.body)));
     check("The stand-in GitHub never got the token", github.calls.length > 0 && github.calls.every((c) => c.auth === "Bearer stand-in"));
     covered(slack);
     check("Nothing tried to reach Slack or GitHub", out().every((h) => !OUTSIDE.test(h)), out().join(", "));
@@ -71,7 +82,7 @@ try {
     const { status, posts, blocks } = await postBrief(base, slack);
     check("The Brief still posts", status === 200 && posts.length === 1);
     const asks = blocks.filter((b) => b.type === "actions").map((b) => blocks[blocks.indexOf(b) - 1].text.text);
-    check("Every card asks, and says why", asks.length === 9 && asks.every((t) => t.includes("Lines has no answer from its model this time, so it asks you.")), `${asks.length} cards`);
+    check("Every card asks, and says why", asks.length === 15 && asks.every((t) => t.includes("Lines has no answer from its model this time, so it asks you.")), `${asks.length} cards`);
     check("Nothing is filed", !text(blocks).includes("Lines put these on by itself") && github.calls.every((c) => c.method === "GET"));
     check("No model was asked", !existsSync(join(storeDir, "calls.jsonl")));
     check("Nothing tried to reach Slack or GitHub", out().every((h) => !OUTSIDE.test(h)));

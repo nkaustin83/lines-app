@@ -14,7 +14,7 @@ export function Pick({ label, value, choices, none, onPick, inline = false }: { 
   return (
     <label className={cx("min-w-0 text-xs text-text-2", inline ? "flex items-center gap-2" : "grid gap-1")}>
       {label}
-      <select className={cx(FIELD, "max-w-full")} value={value} onChange={(e) => onPick(e.target.value)}>
+      <select className={cx(FIELD, "max-w-full min-w-0", !inline && "w-full")} value={value} onChange={(e) => onPick(e.target.value)}>
         {none === undefined ? null : <option value="">{none}</option>}
         {choices.map((c) => (
           <option key={c.value} value={c.value}>

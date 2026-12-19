@@ -28,6 +28,7 @@ import { owners } from "./page.ts";
 import { rulesetFiles } from "./rules/rule-files.ts";
 import { readRuleset } from "./ruleset/read.ts";
 import { rulesDoor } from "./ruleset/rules-door.ts";
+import { whereOf } from "./ruleset/ruleset.ts";
 import type { Looking } from "./who.ts";
 
 const get: typeof fetch = (...a) => fetch(...a);
@@ -79,10 +80,12 @@ if (!handle || !role) {
   // Lines' runs, for the Work pane, the Run layout and Current work: planning's shell order, Part 3. Each yes saved here is one.
   let runs: RunBook | null = null;
   let steps = 0;
+  // Known once the rules are read, below.
+  let runsWhenAsked = (_rule: string) => false;
   // Races, and the signing of their lines: Nate passed the walk, Dec 11, "2. Done."
   const host = hostedPlace({ handle, name, fetch: get, go, running: running ?? null, races: true, more, ran: (y) => runs?.note(yesStep(++steps, y.rule, y.said, y)), ...(role === "member" ? { built: rulesetFiles } : {}) });
   const races = host.race;
-  runs = runBook({ races: async () => (races ? ((l) => ("why" in l ? null : l.races))(await races.look()) : null), brief: () => briefOf(get) });
+  runs = runBook({ races: async () => (races ? ((l) => ("why" in l ? null : l.races))(await races.look()) : null), brief: () => briefOf(get), asked: (rule) => runsWhenAsked(rule) });
   // A race begun here goes into the book as it starts, so the pane and Current work follow it live.
   if (races) {
     const run = races.run.bind(races);
@@ -91,6 +94,11 @@ if (!handle || !role) {
   // A draft goes to the owner by Send to owner, and the owner's Rules shows what was sent: the orchestrator's call, Dec 11, B.
   const sent = role === "owner" ? { inbox: inbox(get) } : { outbox: outbox(get) };
   const door = rulesDoor({ built, me, owner, owners: forms, store: localStorage, host, drafter: `${name}, by hand`, ...sent });
+  runsWhenAsked = (rule) => {
+    const { items, brief } = door.rulesNow();
+    const i = items.find((x) => x.rule.id === rule);
+    return i !== undefined && whereOf(i.labels, brief) === "asked";
+  };
   // What this person keeps follows them, shell Part 5: read once before the mount reads it, and never waited on past 3 seconds.
   const kept = followingStore(localStorage, id, keptDoor(get));
   await Promise.race([kept.start(), new Promise((r) => setTimeout(r, 3000))]);

@@ -25,6 +25,8 @@ That says what it would cost and calls nothing. Add `--go --cap 0.25` to run it,
 }
 ```
 
+For a Flag, a case's answer is `yes` or `no`. For a Rate, it is a level's name.
+
 `picks` says which option is right, for each rule by its name. `labels` does the same for any rule one of them names an option of. `from` is `public`, `private`, or `made-up`.
 
 When a repo's labels are not your options, `rules/<rule>/cases.json` folds one into the other:
@@ -33,11 +35,23 @@ When a repo's labels are not your options, `rules/<rule>/cases.json` folds one i
 { "kind": "lines-case-labels", "version": 1, "fold": { "defect": "bug" } }
 ```
 
+A Flag almost always needs one, since its answers are yes and no. This makes a `bug` label a yes:
+
+```json
+{ "kind": "lines-case-labels", "version": 1, "fold": { "bug": "yes", "enhancement": "no" } }
+```
+
+- **Another rule's race:** `pnpm lines race is-bug --same-as type --models vendor/model`. It uses the very cases `type` was last raced on. The right answers are the ones that race recorded. Each issue's words are read from GitHub again, so it needs `GITHUB_TOKEN`, and some may have been edited since. The report sets the two rules side by side on the cases both answered.
+
 Cases are people's words. They stay in `cases/`, which git ignores, and nothing a race writes holds a word of one.
 
 ## Where the lines sit
 
 - **The call line:** the lowest score where the cases above it are at least 90 percent right, with 30 or more of them.
 - **The file line:** the same at 95 percent, with 100 or more, and only for a rule that can be undone.
+
+A **Flag** has the two lines for yes, and the two for no, each measured on the cases it answered that way. At or above no's file line it does nothing and does not ask you, so the race says how many real yeses that would have let past. You may sign one side and not the other. A side with too few cases says about how many more it needs.
+
+A **Rate** has one pair. Only the exact level counts as right, and the race says how far off the wrong ones were, and which way.
 
 Both are read by the lowest the rate could really be, so a few lucky cases never draw a line. A rule whose models reach neither keeps asking. To sign what a race proposes: `pnpm lines sign <rule>`.

@@ -24,14 +24,15 @@ const STALE = {
   ],
   wayOut: "unclear",
 };
-const ids = (r: Parameters<typeof insightsOf>[0], l = NEW as Parameters<typeof insightsOf>[1]) => insightsOf(r, l).map((i) => i.id);
+const BRIEF = { project: "eve", workflow: "new-issues" };
+const ids = (r: Parameters<typeof insightsOf>[0], l = NEW as Parameters<typeof insightsOf>[1]) => insightsOf(r, l, BRIEF).map((i) => i.id);
 
 test("stale-issues: each thing Nate was told after converting it is said before", () => {
-  assert.deepEqual(insightsOf(STALE, NEW).map((i) => [i.rethink, i.says]), [
+  assert.deepEqual(insightsOf(STALE, NEW, BRIEF).map((i) => [i.rethink, i.says]), [
     [true, 'It says "stale", so a date may decide it. Code can read a date, with no model to race and no line to sign.'],
     [true, 'It says "stale", but it will be asked about new issues. Most of those would get the same answer.'],
-    [false, "Once you convert it, the Brief asks you about it on every new eve issue, until you sign its lines."],
-    [false, "It has no labeled cases yet, so it cannot be raced, and its lines cannot be signed."],
+    [false, "Once you convert it, the Brief asks you about it on every new GitHub issue, until you sign its lines."],
+    [false, "Its lines are signed after a race, which measures models on cases a person labeled."],
   ]);
 });
 
@@ -40,14 +41,16 @@ test("by its words alone, under another id, it is still told", () => {
 });
 
 test("the four rules Nate kept are told nothing to think again about", () => {
-  for (const r of [area, hasProof, priority, typeRule]) assert.deepEqual(insightsOf(parseRule(r), NEW).filter((i) => i.rethink), [], r.id);
+  for (const r of [area, hasProof, priority, typeRule]) assert.deepEqual(insightsOf(parseRule(r), NEW, BRIEF).filter((i) => i.rethink), [], r.id);
 });
 
 test("what it will do follows its floor and its labels", () => {
   const r = parseRule(priority);
   assert.deepEqual(ids(r), ["runs", "cases"]);
   assert.deepEqual(ids({ ...r, floor: "skip" }), ["quiet", "cases"]);
-  assert.deepEqual(insightsOf(r, { ...NEW, project: "made-up-shop", workflow: "orders" })[0]?.says, "Nothing reads Made up shop, Orders yet, so converting it changes nothing today.");
+  const asked = "Once you convert it and sign its lines, your coding agent can ask it. Until then nothing runs it, and it asks you nothing.";
+  for (const l of [{ ...NEW, runs: "asked" as const }, { ...NEW, project: "made-up-shop", workflow: "orders" }]) assert.deepEqual(insightsOf(r, l, BRIEF).map((i) => [i.id, i.says])[0], ["asked", asked]);
+  assert.deepEqual(insightsOf(STALE, { ...NEW, runs: "asked" }, BRIEF).map((i) => i.id), ["date", "asked", "cases"], "one asked when needed may be about an old issue");
   assert.deepEqual(ids(r, noLabels()), ["cases"]);
 });
 

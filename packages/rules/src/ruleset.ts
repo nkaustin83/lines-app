@@ -12,6 +12,7 @@ import {
   parseRule,
   parseYeses,
   reopenedTimes,
+  runsInBrief,
   sameSigner,
   wordsFingerprint,
   type BriefOf,
@@ -38,8 +39,15 @@ export interface RuleState {
   readonly changedSinceAccepted: boolean;
   /** Who accepted it, when that is not the owner: to the owner it is a draft. */
   readonly acceptedBySomeoneElse: string | null;
-  /** The owner's signed line on the words it has now, or null. */
+  /**
+   * The owner's signed line on the words it has now, or null. Always null for a Flag, whose lines are by side, in `lines`:
+   * read `state` for whether it is signed, and never this alone.
+   */
   readonly line: SignedLine | null;
+  /** Every line the owner signed on the words it has now: one for a Sort or a Rate, and one for each signed side of a Flag, yes first. */
+  readonly lines: readonly SignedLine[];
+  /** Whether it is one the Brief runs, on each new issue. If not, it runs only when asked. */
+  readonly inBrief: boolean;
   readonly off: boolean;
   /** When the owner last reopened its file line, or null. */
   readonly reopenedAt: string | null;
@@ -93,6 +101,7 @@ export async function readRuleset(files: Files): Promise<Ruleset> {
   const reopened = reopenedTimes(theirs);
   const latest = <K extends Yes["kind"]>(id: string, kinds: readonly K[]) => inOrder(theirs.yeses.filter((y): y is Extract<Yes, { kind: K }> => y.rule === id && (kinds as readonly string[]).includes(y.kind))).at(-1);
   const lists = read(LISTS, parseLists);
+  const briefOf = read(BRIEF_OF, parseBriefOf);
   const rules: RuleState[] = [];
   for (const path of Object.keys(files).sort()) {
     const id = /^rules\/([^/]+)\/rule\.json$/.exec(path)?.[1];
@@ -111,23 +120,36 @@ export async function readRuleset(files: Files): Promise<Ruleset> {
     const word = latest(id, ["accept", "undo", "delete"]);
     const accepted = marked && word?.kind === "accept" && word.words === words;
     const lines = read(ruleFile(id, "lines.json"), parseLines);
-    const signed = latest(id, ["sign"])?.line;
-    const isSigned = (l: SignedLine) => signed !== undefined && signed.model === l.model && signed.call === l.call && signed.file === l.file && signed.words === words;
+    // One press signs a rule's lines whole: a Sort's one, or the sides of a Flag it shows, each its own yes with one time. So
+    // only the last press's hold, and a side it left out is not signed any more.
+    const signs = inOrder(theirs.yeses.filter((y): y is Extract<Yes, { kind: "sign" }> => y.rule === id && y.kind === "sign"));
+    const lastPress = new Map(signs.filter((y) => Date.parse(y.at) === Date.parse(signs.at(-1)?.at ?? "")).map((y) => [y.line.answer, y.line]));
+    const isSigned = (l: SignedLine) => {
+      const signed = lastPress.get(l.answer);
+      return signed !== undefined && signed.model === l.model && signed.call === l.call && signed.file === l.file && signed.words === words;
+    };
     const mine = lines && !lines.madeUp ? lines.lines.filter((l) => l.rule === id && isOwner(l.signedBy, ownerSigners) && l.evidence.questionFingerprint === words && l.evidence.model === l.model && isSigned(l)) : [];
-    // Two lines for one rule open neither, as the lane has it.
-    const line = accepted && mine.length === 1 ? (mine[0] ?? null) : null;
+    // Two lines for one rule, or for one side of a Flag, open neither, as the lane has it. Nor do a Flag's two sides on two models.
+    const alone = (answer: SignedLine["answer"]) => {
+      const of = mine.filter((l) => l.answer === answer);
+      return of.length === 1 ? of : [];
+    };
+    const open = !accepted ? [] : rule.form === "flag" ? [...alone("yes"), ...alone("no")] : alone(undefined);
+    const held = new Set(open.map((l) => `${l.model} ${l.evidence.askedAs ?? "choice"}`)).size > 1 ? [] : open;
     rules.push({
       id,
       rule,
       labels,
       words,
-      state: line ? "signed" : accepted ? "accepted" : "draft",
+      state: held.length ? "signed" : accepted ? "accepted" : "draft",
       changedSinceAccepted: marked && word?.kind === "accept" && word.words !== words,
       acceptedBySomeoneElse: rule.acceptedBy !== null && !isOwner(rule.acceptedBy, ownerSigners) ? rule.acceptedBy : null,
-      line,
+      line: rule.form === "flag" ? null : (held[0] ?? null),
+      lines: held,
+      inBrief: runsInBrief(labels, briefOf),
       off: isOff(theirs, id),
       reopenedAt: reopened[id] ?? null,
     });
   }
-  return { owner, ownerSigners, rules, lists, order: read(ORDER, parseOrder), briefOf: read(BRIEF_OF, parseBriefOf), yeses, problems };
+  return { owner, ownerSigners, rules, lists, order: read(ORDER, parseOrder), briefOf, yeses, problems };
 }

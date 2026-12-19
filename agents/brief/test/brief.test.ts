@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import "./agent-imports.ts";
-import type { Ticket } from "@eve-lines/lane";
+import { optionList, type Ticket } from "@eve-lines/lane";
 
 import { briefBlocks, issuesThatFit, MAX_BLOCKS, type BriefItem } from "../agent/lib/brief.ts";
 import { jobs } from "../agent/lib/jobs.ts";
@@ -20,13 +20,14 @@ function tickets(rule: string, number: number, options: string[], band: Ticket["
   }));
 }
 
-/** An issue as the Brief asks it: one item a rule, in the Brief's own list's order. */
-function issue(number: number): BriefItem[] {
-  return jobs.map((job) => ({
+/** An issue as the Brief asks it: one item a rule, in the Brief's own list's order. `of` narrows it to the Sorts. */
+function issue(number: number, of = jobs): BriefItem[] {
+  return of.map((job) => ({
     job, subject: `made-up/sandbox#${number}`, title: `Issue ${number}`,
-    tickets: job.floor === "ask" ? tickets(job.id, number, Object.keys(job.options)) : [],
+    tickets: job.floor === "ask" ? tickets(job.id, number, optionList(job).map((o) => o.id)) : [],
   }));
 }
+const sorts = jobs.filter((job) => job.form === undefined);
 const item = (rule: string, list: Ticket[], title = "A title"): BriefItem => ({ job: jobs.find((job) => job.id === rule)!, subject: "made-up/sandbox#2", title, tickets: list });
 const draw = (items: BriefItem[], options = {}) => briefBlocks("made-up/sandbox", items, options).blocks as any[];
 const buttons = (blocks: any[]) => blocks.filter((b) => b.type === "actions");
@@ -39,17 +40,17 @@ test("the header counts the issues, what Lines put on by itself, and the questio
     assert.equal(said, buttons(blocks).length, `${n} issues`);
     assert.match(blocks[0].text.text, new RegExp(`\\* ${n} issues?\\.`));
     // Each card says what its buttons do.
-    for (const b of buttons(blocks)) assert.ok(blocks[blocks.indexOf(b) - 1].text.text.endsWith("_A button puts that label on the issue on GitHub, as you. Undo takes it off._"));
+    for (const b of buttons(blocks)) assert.ok(blocks[blocks.indexOf(b) - 1].text.text.match(/_(A button puts that label on the issue on GitHub, as you\. Undo takes it off\.|Yes puts the label needs-docs on the issue on GitHub, as you\. No puts nothing on\. Undo takes either back\.)_$/));
   }
   assert.match(draw([item("type", tickets("type", 2, ["bug", "enhancement"]))])[0].text.text, /\* 1 issue\. 1 question needs you\.$/);
   const filed = { state: "applied" as const, appliedBy: "lines:morning-brief", appliedAt: "2026-12-10T00:00:00.000Z" };
   assert.match(draw([item("type", tickets("type", 2, ["bug"], "sure", filed))])[0].text.text, /1 issue\. Lines put 1 label on by itself, on lines you signed\. Nothing needs you\.$/);
   assert.match(draw([])[0].text.text, /No new issues\.$/);
-  // No rule accepted, C12: the head says so, and where to accept one. With rules, nothing new is still "No new issues".
-  assert.match(draw([], { noRules: true })[0].text.text, /^\*Brief for made-up\/sandbox\.\* No rule is accepted yet\. Accept one on the Rules page, and the Brief reads issues for it\.$/);
-  assert.equal(briefBlocks("made-up/sandbox", [], { noRules: true }).text, "Brief for made-up/sandbox. No rule is accepted yet. Accept one on the Rules page, and the Brief reads issues for it.");
+  // No rule in the Brief, C12 and Phase H: the head says so, and what to do. With rules, nothing new is still "No new issues".
+  assert.match(draw([], { noRules: true })[0].text.text, /^\*Brief for made-up\/sandbox\.\* No rule runs in the Brief now\. On the Rules page, accept one that runs in the Brief, turn one on, or move one into the Brief, and the Brief reads issues for it\.$/);
+  assert.equal(briefBlocks("made-up/sandbox", [], { noRules: true }).text, "Brief for made-up/sandbox. No rule runs in the Brief now. On the Rules page, accept one that runs in the Brief, turn one on, or move one into the Brief, and the Brief reads issues for it.");
   assert.match(draw([], { noRules: false })[0].text.text, /No new issues\.$/);
-  assert.doesNotMatch(JSON.stringify(draw([item("type", tickets("type", 2, ["bug", "enhancement"]))], { noRules: true })), /No rule is accepted/, "a Brief with cards says its counts");
+  assert.doesNotMatch(JSON.stringify(draw([item("type", tickets("type", 2, ["bug", "enhancement"]))], { noRules: true })), /No rule runs in the Brief/, "a Brief with cards says its counts");
 });
 
 test("no Brief goes over Slack's 50 blocks, and one with more says how many issues wait", () => {
@@ -102,7 +103,7 @@ test("a likely card leads with its pick, every other option behind its list, and
 });
 
 test("each card names its rule and its issue, and each button says which label goes on which issue", () => {
-  const blocks = draw([...issue(1), item("type", tickets("type", 2, ["bug", "enhancement"], "likely"))]);
+  const blocks = draw([...issue(1, sorts), item("type", tickets("type", 2, ["bug", "enhancement"], "likely"))]);
   assert.ok(buttons(blocks).length >= 4);
   for (const b of buttons(blocks)) {
     const number = /#\d+/.exec(blocks[blocks.indexOf(b) - 1].text.text)![0];
@@ -125,7 +126,7 @@ test("cards that need nothing sit in one folded group", () => {
 });
 
 test("cards open in the order they are given, which is the Brief's list's", () => {
-  const order = (items: BriefItem[]) => draw(items).flatMap((b) => /^\*([A-Za-z ]+) of #1\*/.exec(b.text?.text ?? "")?.[1]?.toLowerCase() ?? []);
+  const order = (items: BriefItem[]) => draw(items).flatMap((b) => /^\*([A-Za-z ]+)(?: of|,) #1\*/.exec(b.text?.text ?? "")?.[1]?.toLowerCase() ?? []);
   const asks = jobs.filter((job) => job.floor === "ask").map((job) => job.id.replace(/-/g, " "));
   assert.deepEqual(order(issue(1)), asks);
   assert.deepEqual(order(issue(1).toReversed()), asks.toReversed());

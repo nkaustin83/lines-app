@@ -33,8 +33,8 @@ export const seamOver = (door: RulesDoor, owner: string, where: string, shell?: 
     ...(runs ? { runs } : {}),
     find: (things, typed) => findIn(prepare(things), typed),
     rules() {
-      const { rules, items, live, yeses } = door.rulesNow();
-      return { rules, yeses, readAt: live ? new Date().toISOString() : builtAt, how: live ? where : "as the page was built", more: inFloat(items) };
+      const { rules, items, live, yeses, brief } = door.rulesNow();
+      return { rules, yeses, readAt: live ? new Date().toISOString() : builtAt, how: live ? where : "as the page was built", more: inFloat(items, brief) };
     },
   });
 

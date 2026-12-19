@@ -251,6 +251,8 @@ const RULES_MAY = ({ branch }: RulesPlace): readonly (readonly [method: string, 
   ["PATCH", `/git/refs/heads/${branch}`],
   ["POST", "/git/refs"],
   ["POST", "/pulls"],
+  // Which pull requests are open, so a second yes waits for the first to be merged: two of Lines' own always change the same files.
+  ["GET", "/pulls?state=open&per_page=100"],
   // Lines' own GitHub App on the rules repo, for one with no GitHub, by Nate's order of Dec 16, C6: which installation it is.
   ["GET", "/installation"],
 ];
@@ -268,9 +270,37 @@ const APP_CALLS: readonly (readonly [method: string, url: RegExp])[] = [
   ["POST", /^https:\/\/slack\.com\/api\/auth\.test$/],
 ];
 
+/** The most issues one question may name: GitHub answers 100 at once, and packages/race asks no more. */
+const MOST_AT_ONCE = 100;
+const WORDS_OF = (numbers: readonly string[]) => `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name, followRenames: false) { isPrivate ${numbers.map((n) => `i${n}: issue(number: ${n}) { number title body }`).join(" ")} } }`;
+
+/**
+ * The one question Lines asks GitHub's GraphQL, Phase H: the words of up to 100 issues of the cases repo, by number, for a race
+ * on the cases another race used. GraphQL takes a read and a write at one address, so what is asked is checked whole: the query
+ * is built again here from its numbers, and must be the very same. What goes out is what was checked, written again, with the
+ * person's own sign-in. Null for anything else: another query, a mutation, another repo, or no sign-in.
+ */
+async function wordsAsked(request: Request, repo: string | null): Promise<string | null> {
+  if (repo === null || request.method !== "POST" || request.url !== "https://api.github.com/graphql" || !/^Bearer \S+$/.test(request.headers.get("authorization") ?? "")) return null;
+  let body: unknown;
+  try {
+    body = JSON.parse(await request.clone().text());
+  } catch {
+    return null;
+  }
+  if (typeof body !== "object" || body === null || Object.keys(body).sort().join() !== "query,variables") return null;
+  const { query, variables } = body as { query: unknown; variables: unknown };
+  if (typeof query !== "string" || typeof variables !== "object" || variables === null || Object.keys(variables).sort().join() !== "name,owner") return null;
+  const { owner, name } = variables as { owner: unknown; name: unknown };
+  if (typeof owner !== "string" || typeof name !== "string" || `${owner}/${name}` !== repo) return null;
+  const numbers = [...query.matchAll(/\bissue\(number: ([1-9]\d{0,9})\)/g)].map((m) => m[1]!);
+  if (numbers.length === 0 || numbers.length > MOST_AT_ONCE || query !== WORDS_OF(numbers)) return null;
+  return JSON.stringify({ query, variables: { owner, name } });
+}
+
 /**
  * The fetch the workbench's rules and races go through. Each call carries a signed-in admin's own GitHub key, so it may
- * reach the one repo the rules are in, and read the issues of the one the Brief reads, in production, and nothing else.
+ * reach the one repo the rules are in, and read the issues of the cases repo, by GET or by wordsAsked, in production, and nothing else.
  * For one with no GitHub, Lines' own App asks which installation it has on that repo, and for that installation's token.
  * The setup page makes the App, finds the repos it was given, and checks Slack's bot token, by APP_CALLS alone.
  */
@@ -278,7 +308,11 @@ export function rulesFetch(place: () => RulesPlace | null, issues: () => string 
   return async (input, init) => {
     const why = whyNotReal(env());
     if (why !== null) refuse(`${why} No one signs in from here.`);
-    const { method, url } = new Request(input, init);
+    const request = new Request(input, init);
+    const { method, url } = request;
+    const words = await wordsAsked(request, issues());
+    // Its stop goes with it, so a question its asker has given up on does not stay open.
+    if (words !== null) return send(url, { method, redirect: "error", headers: request.headers, body: words, signal: request.signal });
     const read = `https://api.github.com/repos/${issues()}`;
     const appCall = APP_CALLS.some(([m, may]) => m === method && may.test(url));
     if (!appCall && (issues() === null || method !== "GET" || !(url === read || (url.startsWith(`${read}/issues?`) && /\/issues\?state=closed&per_page=100&page=\d+$/.test(url))))) {

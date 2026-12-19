@@ -22,6 +22,10 @@
       "type": "string",
       "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
     },
+    "runs": {
+      "type": "string",
+      "const": "asked"
+    },
     "tags": {
       "type": "array",
       "items": {

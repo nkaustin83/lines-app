@@ -27,7 +27,7 @@ test("one that does not fit is its first problem, in plain words, and never thro
   assert.equal(problem({ ...filled, wayOut: "medium" }), "the way out, medium, is not one of the options");
   assert.equal(problem({ ...filled, extra: 1 }), "it has a field rule.json does not have");
   assert.equal(problem({ ...filled, question: undefined }), "the question is missing");
-  assert.equal(problem({ ...filled, id: "Made Up" }), "the rule's id must be lowercase words joined by dashes");
+  assert.equal(problem({ ...filled, id: "Made Up" }), "the rule's name must be lowercase words joined by dashes");
   assert.equal(problem({ ...filled, options: [{ id: "small", sentence: "" }, filled.options[1]] }), "option 1's sentence is empty");
   assert.equal(problem(null), "it is not a rule");
   assert.equal(problem({ ...filled, kind: undefined }), "its kind must be lines-rule");

@@ -3,16 +3,44 @@
 // each rule, picked from lists you keep, plus free tags."; on wb-rule-type, "What the rule does in the app, like label,
 // route, or flag."; and his words: "visual sectional organization by custom filter with the default being project and rule
 // type". Where labels are kept is the engine's: docs/lanes/engine.md, labels.json beside rule.json.
-import type { Rule } from "@eve-lines/shapes";
+import { doesOf, type Rule, runsInBrief } from "@eve-lines/shapes";
+
+import type { Live } from "./live.ts";
+import type { OpenPull } from "./place.ts";
+import { blankOptions, typeOf, TYPE_WORDS } from "./types.ts";
 
 /** A rule's labels. A draft may lack any of them. */
-export type Labels = { project: string | null; workflow: string | null; type: string | null; tags: string[] };
+/** `type` is what the rule does: label, route, mark, by its one name. `runs` is "asked" for one that runs only when asked. */
+export type Labels = { project: string | null; workflow: string | null; type: string | null; runs?: "asked" | undefined; tags: string[] };
 export const noLabels = (): Labels => ({ project: null, workflow: null, type: null, tags: [] });
 
 /** The lists Nate keeps. Types start with his three, and he adds to them as he does projects. */
 export type Lists = { project: string[]; workflow: string[]; type: string[] };
 export type ListName = keyof Lists;
-export const FIRST_TYPES = ["label", "route", "flag"];
+export const FIRST_TYPES = ["label", "route", "mark"];
+
+/** The project and workflow the Brief runs, as rules/brief.json has them, or null where there is none. */
+export type BriefAt = { readonly project: string; readonly workflow: string } | null;
+export type Where = "brief" | "asked";
+export const WHERE_WORDS: Record<Where, string> = { brief: "In the Brief, on new GitHub issues", asked: "Only when asked" };
+/** Where a rule runs, by its labels, or null while nothing says yet. */
+export const whereOf = (l: Labels, brief: BriefAt): Where | null =>
+  !l.project && !l.workflow && !l.runs ? null : runsInBrief({ project: l.project ?? "", workflow: l.workflow ?? "", runs: l.runs }, brief) ? "brief" : "asked";
+/** The one there is to pick, or null. */
+const only = (xs: readonly string[] | undefined): string | null => (xs?.length === 1 ? (xs[0] ?? null) : null);
+/**
+ * The labels that say it. In the Brief takes the Brief's project and workflow; a rule with neither yet starts in them either way. Where
+ * there is no Brief to take them from, as in a rules repo of its own, the owner's only project and only workflow are taken, since there is
+ * nothing to pick between.
+ */
+export function runAt(l: Labels, where: Where, brief: BriefAt, lists?: Pick<Lists, "project" | "workflow">): Labels {
+  const { runs: _, ...rest } = l;
+  if (where === "brief") return { ...rest, project: brief?.project ?? l.project, workflow: brief?.workflow ?? l.workflow };
+  return { ...rest, project: l.project ?? brief?.project ?? only(lists?.project), workflow: l.workflow ?? brief?.workflow ?? only(lists?.workflow), runs: "asked" };
+}
+
+/** A signed line, as Rules keeps it. `answer` is the side of a Flag. `measuredAt` is when its race ran, so a race acted on is not asked about again. */
+export type SignedLine = { readonly model: string; readonly call: number; readonly file: number | null; readonly answer?: "yes" | "no" | undefined; readonly measuredAt?: string | undefined };
 
 /** gone: Nate converted it, and its folder is not in rules/ any more. */
 export type RuleState = "draft" | "accepted" | "signed" | "gone";
@@ -37,13 +65,17 @@ export type RulesetItem = {
   /** What eve said of a draft it wrote: advice, kept with the draft on this device, and never in the rule. */
   advice?: readonly string[] | undefined;
   madeUp: boolean;
+  /** A yes for it that waits in a pull request, not merged yet. */
+  pull?: OpenPull | undefined;
   /** A draft a member sent the owner: who sent it. And a draft of one's own that was sent: when. */
   sentBy?: string | undefined;
   sentAt?: string | undefined;
   /** What a draft still lacks, in plain words, or null. */
   needs: string | null;
-  /** Its signed line, when it is signed: its model and both lines. */
-  signedLine?: { readonly model: string; readonly call: number; readonly file: number | null } | undefined;
+  /** Whether the running Lines holds it as it is now, where that is known: live.ts. */
+  live?: Live | undefined;
+  /** Its signed lines, when it is signed: one for a Sort or a Rate, and one for each signed side of a Flag, yes first. */
+  signedLines?: readonly SignedLine[] | undefined;
 };
 
 /** What can be done to a rule in the ruleset. */
@@ -71,30 +103,21 @@ export const slugOf = (typed: string) =>
 /** Free tags, typed with commas between them, each once. */
 export const tagsOf = (typed: string) => [...new Set(typed.split(",").map(slugOf).filter(Boolean))];
 
-const SAYS_NO = /^(no|not|never|cannot|does-not|is-not|has-no)(-|$)/;
-
 /**
- * The shape of a rule's answer, read from its options, for the small mark on its row. Yes or no: two options beside the way
- * out, one of them the other's no. Anything else is pick one, and says of how many. Blank options are not counted.
+ * What Rules may be sorted into sections by: each rule has one of each, so it shows once. `form` is its Type: Sort, Flag or Rate. `type`
+ * is what it Does, and keeps the name labels.json and every kept filter have for it.
  */
-export function answerShape(rule: Pick<Rule, "options" | "wayOut">): string {
-  const ids = rule.options.map((o) => o.id).filter(Boolean);
-  if (ids.length < 2) return "No options yet";
-  const real = ids.filter((id) => id !== rule.wayOut);
-  if (real.length === 2 && real.filter((id) => SAYS_NO.test(id)).length === 1) return "Yes or no";
-  return `Pick one of ${ids.length}`;
-}
-
-/** What Rules may be sorted into sections by: each rule has one of each, so it shows once. */
-export type SectionBy = "project" | "type" | "workflow" | "state";
-export const SECTION_WORDS: Record<SectionBy, string> = { project: "Project", type: "Rule type", workflow: "Workflow", state: "State" };
+export type SectionBy = "project" | "form" | "type" | "workflow" | "state";
+export const SECTION_WORDS: Record<SectionBy, string> = { project: "Project", form: "Type", type: "Does", workflow: "Workflow", state: "State" };
+/** The same, inside a sentence: "by project, then what it does". */
+export const BY_WORDS: Record<SectionBy, string> = { project: "project", form: "type", type: "what it does", workflow: "workflow", state: "state" };
 /** What Rules may be narrowed to. A rule may have many tags, so a tag narrows and never sorts. */
-export type Narrow = { project: string | null; workflow: string | null; tag: string | null; type: string | null; state: string | null };
-export const NARROW_WORDS: Record<keyof Narrow, string> = { project: "Project", workflow: "Workflow", tag: "Tag", type: "Rule type", state: "State" };
+export type Narrow = { project: string | null; workflow: string | null; tag: string | null; form: string | null; type: string | null; state: string | null };
+export const NARROW_WORDS: Record<keyof Narrow, string> = { project: "Project", workflow: "Workflow", tag: "Tag", form: "Type", type: "Does", state: "State" };
 export type View = { by: SectionBy; then: SectionBy | "none"; show: Narrow };
 
-/** By Nate's words: project, then rule type, and every rule. */
-export const defaultView = (): View => ({ by: "project", then: "type", show: { project: null, workflow: null, tag: null, type: null, state: null } });
+/** By Nate's words: project, then what each rule does, which he called its rule type, and every rule. */
+export const defaultView = (): View => ({ by: "project", then: "type", show: { project: null, workflow: null, tag: null, form: null, type: null, state: null } });
 export const isDefault = (v: View) => JSON.stringify(v) === JSON.stringify(defaultView());
 
 /** A kept view, read back. Anything that is not one falls back to the default for it. */
@@ -107,6 +130,8 @@ export function parseView(raw: unknown): View {
   const given = (r.show && typeof r.show === "object" ? r.show : {}) as Record<string, unknown>;
   const show = { ...d.show };
   for (const k of Object.keys(show) as (keyof Narrow)[]) if (typeof given[k] === "string") show[k] = given[k] as string;
+  // A filter kept before Dec 18, 2026 may say flag, the old word for mark.
+  if (show.type !== null) show.type = doesOf(show.type);
   return { by, then, show };
 }
 
@@ -118,13 +143,15 @@ const isIn = (i: RulesetItem, state: string) => (state === UNCOMMITTED ? i.uncom
 const matches = (i: RulesetItem, show: Narrow) =>
   (show.project === null || (i.labels.project ?? "") === show.project) &&
   (show.workflow === null || (i.labels.workflow ?? "") === show.workflow) &&
+  (show.form === null || typeOf(i.rule) === show.form) &&
   (show.type === null || (i.labels.type ?? "") === show.type) &&
   (show.tag === null || i.labels.tags.includes(show.tag)) &&
   (show.state === null || isIn(i, show.state));
 
-const valueOf = (i: RulesetItem, by: SectionBy) => (by === "state" ? i.state : (i.labels[by] ?? ""));
+const valueOf = (i: RulesetItem, by: SectionBy) => (by === "state" ? i.state : by === "form" ? typeOf(i.rule) : (i.labels[by] ?? ""));
 /** A section's name as a person reads it. A rule with none has a section that says so, and it comes first: it needs a person. */
-export const sectionWords = (by: SectionBy | keyof Narrow, value: string) => (value ? (by === "tag" ? value : slugWords(value)) : `No ${(by === "tag" ? "tag" : SECTION_WORDS[by]).toLowerCase()} yet`);
+export const sectionWords = (by: SectionBy | keyof Narrow, value: string) =>
+  !value ? (by === "type" ? "Nothing to do yet" : `No ${(by === "tag" ? "tag" : SECTION_WORDS[by]).toLowerCase()} yet`) : by === "tag" ? value : by === "form" ? (TYPE_WORDS[value as keyof typeof TYPE_WORDS] ?? slugWords(value)) : slugWords(value);
 
 export type Group = { value: string; words: string; items: RulesetItem[] };
 export type Section = Group & { groups: Group[] };
@@ -133,7 +160,7 @@ export type Section = Group & { groups: Group[] };
 export function sectionsOf(items: readonly RulesetItem[], view: View, lists: Lists): Section[] {
   const rank = (by: SectionBy, v: string) => {
     if (!v) return -1;
-    const order: readonly string[] = by === "type" ? lists.type : by === "state" ? ["draft", "gone", "accepted", "signed"] : [];
+    const order: readonly string[] = by === "type" ? lists.type : by === "form" ? Object.keys(TYPE_WORDS) : by === "state" ? ["draft", "gone", "accepted", "signed"] : [];
     const at = order.indexOf(v);
     return at < 0 ? order.length : at;
   };
@@ -155,14 +182,15 @@ export function narrowChoices(items: readonly RulesetItem[]): Record<keyof Narro
     project: some((i) => [i.labels.project ?? ""]),
     workflow: some((i) => [i.labels.workflow ?? ""]),
     tag: some((i) => i.labels.tags),
+    form: Object.keys(TYPE_WORDS).filter((f) => items.some((i) => typeOf(i.rule) === f)),
     type: some((i) => [i.labels.type ?? ""]),
     state: STATES.filter((s) => items.some((i) => isIn(i, s))),
   };
 }
 
-/** Nothing typed or picked yet. A press of New rule with nothing in it leaves nothing in Rules. */
+/** Nothing written yet. New rule picks a type, and where it runs, before a word is written, and leaves nothing in Rules for that. */
 export const isBlank = ({ rule, labels }: { rule: Rule; labels: Labels }) =>
-  !rule.id && !rule.question && rule.options.every((o) => !o.id && !o.sentence) && !labels.project && !labels.workflow && !labels.type && labels.tags.length === 0;
+  !rule.id && !rule.question && labels.tags.length === 0 && rule.options.every((o) => !o.sentence && (!o.id || (typeOf(rule) === "flag" && blankOptions("flag").some((x) => x.id === o.id))));
 
 /** A copied rule's id: the new project's name, then the rule's own, without the old project's name in front. */
 export const copyId = (id: string, from: string | null, to: string) => `${to}-${from && id.startsWith(`${from}-`) ? id.slice(from.length + 1) : id}`;
