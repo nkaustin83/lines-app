@@ -329,7 +329,26 @@ test("150 calls in about 4 s: each car is seen in at least 8 places on the way, 
       const tower: Record<string, number[]> = {};
       (win as unknown as { seen: typeof seen; tower: typeof tower }).seen = seen;
       (win as unknown as { seen: typeof seen; tower: typeof tower }).tower = tower;
+      // What no count can make, and when it was first said to be finished: where the cars were, and whether the report was there before.
+      const said = { odd: [] as string[], finished: null as null | { at: number[]; report: boolean }, percents: 0 };
+      (win as unknown as { said: typeof said }).said = said;
+      let report = false;
       const look = () => {
+        // How many were right in each row, from the top: a place is never above one that has more.
+        const rights: number[] = [];
+        for (const row of doc.querySelectorAll<HTMLElement>("[data-tower-row]")) {
+          const [, , count, right] = [...row.querySelectorAll("td")].map((c) => c.textContent ?? "");
+          if (!right?.endsWith("%")) continue;
+          const [of, percent] = [parseInt(count ?? "", 10), parseInt(right, 10)];
+          said.percents++;
+          const made = Array.from({ length: of + 1 }, (_, r) => Math.floor((r / of) * 100)).indexOf(percent);
+          if (made < 0) said.odd.push(`${percent}% of ${of}`);
+          rights.push(made);
+        }
+        if (rights.some((r, i) => i > 0 && r > rights[i - 1]!)) said.odd.push(`places: ${rights.join(" then ")} right`);
+        const over = doc.querySelector("[data-race-status]")?.textContent?.startsWith("Finished") ?? false;
+        if (over && !said.finished) said.finished = { at: [...doc.querySelectorAll<HTMLElement>("[data-car]")].map((c) => Number(c.dataset["at"])), report };
+        report ||= [...doc.querySelectorAll("button")].some((b) => b.textContent === "Race again");
         for (const car of doc.querySelectorAll<HTMLElement>("[data-car]")) {
           const id = car.dataset["car"]!;
           const at = Number(car.dataset["at"]);
@@ -361,10 +380,15 @@ test("150 calls in about 4 s: each car is seen in at least 8 places on the way, 
     const took = paced.last - paced.start;
     expect(took).toBeGreaterThan(3500);
     expect(took).toBeLessThan(6000);
-    const { seen, tower } = await panel(page).evaluate((el) => {
-      const win = el.ownerDocument.defaultView as unknown as { seen: Record<string, { at: number }[]>; tower: Record<string, number[]> };
-      return { seen: win.seen, tower: win.tower };
+    const { seen, tower, said } = await panel(page).evaluate((el) => {
+      const win = el.ownerDocument.defaultView as unknown as { seen: Record<string, { at: number }[]>; tower: Record<string, number[]>; said: { odd: string[]; finished: { at: number[]; report: boolean } | null; percents: number } };
+      return { seen: win.seen, tower: win.tower, said: win.said };
     });
+    // Right is of the calls counted beside it: never what that many calls could not make. And it is finished only at the flag, while the
+    // report under it, with its Sign, was there before and waited on no car.
+    expect(said.percents).toBeGreaterThan(50);
+    expect(said.odd).toEqual([]);
+    expect(said.finished).toEqual({ at: [1, 1], report: true });
     for (const id of ["made-up/swift-1", "made-up/steady-2"]) {
       const places = (seen[id] ?? []).map((s) => s.at);
       // Between the grid and the finish: at least 8 places, each further on than the one before.
@@ -372,11 +396,19 @@ test("150 calls in about 4 s: each car is seen in at least 8 places on the way, 
       expect(between.length, `${id} was seen at ${places.join(", ")}`).toBeGreaterThanOrEqual(8);
       expect(places.every((a, i) => i === 0 || a >= places[i - 1]!), `${id} went back: ${places.join(", ")}`).toBe(true);
       expect(places.at(-1)).toBe(1);
+      // The last stretch is driven too. It was one step, from three quarters of the way to the flag, in a race as short as this.
+      const steps = places.map((a, i) => (i ? a - places[i - 1]! : 0));
+      expect(Math.max(...steps), `${id} jumped: ${places.join(", ")}`).toBeLessThan(0.12);
       const counts = tower[id] ?? [];
       expect(counts.filter((n) => n > 0 && n < 75).length, `${id}'s tower said ${counts.join(", ")}`).toBeGreaterThanOrEqual(8);
       expect(counts.every((n, i) => i === 0 || n >= counts[i - 1]!)).toBe(true);
     }
     if (MOTION) await panel(page).screenshot({ path: join(MOTION, `race-motion-${scheme}-finish.png`) });
+    // Opened again after it ended, its report is there at once, and no car drives.
+    await page.reload();
+    await typeRow(page).getByRole("button", { name: "Race", exact: true }).click();
+    await expect(panel(page).getByRole("button", { name: "Race again" })).toBeVisible();
+    await expect(panel(page).locator("[data-car]")).toHaveCount(0);
   }
 });
 

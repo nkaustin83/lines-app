@@ -10,7 +10,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { money } from "./race.ts";
-import { advance, CATCH_UP_MS, countOf, type Motion, onRead, placeOf } from "./race-motion.ts";
+import { advance, CATCH_UP_MS, countOf, driven, FINISH_MS, type Motion, onFinish, onRead, placeOf, placesBy, rightOf } from "./race-motion.ts";
 
 /**
  * A race as it goes, as the server keeps it on the race's row. `seq` numbers each write from 0, `at` is when it was written, and
@@ -97,28 +97,70 @@ function Car({ filled }: { filled: boolean }) {
 
 const CHEQUER = "repeating-conic-gradient(var(--wx-text) 0 25%, var(--wx-bg) 0 50%) 0 0 / 4px 4px";
 
+/** What is drawn of one car: its count, and how many of those were right. */
+type Shown = { readonly back: number; readonly right: number };
 /**
  * Each car's shown count, moved frame by frame between reads: race-motion.ts. A track that began on the grid starts its cars there;
  * one first drawn in the middle of a race, as on a page come back to, shows them where they are. Still, the real counts, as they are.
+ *
+ * When the race ends here, the cars drive the last stretch, in under a second, and `over` is true only once they are there. Nate's words
+ * of Dec 16 were that they had only "a start and finish position", and a finish that came with the last calls took them there in one step.
+ * A track first drawn when its race was over shows its end at once, and so does one asked to be still.
  */
-function useShown(progress: RaceProgress | null, still: boolean): ReadonlyMap<string, number> {
+function useShown(progress: RaceProgress | null, planned: RaceProgress, still: boolean, finished: boolean): { shown: ReadonlyMap<string, Shown>; places: readonly string[]; over: boolean } {
   const fromGrid = useRef(progress === null);
   const motions = useRef(new Map<string, Motion>());
-  const [shown, setShown] = useState<ReadonlyMap<string, number>>(() => new Map(progress?.models.map((m) => [m.id, m.back]) ?? []));
-  const draw = () => setShown(new Map([...motions.current].map(([id, m]) => [id, m.shown])));
+  const [shown, setShown] = useState<ReadonlyMap<string, Shown>>(() => new Map(progress?.models.map((m) => [m.id, { back: m.back, right: m.right }]) ?? []));
+  const [arrived, setArrived] = useState(finished);
+  const [places, setPlaces] = useState<readonly string[]>(() => order((progress ?? planned).models).map((m) => m.id));
+  const draw = () => {
+    const now = new Map([...motions.current].map(([id, m]) => [id, { back: m.shown, right: rightOf(m) }]));
+    const out = new Set(progress?.models.filter((m) => m.dropped).map((m) => m.id));
+    setShown(now);
+    setPlaces((was) => placesBy(was, (id) => ({ right: now.get(id)?.right ?? 0, out: out.has(id) })));
+  };
   useLayoutEffect(() => {
     if (!progress) return;
     const at = progress.at ?? Date.now();
     for (const m of progress.models) {
       let was = motions.current.get(m.id);
-      if (!was && fromGrid.current) was = onRead(undefined, { at: progress.from ?? at - CATCH_UP_MS, back: 0 });
-      const now = onRead(was, { at, back: m.back });
+      if (!was && fromGrid.current) was = onRead(undefined, { at: progress.from ?? at - CATCH_UP_MS, back: 0, right: 0 });
+      const read = { at, back: m.back, right: m.right };
+      const now = was && finished ? onFinish(was, read) : onRead(was, read);
       motions.current.set(m.id, still ? { ...now, shown: now.real } : now);
     }
     draw();
-  }, [progress, still]);
+  }, [progress, still, finished]);
   useEffect(() => {
-    if (!progress || still || typeof requestAnimationFrame !== "function") return;
+    if (!finished || arrived) return;
+    const from = new Map(motions.current);
+    const end = () => {
+      for (const [id, m] of from) motions.current.set(id, driven(m, 1));
+      draw();
+      setArrived(true);
+    };
+    // Nothing is held back where nothing moves, or where no one looks.
+    if (still || document.hidden || typeof requestAnimationFrame !== "function") return end();
+    let began: number | null = null;
+    let frame = 0;
+    const tick = (t: number) => {
+      if (began === null) began = t;
+      const part = (t - began) / FINISH_MS;
+      if (part >= 1) return end();
+      for (const [id, m] of from) motions.current.set(id, driven(m, part));
+      draw();
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    // A page put away partway draws no frame, and the race is over all the same.
+    const late = setTimeout(end, FINISH_MS + 150);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(late);
+    };
+  }, [finished, arrived, still]);
+  useEffect(() => {
+    if (!progress || still || finished || typeof requestAnimationFrame !== "function") return;
     let last: number | null = null;
     let frame = 0;
     const tick = (t: number) => {
@@ -135,8 +177,8 @@ function useShown(progress: RaceProgress | null, still: boolean): ReadonlyMap<st
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [progress, still]);
-  return shown;
+  }, [progress, still, finished]);
+  return { shown, places, over: finished && (arrived || still) };
 }
 
 /** P1, P2, by right so far, then by calls back. A model out of the race comes last. */
@@ -163,12 +205,14 @@ export function RaceTrack({ progress, planned, lights, finished, stopped }: { pr
   }, [out, first, lit]);
   const lightsOn = !out && !first;
   const now = progress ?? planned;
-  const shown = useShown(progress, finished || stillWanted());
-  const seen = (m: RaceProgress["models"][number]) => (finished ? m.back : Math.min(m.back, shown.get(m.id) ?? m.back));
-  const ranked = order(now.models);
+  const { shown, places, over } = useShown(progress, planned, stillWanted(), finished);
+  const seen = (m: RaceProgress["models"][number]) => (over ? m.back : Math.min(m.back, shown.get(m.id)?.back ?? m.back));
+  /** In percent, of the calls counted beside it and no others. */
+  const right = (m: RaceProgress["models"][number]) => Math.floor(((over ? m.right : Math.min(m.right, shown.get(m.id)?.right ?? m.right)) / countOf(seen(m))) * 100);
+  const ranked = places.flatMap((id) => now.models.filter((m) => m.id === id));
   const leader = ranked[0] && ranked[0].back > 0 && !ranked[0].dropped ? ranked[0].id : null;
   return (
-    <div data-race-track="" data-finished={finished ? "" : undefined} data-lights-out={ran ?? undefined} className="grid gap-3">
+    <div data-race-track="" data-finished={over ? "" : undefined} data-lights-out={ran ?? undefined} className="grid gap-3">
       {lightsOn ? <Lights lit={lit} /> : null}
       <div className="grid gap-2">
         {now.models.map((m) => {
@@ -204,7 +248,7 @@ export function RaceTrack({ progress, planned, lights, finished, stopped }: { pr
               <td className="py-1 pr-2 wrap-anywhere" style={{ fontFamily: "var(--wx-font-ui)" }}>{m.id}</td>
               <td className="py-1 pr-2 text-right">{`${countOf(seen(m))} of ${m.calls}`}</td>
               {/* Right waits for the count beside it: never a percent beside "0 of 75". */}
-              <td className="py-1 pr-2 text-right">{countOf(seen(m)) > 0 && m.back - m.failed > 0 ? `${Math.floor((m.right / m.back) * 100)}%` : "none yet"}</td>
+              <td className="py-1 pr-2 text-right">{countOf(seen(m)) > 0 && m.back - m.failed > 0 ? `${right(m)}%` : "none yet"}</td>
               <td className="py-1 text-right">{money(m.spentUsd)}</td>
             </tr>
           ))}
@@ -212,7 +256,7 @@ export function RaceTrack({ progress, planned, lights, finished, stopped }: { pr
       </table>
       <Left left={now.left} />
       <p role="status" data-race-status="" className="m-0 text-sm">
-        {finished ? `Finished: ${now.back} of ${now.calls} calls came back.${stopped ? ` ${stopped}` : ""}` : `Racing: ${now.models.reduce((n, m) => n + countOf(seen(m)), 0)} of ${now.calls} calls back. You can leave this page; the race goes on.`}
+        {over ? `Finished: ${now.back} of ${now.calls} calls came back.${stopped ? ` ${stopped}` : ""}` : `Racing: ${now.models.reduce((n, m) => n + countOf(seen(m)), 0)} of ${now.calls} calls back. You can leave this page; the race goes on.`}
       </p>
     </div>
   );

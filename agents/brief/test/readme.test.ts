@@ -31,7 +31,7 @@ test("the coding agent's one command is the one the account page copies, and is 
 
 test("every file it links to is there", () => {
   for (const [, path] of readme.matchAll(/\]\((?!https?:|#)([^)]+)\)/g)) assert.ok(existsSync(new URL(path!, root)), path);
-  for (const [, path] of readme.matchAll(/src="([^"]+)"/g)) assert.ok(existsSync(new URL(path!, root)), path);
+  for (const [, path] of readme.matchAll(/src(?:set)?="([^"]+)"/g)) assert.ok(existsSync(new URL(path!, root)), path);
 });
 
 test("it goes in the order a stranger walks it", () => {

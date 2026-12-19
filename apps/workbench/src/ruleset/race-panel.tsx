@@ -110,8 +110,8 @@ export function RacePanel({ rule: whole, asked = false, updating = null, signed,
       {told ? <Notice kind="warning">{inWords(told)}</Notice> : null}
       {step.at === "pick" && look ? <PickRace rule={whole} look={look} onCost={seeCost} onDone={onDone} /> : null}
       {step.at === "cost" ? <Cost plan={step.plan} updating={updating} onGo={(cap, typed) => void go(step.want, step.plan, cap, typed)} onBack={() => setStep({ at: "pick" })} /> : null}
-      {step.at === "racing" ? <RaceTrack planned={step.grid} progress={step.progress} lights={step.lights} finished={false} /> : null}
-      {step.at === "found" && step.track ? <RaceTrack planned={step.track} progress={step.track} lights={false} finished stopped={step.race.run?.stopped ?? null} /> : null}
+      {/* One track from the lights to the finish, so its cars drive the last stretch from where they are. The report under it waits on nothing. */}
+      {step.at === "racing" ? <RaceTrack key="track" planned={step.grid} progress={step.progress} lights={step.lights} finished={false} /> : step.at === "found" && step.track ? <RaceTrack key="track" planned={step.track} progress={step.track} lights={false} finished stopped={step.race.run?.stopped ?? null} /> : null}
       {step.at === "found" ? <Found never={neverSure(step.race.run?.askOnly, whole.wayOut, asked)} asked={asked} race={step.race} door={race} signed={signed} owner={look?.owner === true} may={look?.may !== false} onAgain={() => setStep({ at: "pick" })} onDone={onDone} onSaid={onSaid} /> : null}
       {step.at === "wait" || step.at === "none" ? (
         <div className="flex flex-wrap items-center gap-2">

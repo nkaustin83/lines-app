@@ -4,6 +4,13 @@
 
 Lines builds decision rules for your EVE agent: race decision models on your own examples, sign the winner, and your agent acts, suggests, or asks.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="media/race-dark.gif">
+  <img src="media/race-light.gif" width="100%" alt="Three made-up models race on one rule, side by side, to the flag. The table under them ranks them by how often each is right.">
+</picture>
+
+A stand-in race, with made-up models and made-up numbers.
+
 An agent makes the same small choices all day. Which label fits this issue? Is it a bug report? How urgent is it? Lines turns each one into a **decision rule**: one question, and the answers it may give, each described in a sentence a person wrote. A decision model scores the answers. You decide how sure it has to be before your agent acts, and you sign that.
 
 1. **Write the rule.** Pick its type, then write its question and answers, or draft them with the agent in the workbench.
