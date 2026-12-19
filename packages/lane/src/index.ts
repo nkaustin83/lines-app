@@ -4,7 +4,7 @@ export { askModel, questionOf, type Asked } from "./ask.ts";
 export { askWords, type Worded } from "./words.ts";
 export { band, isFlagLines } from "./band.ts";
 export { decide, type Decision, type DecideArgs } from "./decide.ts";
-export { fileLineShut, shutFileLines, UNDO_GUARD } from "./guard.ts";
+export { fileLineShut, lastFilings, shutFileLines, UNDO_GUARD } from "./guard.ts";
 export { makeTables, POSTGRES_INDEXES, POSTGRES_TABLES, PostgresStore, type Sql } from "./postgres.ts";
 export { jobFromRule } from "./rule.ts";
 export type { Eventually, Store } from "./store.ts";

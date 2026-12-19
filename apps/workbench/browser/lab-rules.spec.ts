@@ -2,6 +2,7 @@
 // survives a reload, and a Convert that pretends. Nate's answers of Dec 9: he sees each new part in the lab first.
 import { expect, type Page, test } from "@playwright/test";
 
+import { looksAt } from "./looks-at.ts";
 import { newRule } from "./new-rule.ts";
 
 const open = async (page: Page) => {
@@ -168,6 +169,15 @@ test("a ready draft converts from its row, in one press", async ({ page }) => {
   await open(page);
   await row(page, "has-steps").getByRole("button", { name: "Convert" }).click();
   await expect(page.getByRole("status").filter({ hasText: "has-steps is in Rules, accepted, and not committed yet." })).toBeVisible();
+  // Its lap shows too, over at once: three sectors, since nothing here is deployed, and their splits a press away.
+  const lap = row(page, "has-steps").locator('[data-convert-lap="has-steps"]');
+  await expect(lap).toHaveAttribute("data-lap-at", "finished");
+  await expect(lap.locator("[data-lap-fold]")).toHaveText(/^Lap 0:0\d\.\d\.$/);
+  await looksAt(page, "40-lab-folded", row(page, "has-steps"));
+  await lap.locator("[data-lap-fold]").click();
+  await expect(lap.locator("[data-lap-sector]")).toHaveText([/^S1Read your rules0:0\d\.\d$/, /^S2Accept and save0:0\d\.\d$/, /^S3Read it back0:0\d\.\d$/]);
+  await expect(lap, "over at once, so nothing flashes").not.toHaveClass(/lines-flash/);
+  await looksAt(page, "41-lab-opened", row(page, "has-steps"));
   await expect(row(page, "has-steps")).toContainText("Accepted");
   await expect(row(page, "has-steps")).toContainText("Not committed yet");
 });
@@ -343,3 +353,32 @@ test("Reopen asks first, says what it does, and is only on a rule with a file li
   await expect(page.getByRole("status")).toContainText("made-up-shop-late's Reopen is saved.");
 });
 
+
+test("on a phone no rule's name breaks inside a word, however many tags its row has: they go to the next line", async ({ page }) => {
+  await open(page);
+  // One with three tags: its type, Accepted, and Not committed yet.
+  await row(page, "has-steps").getByRole("button", { name: "Convert" }).click();
+  await expect(row(page, "has-steps")).toContainText("Not committed yet");
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    const broken = () =>
+      page.locator("[data-rule-name]").evaluateAll((names) =>
+        names.flatMap((el) => {
+          const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          const out: string[] = [];
+          for (let t = walk.nextNode(); t; t = walk.nextNode())
+            for (const m of (t.textContent ?? "").matchAll(/[^-\s]+/g)) {
+              const r = document.createRange();
+              r.setStart(t, m.index);
+              r.setEnd(t, m.index + m[0].length);
+              if (new Set([...r.getClientRects()].map((b) => Math.round(b.top))).size > 1) out.push(`${el.textContent}: ${m[0]}`);
+            }
+          return out;
+        }),
+      );
+    await expect.poll(broken, { message: `${width} px wide` }).toEqual([]);
+    expect(await page.locator("[data-rule-name]").count()).toBeGreaterThan(8);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  }
+  await looksAt(page, "46-a-name-with-three-tags", row(page, "has-steps"));
+});

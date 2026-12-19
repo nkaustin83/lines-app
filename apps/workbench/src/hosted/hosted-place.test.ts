@@ -20,23 +20,27 @@ const labels = { project: "shop", workflow: "orders", type: "flag", tags: [] };
 const pressed = { id: "stale", state: "accepted", words: `sha256:${"a".repeat(64)}`, rule } as const;
 const URL_ = "https://github.com/ana/lines/commit/new";
 const tags = (host: Host) => host.line(null).bar?.map((t) => t.words);
-const setUp = (how: { at?: string; runs?: string; via?: "commit" | "pr"; status?: number; body?: unknown; running?: () => string; breaks?: boolean; out?: number } = {}) => {
+const setUp = (how: { at?: string; runs?: string; via?: "commit" | "pr"; status?: number; body?: unknown; running?: () => string; breaks?: boolean; out?: number; timing?: string } = {}) => {
   const asked: { path: string; method: string; body: unknown }[] = [];
   const went: string[] = [];
   const waits: ((v: void) => void)[] = [];
+  const waited: number[] = [];
+  let posts = 0;
   const get = (async (path: string, init: RequestInit = {}) => {
     asked.push({ path, method: init.method ?? "GET", body: init.body ? JSON.parse(String(init.body)) : undefined });
     if (how.breaks) throw new TypeError("offline");
     if (path === AT.out) return new Response(null, { status: how.out ?? 204 });
     if (path === AT.who) return Response.json({ setUp: true, handle: "ana", running: how.running?.() ?? "old" });
     if (how.status) return Response.json(how.body ?? {}, { status: how.status });
-    return Response.json(init.method === "POST" ? { at: "new", url: URL_, via: how.via ?? "commit" } : { files: { "rules/a.json": "{}" }, at: how.at ?? "x", repo: "ana/lines", branch: "main", via: how.via ?? "commit" });
+    // Each press is a commit of its own: new, then new-2.
+    if (init.method === "POST") posts++;
+    return Response.json(init.method === "POST" ? { at: posts > 1 ? `new-${posts}` : "new", url: URL_, via: how.via ?? "commit" } : { files: { "rules/a.json": "{}" }, at: how.at ?? "x", repo: "ana/lines", branch: "main", via: how.via ?? "commit" }, how.timing && init.method === "POST" ? { headers: { "server-timing": how.timing } } : {});
   }) as typeof fetch;
-  const host = hostedPlace({ handle: "ana", fetch: get, go: (to) => went.push(to), running: how.runs ?? null, wait: () => new Promise((r) => waits.push(r)) });
+  const host = hostedPlace({ handle: "ana", fetch: get, go: (to) => went.push(to), running: how.runs ?? null, wait: (ms) => new Promise((r) => (waited.push(ms), waits.push(r))) });
   let heard = 0;
   host.listen?.(() => heard++);
   const look = async () => { waits.shift()?.(); for (let i = 0; i < 10; i++) await Promise.resolve(); await new Promise((r) => setImmediate(r)); };
-  return { host, asked, went, look, heard: () => heard, waiting: () => waits.length };
+  return { host, asked, went, look, heard: () => heard, waiting: () => waits.length, waited };
 };
 
 test("the page and the server name the same routes", () => {
@@ -85,12 +89,53 @@ test("a commit's deploy is watched until it is the one running, and said", async
 });
 
 test("a deploy that never comes stops being watched, and says where to look", async () => {
-  const { host, look, waiting } = setUp();
+  const { host, look, waiting, waited } = setUp();
   await host.place.press(pressed, "off", "now");
-  for (let i = 0; i < 40; i++) await look();
+  for (let i = 0; i < 72; i++) await look();
+  // Every 3 seconds for two minutes, then every 15, for ten minutes in all.
+  assert.deepEqual([waited.slice(0, 40), waited.slice(40)], [Array(40).fill(3_000), Array(32).fill(15_000)]);
   assert.equal(waiting(), 0);
   assert.equal(tags(host)?.at(-1), "Not live yet");
   assert.match(host.line(null).bar?.at(-1)?.about ?? "", /Look on Vercel/);
+});
+
+test("where one commit's deploy is: waited for, moved on by another build, live, or late, and a later commit holds each before it", async () => {
+  let running = "old";
+  const { host, look, heard, waiting } = setUp({ runs: "old", running: () => running });
+  assert.equal(host.deploy?.("new"), "unknown", "not made here");
+  await host.place.press(pressed, "off", "now");
+  await look();
+  assert.equal(host.deploy?.("new"), "waits");
+  const before = heard();
+  running = "someone-elses";
+  await look();
+  assert.equal(host.deploy?.("new"), "moved");
+  assert.ok(heard() > before, "whoever waits may ask what that build holds");
+  // Before it came, a second press: the watch is the newest one's, and its build holds the first.
+  await host.place.press(pressed, "on", "now");
+  assert.equal(host.deploy?.("new-2"), "waits");
+  running = "new-2";
+  await look();
+  await look();
+  assert.deepEqual([host.deploy?.("new"), host.deploy?.("new-2"), tags(host)?.at(-1), waiting()], ["live", "live", "Live", 0]);
+});
+
+test("once the rule is known to be in the running build, the bar says Live and no one looks any more; an older commit's word changes nothing", async () => {
+  const { host, look, waiting } = setUp({ runs: "old" });
+  await host.place.press(pressed, "off", "now");
+  host.landed?.("older");
+  assert.equal(tags(host)?.at(-1), "Deploying");
+  host.landed?.("new");
+  assert.equal(tags(host)?.at(-1), "Live");
+  await look();
+  assert.deepEqual([waiting(), tags(host)?.at(-1)], [0, "Live"]);
+});
+
+test("Convert says where the yes went, with the server's own times when it gave them", async () => {
+  const went: unknown[] = [];
+  await setUp({ timing: "read;dur=1500, accept;dur=4, commit;dur=2900" }).host.place.convert({ rule, labels }, "now", (w) => went.push(w));
+  await setUp({ via: "pr" }).host.place.convert({ rule, labels }, "now", (w) => went.push(w));
+  assert.deepEqual(went, [{ at: "new", url: URL_, via: "commit", splits: { read: 1500, accept: 4, commit: 2900 } }, { at: "new", url: URL_, via: "pr", splits: undefined }]);
 });
 
 test("with pull requests, a press says it counts once merged, watches no deploy, and the draft is kept", async () => {

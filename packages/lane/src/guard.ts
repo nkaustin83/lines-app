@@ -15,6 +15,17 @@ export const UNDO_GUARD = { last: 20, undos: 3 } as const;
 /** Who filed it: the app files as an actor whose id starts lines:, as the morning Brief does. A person never counts. */
 const filedByApp = (t: Ticket) => !doesNothing(t) && (t.state === "applied" || t.state === "undone") && typeof t.appliedBy === "string" && t.appliedBy.startsWith("lines:");
 
+/**
+ * The app's newest filings of one rule, oldest first, out of these tickets: what shutFileLines counts for it. Of two filed at
+ * the same time, the one written later is the newer. PostgresStore asks its database the same thing.
+ */
+export function lastFilings(tickets: readonly Ticket[], rule: string, { since, last = UNDO_GUARD.last }: { readonly since?: string | undefined; readonly last?: number | undefined } = {}): Ticket[] {
+  const after = since === undefined ? Number.NaN : Date.parse(since);
+  const at = (t: Ticket) => Date.parse(t.appliedAt ?? "");
+  const filed = tickets.filter((t) => t.rule === rule && filedByApp(t) && !(at(t) <= after)).sort((a, b) => at(a) - at(b));
+  return filed.slice(Math.max(0, filed.length - last));
+}
+
 /** A rule's line with its file line shut: it still suggests, and files nothing. A Flag's yes side alone. */
 export function fileLineShut<T extends Line | FlagLines>(line: T): T {
   if (isFlagLines(line)) return line.yes === null ? line : { ...line, yes: { ...line.yes, file: null } };

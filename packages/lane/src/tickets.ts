@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { doesNothing, parseTicket } from "@eve-lines/shapes";
 
+import { lastFilings } from "./guard.ts";
 import type { Store } from "./store.ts";
 import type { Actor, BriefRecord, CallLogEntry, LabeledCase, Ticket } from "./types.ts";
 
@@ -108,6 +109,10 @@ export class TicketStore implements Store {
 
   list(): Ticket[] {
     return Object.values(this.#read());
+  }
+
+  lastFilings(rule: string, how?: { readonly since?: string | undefined; readonly last?: number | undefined }): Ticket[] {
+    return lastFilings(this.list(), rule, how);
   }
 
   logCall(entry: CallLogEntry): void {

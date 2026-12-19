@@ -130,13 +130,17 @@ export async function runRace(
   const money = budget(capUsd);
   const rows: RaceRun["rows"] = [];
   const answeredOnce = new Set<string>();
-  const calls = plan.models.flatMap((model) => plan.cases.map((c) => ({ model, c })));
-  const { stopped } = await runPool(calls, {
+  // Each case goes to every model before the next case, so the models race side by side, and a race that stops part way
+  // leaves them about equally far. Planning's order of Dec 18, on Nate's question of the same day.
+  const calls = plan.cases.flatMap((c) => plan.models.map((model) => ({ model, c })));
+  // A signal that ran out of time says so by its reason, as AbortSignal.timeout gives it. Any other is a person's.
+  const late = () => (signal?.reason as { name?: unknown } | undefined)?.name === "TimeoutError";
+  const { stopped, byCap } = await runPool(calls, {
     workers,
     money,
     kindOf: ({ model }) => model.id,
     estimateOf: ({ model, c }) => usdOf(model, plan.job, c),
-    halted: () => signal?.aborted === true,
+    halted: () => signal?.aborted === true && (late() ? "Stopped when its time was up." : true),
     call: async ({ model, c }) => {
       const first = !rows.some((r) => r.model === model.id);
       const asked = await ask(model, plan.job, c.state, { zeroDataRetention: model.zeroDataRetention !== "none", askedAs: model.askedAs, signal });
@@ -150,6 +154,10 @@ export async function runRace(
       return { usd: asked.error === null ? asked.costUsd : usdOf(model, plan.job, c), drop: first && asked.error !== null };
     },
   });
+
+  // Kept by model, then by case, whatever order the answers came in: the same answers are the same run, to the last digit.
+  const [byModel, byCase] = [plan.models.map((m) => m.id), plan.cases.map((c) => c.id)].map((ids) => new Map(ids.map((id, i) => [id, i]))) as [Map<string, number>, Map<string, number>];
+  rows.sort((a, b) => byModel.get(a.model)! - byModel.get(b.model)! || byCase.get(a.case)! - byCase.get(b.case)!);
 
   const base: Omit<RaceRun, "models"> = {
     kind: "lines-race-run",
@@ -172,11 +180,18 @@ export async function runRace(
     stopped,
     rows,
   };
+  // What a stopped race spent is spent, so its words say what to do: the true one for what stopped it.
+  const finished = plan.models.some((m) => rows.filter((x) => x.model === m.id).length >= plan.cases.length);
+  const next = `${finished ? "Only a model that finished may have lines." : "No model finished, so there are no lines."} ${
+    byCap ? "The cap stopped it: race fewer models or fewer cases, or give it a higher cap."
+    : late() ? "Its time ran out: race fewer models or fewer cases."
+    : "A person stopped it: race it again to the end, or with fewer models or fewer cases."
+  }`;
   const models = plan.models.map((m) => {
     const raced = readRows(base, { id: m.id, zeroDataRetention: m.zeroDataRetention !== "none", exemptionSignedBy: m.exemptionSignedBy, ...(plan.rule.form === undefined ? {} : { askedAs: m.askedAs }) }, report);
     // Part of a race is not the race: which cases it reached is chance.
     if (raced.asked >= plan.cases.length) return raced;
-    const why = stopped !== null ? `It was asked ${raced.asked} of ${plan.cases.length} cases before the race stopped.` : raced.why;
+    const why = stopped !== null ? `It was asked ${raced.asked} of ${plan.cases.length} cases before the race stopped. ${next}` : raced.why;
     const shut = (side: NonNullable<typeof raced.sides>["yes"]) => ({ ...side, line: null, why });
     return { ...raced, line: null, why, ...(raced.sides ? { sides: { yes: shut(raced.sides.yes), no: shut(raced.sides.no) }, letPast: null } : {}) };
   });

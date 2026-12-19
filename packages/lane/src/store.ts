@@ -12,6 +12,11 @@ export interface Store {
   get(id: string): Eventually<Ticket | undefined>;
   /** Every ticket, in the order each was first written. */
   list(): Eventually<Ticket[]>;
+  /**
+   * What the undo guard counts for one rule, and nothing more: the app's newest filings of it, `last` at most, oldest first.
+   * With `since`, only those filed after that time. `shutFileLines` says the same of these as of every ticket.
+   */
+  lastFilings(rule: string, how?: { readonly since?: string | undefined; readonly last?: number | undefined }): Eventually<Ticket[]>;
   /** One call to a decision model. Never a word from a case. */
   logCall(entry: CallLogEntry): Eventually<void>;
   calls(): Eventually<CallLogEntry[]>;

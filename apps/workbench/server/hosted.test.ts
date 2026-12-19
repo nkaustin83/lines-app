@@ -13,7 +13,7 @@ const ENV: Env = { BETTER_AUTH_URL: ADDRESS, LINES_ADMINS: "ana", VERCEL_GIT_REP
 const WORDS = `sha256:${"a".repeat(64)}`;
 const DRAFT = { do: "convert", rule: { id: "stale", question: "Is it stale?" }, labels: { project: "shop" } };
 
-const setUp = (how: { env?: Env; signedIn?: boolean; token?: boolean; read?: () => unknown; write?: () => unknown; yes?: object } = {}) => {
+const setUp = (how: { env?: Env; signedIn?: boolean; token?: boolean; read?: () => unknown; write?: () => unknown; yes?: object; clock?: () => number } = {}) => {
   const did: unknown[][] = [];
   const given = async (what: string, args: unknown[]) => (did.push([what, ...args]), (how.yes ?? { ok: true, files: { "rules/yeses.json": "{}" }, message: "m" }) as never);
   const rules: Rules = {
@@ -36,7 +36,7 @@ const setUp = (how: { env?: Env; signedIn?: boolean; token?: boolean; read?: () 
       getAccessToken: async () => (how.token === false ? Promise.reject(new Error("the token has ended")) : { accessToken: TOKEN }),
     },
   };
-  const outside = { env: { ...ENV, ...how.env }, auth: () => auth, now: () => NOW };
+  const outside = { env: { ...ENV, ...how.env }, auth: () => auth, now: () => NOW, ...(how.clock ? { clock: how.clock } : {}) };
   const routes = hostedRoutes(rules, outside);
   const ask = async (method: "GET" | "POST", path: string, body?: unknown, headers: Record<string, string> = { origin: ADDRESS }) => {
     const route = routes.find((r) => r.method === method && r.path === path) ?? assert.fail(`no ${method} ${path}`);
@@ -68,6 +68,15 @@ test("a press from any other site does nothing", async () => {
   const { ask, did } = setUp();
   for (const headers of [{}, { origin: "https://evil.example" }, { origin: "null" }] as Record<string, string>[]) assert.equal((await ask("POST", RULES, DRAFT, headers)).status, 403);
   assert.deepEqual(did, []);
+});
+
+test("a press says how long its three parts took, and a read or a refusal says nothing of it", async () => {
+  // Each look at the clock is one 40 ms later than the last.
+  let ms = 0;
+  const { ask } = setUp({ clock: () => (ms += 40) });
+  assert.equal((await ask("POST", RULES, DRAFT)).headers.get("server-timing"), "read;dur=40.0, accept;dur=40.0, commit;dur=40.0");
+  assert.equal((await ask("GET", RULES)).headers.get("server-timing"), null);
+  assert.equal((await setUp({ yes: { ok: false, why: "No." } }).ask("POST", RULES, DRAFT)).headers.get("server-timing"), null);
 });
 
 test("Convert goes through packages/rules, and who and when are the server's to say", async () => {

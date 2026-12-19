@@ -7,6 +7,7 @@ import { emptyRule } from "../drafts/rule-draft.ts";
 import type { FolderDoor } from "./browser-folder.ts";
 import { type Dir, placeOf } from "./folder.ts";
 import { madeUpFolder, yesesFor } from "./made-up-folder.ts";
+import { type Host, Refused } from "./place.ts";
 import { readRuleset } from "./read.ts";
 import { rulesDoor } from "./rules-door.ts";
 
@@ -130,4 +131,75 @@ test("nothing is written in the folder until Convert is pressed: not by opening 
   door.add("project", "shop");
   door.remove(key);
   assert.deepEqual([at.writes, at.made, JSON.stringify(at.files)], [[], [], before]);
+});
+
+/** A repo on GitHub, made up: `fails` is what the next reads throw, and `written` is what Convert put there. */
+const repoOf = () => {
+  const files: Record<string, string> = { "rules/type/rule.json": TYPE };
+  const at = { fails: null as Error | null, written: [] as string[], reads: 0 };
+  const host: Host = {
+    place: {
+      read: async () => {
+        at.reads++;
+        if (at.fails) throw at.fails;
+        return { files: { ...files, ...(await yesesFor(...Object.entries(files).flatMap(([p, t]) => (p.endsWith("/rule.json") ? [t] : [])))) }, answers: null };
+      },
+      convert: async (d) => {
+        at.written.push(d.rule.id);
+        files[`rules/${d.rule.id}/rule.json`] = JSON.stringify({ ...d.rule, acceptedBy: "nate", acceptedAt: "2026-12-19T10:00:00.000Z" });
+        return `${d.rule.id} is in Rules, accepted, and saved in nate/lines on GitHub.`;
+      },
+      press: async () => "",
+    },
+    line: (trouble) => ({ says: trouble ?? "", press: null }),
+    pressed: async () => {},
+  };
+  return { host, files, at };
+};
+const onGitHub = async (host: Host, files: Record<string, string> = { "rules/type/rule.json": TYPE }) => {
+  const door = rulesDoor({ built: await readRuleset({ ...files, ...(await yesesFor(TYPE)) }, null, "nate"), me: NATE, owner: "nate", store: storeOf(), host, drafter: "Nate, by hand" });
+  await until(() => door.now().reading === false);
+  return door;
+};
+
+test("Convert stops, and writes nothing, when the rules cannot be read just before it: one this page has not seen would be replaced and not asked about", async () => {
+  const { host, files, at } = repoOf();
+  const door = await onGitHub(host);
+  // Someone else's stale is on the branch by now, and this page does not know.
+  files["rules/stale/rule.json"] = JSON.stringify({ ...rule, question: "Another question.", acceptedBy: "nate", acceptedAt: "2026-12-19T09:00:00.000Z" });
+  const key = door.start(rule, labels);
+  for (const [fails, why] of [
+    [new Error("GitHub answered 502"), "GitHub could not be read just now. Nothing changed. Press Convert again."],
+    [new Error("This Lines did not answer. Check that you are online, and try again."), "This Lines did not answer just now. Nothing changed. Press Convert again."],
+    [new Refused("Your GitHub sign-in has ended. Sign in again."), "Your GitHub sign-in has ended. Sign in again. Nothing changed."],
+  ] as const) {
+    at.fails = fails;
+    assert.deepEqual(await door.convert(key), { outcome: "refused", why });
+  }
+  assert.deepEqual(at.written, []);
+  assert.ok(door.now().items.some((i) => i.key === key), "the draft is still here");
+  // Read again, it asks first, as it always has.
+  at.fails = null;
+  assert.equal((await door.convert(key)).outcome, "asks");
+  assert.deepEqual(at.written, []);
+});
+
+test("a read that is only slow changes nothing: Convert waits for it, and converts", async () => {
+  const { host, at } = repoOf();
+  const read = host.place.read;
+  const slow: Host = { ...host, place: { ...host.place, read: () => new Promise((r) => setTimeout(r, 60)).then(read) } };
+  const door = await onGitHub(slow);
+  assert.deepEqual((await door.convert(door.start(rule, labels))).outcome, "done");
+  assert.deepEqual(at.written, ["stale"]);
+});
+
+test("a folder that cannot be read stops Convert the same way", async () => {
+  const { door, at } = await setUp();
+  await door.openFolder();
+  const before = at.writes.length;
+  at.dir.getDirectoryHandle = async () => {
+    throw new Error("The folder is gone.");
+  };
+  assert.deepEqual(await door.convert(door.start(rule, labels)), { outcome: "refused", why: "Your Lines folder could not be read just now. Nothing changed. Press Convert again." });
+  assert.equal(at.writes.length, before);
 });

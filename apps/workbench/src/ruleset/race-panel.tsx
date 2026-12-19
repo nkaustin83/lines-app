@@ -257,7 +257,7 @@ function Found({ never, asked, race, door, signed, owner, may, onAgain, onDone, 
   return (
     <>
       <p className="m-0 text-sm text-text-2">
-        Raced {new Date(race.startedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}, for {money(run.spentUsd)}.{run.stopped ? ` It stopped before the end: ${run.stopped}` : ""}
+        Raced {new Date(race.startedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}, for {money(run.spentUsd)}.{run.stopped ? ` ${run.stopped}` : ""}
       </p>
       <ul className="m-0 grid list-none gap-2 p-0">
         {run.models.map((m) => (

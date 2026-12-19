@@ -73,10 +73,15 @@ export function labDoor({ read, signed, fileLines, store, me, owner, drafter }: 
       const r = inRules().find((x) => x.rule.id === id);
       return r ? JSON.stringify(r.rule) : null;
     },
-    write: async ({ rule, labels }, at) => {
+    write: async ({ rule, labels }, at, lap) => {
+      lap.start(2);
       converted = [...converted.filter((c) => c.rule.id !== rule.id), { rule: { ...rule, acceptedBy: owner, acceptedAt: at }, labels }];
       store.setItem(convertedKey, JSON.stringify(converted));
       setUndone(undone.filter((id) => id !== rule.id));
+      lap.end();
+      lap.start(3);
+      changed();
+      lap.end();
       return `${rule.id} is in Rules, accepted, and not committed yet. This is the lab, so nothing was really written.`;
     },
   });
@@ -153,10 +158,11 @@ export function labDoor({ read, signed, fileLines, store, me, owner, drafter }: 
       store.setItem(listsKey, JSON.stringify(lists));
       changed();
     },
-    async convert(key) {
+    lap: { sectors: 3, key: "lines-lab.convert-laps" },
+    async convert(key, on) {
       const d = drafts.list().find((x) => x.key === key);
       if (!d) return { outcome: "refused", why: "That draft is gone. Nothing changed." };
-      const got = await convert({ rule: d.rule, labels: d.labels }, me);
+      const got = await convert({ rule: d.rule, labels: d.labels }, me, on);
       if (got.outcome === "done") drafts.remove(key);
       return got;
     },

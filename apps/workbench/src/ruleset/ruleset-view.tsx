@@ -16,7 +16,8 @@ import { RuleFields } from "../drafts/rule-surface.tsx";
 import type { Converted } from "./convert.ts";
 import { insightsOf } from "./insight.ts";
 import { linked } from "./linked.tsx";
-import { liveWords, type Updating } from "./live.ts";
+import { type LapKeeper, lapKeeper, type LapListener, rowOf, type Running } from "./convert-lap.ts";
+import { liveNext, liveWords, type Updating } from "./live.ts";
 import { NewRule } from "./new-rule.tsx";
 import type { LeftAt } from "./left.ts";
 import { Pick, PickOrAdd } from "./pick.tsx";
@@ -25,6 +26,7 @@ import { asType, type Form, oneSided, TYPE_WORDS, typeOf, TYPES } from "./types.
 import { LabelPanel } from "./label-panel.tsx";
 import type { LabelDoor, RaceDoor } from "./race.ts";
 import { RacePanel } from "./race-panel.tsx";
+import { ConvertLap, LAP_CSS } from "./convert-lap-view.tsx";
 import { RACE_CSS } from "./race-track.tsx";
 import {
   type BriefAt,
@@ -76,7 +78,10 @@ export type RulesetDoor = {
   save(key: string, rule: Rule, labels: Labels, advice?: readonly string[]): void;
   remove(key: string): void;
   add(list: ListName, slug: string): void;
-  convert(key: string): Promise<Converted>;
+  /** `on` hears the press as it goes, sector by sector: convert-lap.ts. */
+  convert(key: string, on?: LapListener): Promise<Converted>;
+  /** How many sectors a Convert has here, and where the splits of the last ones are kept. Left out where nothing converts. */
+  lap?: { sectors: 3 | 4; key: string } | undefined;
   /** Undo, Turn off, Turn on, Reopen, or Delete, for a rule or a draft. It asks first, and `yes` is the press that answers. */
   change(key: string, change: Change, yes: boolean): Promise<Converted>;
   /** wb-14: labeling a rule's cases, where there is a server to keep them. */
@@ -180,15 +185,27 @@ function CopyPanel({ item, ruleset, door, onDone, onOpen }: { item: RulesetItem;
   );
 }
 
-/** One press of Convert, on a row or under the form: what it says back when it did not convert, and whether it is at work. */
-function useConvert(door: RulesetDoor, key: string, onDone: (words: string) => void) {
+/**
+ * One press of Convert, on a row or under the form: what it says back when it did not convert, and whether it is at work. From the press
+ * on it is a lap, convert-lap.ts, which says what the press did or why it stopped. `lapped` is whether there was one.
+ */
+function useConvert(door: RulesetDoor, item: RulesetItem, laps: LapKeeper | null, onDone: (words: string, lapped: boolean) => void) {
   const [told, setTold] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const run = async () => {
     setBusy(true);
-    const got = await (door.send ?? door.convert)(key);
+    setTold(null);
+    const lap = door.send ? undefined : laps?.begin(item.rule.id, item.key);
+    const got = await (door.send ? door.send(item.key) : door.convert(item.key, lap?.hear));
     setBusy(false);
-    if (got.outcome === "done") return onDone(got.says);
+    const lapped = lap?.began() ?? false;
+    if (got.outcome === "done") {
+      lap?.says(got.says);
+      return onDone(got.says, lapped);
+    }
+    // It asks before it replaces a rule, so the lap never left the first sector: the ask is what there is to read.
+    if (got.outcome === "asks") lap?.drop();
+    else if (lapped) return;
     setTold(got.outcome === "asks" ? got.says : got.why);
   };
   return { told, setTold, busy, convert: () => void run() };
@@ -278,13 +295,13 @@ function WherePanel({ item, brief, door, onDone, onSaid }: { item: RulesetItem; 
   );
 }
 
-type RowProps = { item: RulesetItem; ruleset: Ruleset; door: RulesetDoor; under: SectionBy[]; /** What the last press on this row did. */ said: string | null; /** The rule a race goes for on this page. */ racing: string | null; onRacing: (rule: string | null) => void; onOpen: (key: string) => void; onSaid: (words: string) => void };
-function Row({ item, ruleset, door, under, said, racing: goes, onRacing, onOpen, onSaid }: RowProps) {
+type RowProps = { item: RulesetItem; ruleset: Ruleset; door: RulesetDoor; under: SectionBy[]; /** What the last press on this row did. */ said: string | null; /** The rule a race goes for on this page. */ racing: string | null; onRacing: (rule: string | null) => void; onOpen: (key: string) => void; onSaid: (words: string) => void; laps: LapKeeper | null; /** The lap that shows on this row. */ run: Running | null; onConverted: (words: string, lapped: boolean) => void };
+function Row({ item, ruleset, door, under, said, racing: goes, onRacing, onOpen, onSaid, laps, run, onConverted }: RowProps) {
   const [copying, setCopying] = useState(false);
   const [racing, setRacing] = useState(false);
   const [labeling, setLabeling] = useState(false);
   const [moving, setMoving] = useState(false);
-  const { told, busy, convert } = useConvert(door, item.key, onSaid);
+  const { told, busy, convert } = useConvert(door, item, laps, onConverted);
   const changing = useChange(door, item.key, onSaid);
   const { rule, labels } = item;
   const draft = item.state === "draft";
@@ -296,11 +313,15 @@ function Row({ item, ruleset, door, under, said, racing: goes, onRacing, onOpen,
   // click anywhere on its row, its name and its panels too, offers Open, Pin, Add to the tray, and Add a note. A note's folded corner
   // shows after its name, drawn by the base's own Mention.
   // A draft only in this browser is no record yet, and is not marked.
+  // One truth: a lap that ended is let go of once something newer is on its way, and while it stands at the flag the row does not say it too.
+  const lap = run && run.lap.secs.every((s) => s.at === "done") && item.live && item.live.at !== "live" ? null : run;
+  const last = lap?.lap.secs[3];
   const record = item.key.startsWith("rule:") && item.state !== "gone" ? { app: "lines", type: "rule", id: item.key.slice("rule:".length), label: rule.id || item.key.slice("rule:".length) } : null;
   return (
     <li ref={record ? opensRef(record) : undefined} data-rule-row={rule.id || item.key} data-record={record ? record.id : undefined} data-record-label={record ? record.label : undefined} className="relative grid gap-1 border-b border-border px-4 py-3 last:border-b-0">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <span className="min-w-0 flex-1 font-label wrap-anywhere">
+        {/* As wide as the name, so on a phone the tags go to the next line and the name never breaks inside a word. */}
+        <span data-rule-name="" className="min-w-0 max-w-full flex-auto font-label wrap-anywhere">
           {draft && !door.readOnly ? (
             <button type="button" className="wx-btn wx-opens p-0 text-left" onClick={() => onOpen(item.key)}>
               {rule.id || "A rule with no id yet"}
@@ -320,11 +341,12 @@ function Row({ item, ruleset, door, under, said, racing: goes, onRacing, onOpen,
       </div>
       <p className="m-0 max-w-[46rem] text-sm text-text-2 wrap-anywhere">{item.state === "gone" ? "You converted it, and its folder is not in rules/ any more. Delete closes it." : rule.question || "No question yet."}</p>
       {draft ? <Answers rule={rule} /> : null}
-      {item.pull ? <PullOpen pull={item.pull} /> : null}
-      {said && !(item.pull && said.includes(item.pull.url)) ? <SaidHere words={said} /> : null}
+      {lap ? <ConvertLap run={lap} next={liveNext({ signed: item.state === "signed", runs: !draft && !item.off, asked: where === "asked" })} arrives={() => laps?.arrives(lap.id) ?? false} /> : null}
+      {item.pull && !(last?.at === "held" && last.url === item.pull.url) ? <PullOpen pull={item.pull} /> : null}
+      {said && !lap && !(item.pull && said.includes(item.pull.url)) ? <SaidHere words={said} /> : null}
       {item.off ? <p className="m-0 text-sm text-text-2">Off: nothing runs it until you turn it on.</p> : null}
       {oneSided(item.signedLines) ? <p data-one-sided="" className="m-0 text-sm text-text-2">{oneSided(item.signedLines, where === "asked")}</p> : null}
-      {item.live ? (
+      {item.live && (!last || last.at === "waits") ? (
         <p data-rule-live={item.live.at} role="status" className="m-0 text-sm text-text-2">
           {liveWords(item.live, rule.id, { signed: item.state === "signed", runs: !draft && !item.off, asked: where === "asked" })}
         </p>
@@ -445,7 +467,7 @@ function Filter({ ruleset, view, onView }: { ruleset: Ruleset; view: View; onVie
   );
 }
 
-function List({ ruleset, door, said, onOpen, onSaid }: { ruleset: Ruleset; door: RulesetDoor; said: Said | null; onOpen: (key: string) => void; onSaid: (said: Said) => void }) {
+function List({ ruleset, door, said, laps, runs, onOpen, onSaid }: { ruleset: Ruleset; door: RulesetDoor; said: Said | null; laps: LapKeeper | null; runs: readonly Running[]; onOpen: (key: string) => void; onSaid: (said: Said | null) => void }) {
   // The rule a race goes for here, so a Convert beside it can say what it would do.
   const [racing, setRacing] = useState<string | null>(null);
   const [view, setView] = useState<View>(() => readView(door.viewKey));
@@ -469,6 +491,11 @@ function List({ ruleset, door, said, onOpen, onSaid }: { ruleset: Ruleset; door:
   const under = view.then === "none" ? [view.by] : [view.by, view.then];
   // Said on the row it was pressed on, while that row shows. A rule that went, or one the filter hides now, is said at the top.
   const onRow = said?.on != null && sections.some((s) => !shut.includes(s.value) && s.groups.some((g) => g.items.some((i) => i.rule.id === said.on))) ? said : null;
+  // Each lap is on its rule's row, and one whose row is not here, or hidden, is at the top, by name.
+  const shownKeys = new Set(sections.flatMap((s) => (shut.includes(s.value) ? [] : s.groups.flatMap((g) => g.items.map((i) => i.key)))));
+  const placed = runs.map((r) => ({ run: r, key: rowOf(r, ruleset.items) }));
+  const lapOn = (key: string) => placed.find((p) => p.key === key)?.run ?? null;
+  const adrift = placed.filter((p) => p.key === null || !shownKeys.has(p.key)).map((p) => p.run);
   return (
     <>
       <header className="flex flex-wrap items-center gap-3">
@@ -496,6 +523,9 @@ function List({ ruleset, door, said, onOpen, onSaid }: { ruleset: Ruleset; door:
         </div>
       ) : null}
       {said && !onRow ? <SaidHere words={said.words} /> : null}
+      {adrift.map((r) => (
+        <ConvertLap key={r.id} run={r} named next={null} arrives={() => laps?.arrives(r.id) ?? false} />
+      ))}
       {filtering ? <Filter ruleset={ruleset} view={view} onView={change} /> : null}
       {narrowed.length || !isDefault(view) ? (
         <div className="flex flex-wrap items-center gap-2">
@@ -534,7 +564,11 @@ function List({ ruleset, door, said, onOpen, onSaid }: { ruleset: Ruleset; door:
                     {g.words ? <h4 className="m-0 pt-1 text-sm font-label text-text-2">{g.words}</h4> : null}
                     <ul className="m-0 grid list-none rounded-lg border border-border bg-surface p-0">
                       {g.items.map((i) => (
-                        <Row key={i.key} item={i} ruleset={ruleset} door={door} under={under} said={onRow?.on === i.rule.id ? onRow.words : null} racing={racing} onRacing={setRacing} onOpen={onOpen} onSaid={(words) => onSaid({ words, on: i.rule.id || null })} />
+                        <Row key={i.key} item={i} ruleset={ruleset} door={door} under={under} said={onRow?.on === i.rule.id ? onRow.words : null} racing={racing} onRacing={setRacing} onOpen={onOpen} laps={laps} run={lapOn(i.key)} onConverted={(words, lapped) => onSaid(lapped ? null : { words, on: i.rule.id || null })} onSaid={(words) => {
+                          // Another press on the rule says its own, so its lap is over.
+                          laps?.drop(i.rule.id);
+                          onSaid({ words, on: i.rule.id || null });
+                        }} />
                       ))}
                     </ul>
                   </div>
@@ -548,8 +582,8 @@ function List({ ruleset, door, said, onOpen, onSaid }: { ruleset: Ruleset; door:
 }
 
 /** The form a rule is written in. Every change is kept as it is typed. */
-function Write({ item, ruleset, door, onBack }: { item: RulesetItem; ruleset: Ruleset; door: RulesetDoor; onBack: (said: string | null) => void }) {
-  const { told, setTold, busy, convert } = useConvert(door, item.key, onBack);
+function Write({ item, ruleset, door, laps, run, onBack }: { item: RulesetItem; ruleset: Ruleset; door: RulesetDoor; laps: LapKeeper | null; /** The lap of a Convert pressed here. */ run: Running | null; onBack: (said: string | null, lapped?: boolean) => void }) {
+  const { told, setTold, busy, convert } = useConvert(door, item, laps, onBack);
   const changing = useChange(door, item.key, onBack);
   const [tags, setTags] = useState(item.labels.tags.join(", "));
   const { rule, labels } = item;
@@ -558,6 +592,8 @@ function Write({ item, ruleset, door, onBack }: { item: RulesetItem; ruleset: Ru
   const [held, setHeld] = useState<Partial<Record<Form, Rule["options"]>>>({});
   const change = (next: Rule, l: Labels = labels) => {
     setTold(null);
+    // One that stopped is over once the words change. One still at work goes on.
+    if (!busy) laps?.drop(rule.id);
     door.save(item.key, next, l);
   };
   const label = (l: Partial<Labels>) => change(rule, { ...labels, ...l });
@@ -619,6 +655,7 @@ function Write({ item, ruleset, door, onBack }: { item: RulesetItem; ruleset: Ru
         </div>
         <RuleFields value={rule} change={(next) => change(next)} does={labels.type} asked={whereOf(labels, brief) === "asked"} />
         {item.pull ? <PullOpen pull={item.pull} /> : null}
+        {run ? <ConvertLap run={run} next={null} arrives={() => false} /> : null}
         {told ? <Notice kind="warning">{linked(told)}</Notice> : null}
         <Insights item={item} brief={brief} />
         <p className="m-0 text-sm text-text-2">{door.send ? "Send to owner puts a copy in the owner's Rules, who may change it and convert it. Yours stays here." : item.needs ? `Before it can be converted, ${item.needs}.` : `${ruleset.merges ? "Convert opens a pull request. Once you merge it, the rule is in Rules, accepted." : "Convert puts it in Rules, accepted."} Its lines are signed apart, after a race.`}</p>
@@ -778,8 +815,10 @@ function useRecordsThroughCanvas(root: HTMLElement | null) {
   }, [root]);
 }
 
-function Rules({ door }: { door: RulesetDoor }) {
+const noRuns: readonly Running[] = [];
+function Rules({ door, laps }: { door: RulesetDoor; laps: LapKeeper | null }) {
   const ruleset = useSyncExternalStore(door.listen, door.now);
+  const runs = useSyncExternalStore(laps?.listen ?? noPeople, laps?.now ?? (() => noRuns));
   const waiting = useSyncExternalStore(door.people?.listen ?? noPeople, door.people?.waiting ?? none);
   const [panel, setPanel] = useState<"people" | "account" | null>(null);
   const press = (which: "people" | "account") => setPanel(panel === which ? null : which);
@@ -836,15 +875,17 @@ function Rules({ door }: { door: RulesetDoor }) {
           item={item}
           ruleset={ruleset}
           door={door}
-          onBack={(words) => {
-            // Back from a press in the form: the list opens at its top, where what it did is said.
+          laps={laps}
+          run={runs.find((r) => rowOf(r, ruleset.items) === item.key) ?? null}
+          onBack={(words, lapped = false) => {
+            // Back from a press in the form: the list opens at its top, where what it did is said. A lap then brings its row into view.
             if (words) door.left.keep({ scroll: { ...door.left.read().scroll, list: 0 } });
             setWriting(null);
-            setSaid(words ? { words, on: null } : null);
+            setSaid(words && !lapped ? { words, on: null } : null);
           }}
         />
       ) : (
-        <List ruleset={{ ...ruleset, items: ruleset.items.filter((i) => i.state !== "draft" || !isBlank(i)) }} door={door} said={said} onOpen={open} onSaid={setSaid} />
+        <List ruleset={{ ...ruleset, items: ruleset.items.filter((i) => i.state !== "draft" || !isBlank(i)) }} door={door} said={said} laps={laps} runs={runs} onOpen={open} onSaid={setSaid} />
       )}
       </div>
     </div>
@@ -853,8 +894,8 @@ function Rules({ door }: { door: RulesetDoor }) {
 
 // The Canvas resets the color scheme with everything else, so a pick's own list would draw in light on a dark page. Given
 // back here, and the rule fields take the page's own type.
-const CSS = `${RULE_SURFACE_CSS}${RACE_CSS}
+const CSS = `${RULE_SURFACE_CSS}${RACE_CSS}${LAP_CSS}
 :host { color-scheme: inherit; }
 .rule-draft { padding: 0; max-width: none; font-family: var(--wx-font-ui); font-size: var(--wx-base); }
 `;
-export const rulesetSurface = (door: RulesetDoor): MountSurface => ({ what: "Rules", owner: "Lines", parts: true, css: CSS, body: <Rules door={door} /> });
+export const rulesetSurface = (door: RulesetDoor): MountSurface => ({ what: "Rules", owner: "Lines", parts: true, css: CSS, body: <Rules door={door} laps={door.lap ? lapKeeper(door.lap, localStorage) : null} /> });

@@ -79,6 +79,17 @@ test("a race waits for any rule's change, the newest, and says whose; once that 
   assert.equal(watch.updating(), null);
 });
 
+test("asked to look, it asks at once and not at its next turn, and with nothing on its way it asks no one", async () => {
+  const { watch, tick, changes, waiting } = setUp([[]]);
+  await watch.look();
+  assert.equal(changes(), 0);
+  watch.read(["is-bug"], none);
+  await watch.look();
+  assert.deepEqual([watch.of("is-bug")?.at, changes()], ["live", 1]);
+  await tick();
+  assert.deepEqual([changes(), waiting()], [1, 0], "its own turn then has nothing to ask");
+});
+
 test("the words: no time is promised, and only a signed rule that runs may be asked", () => {
   const at = (a: "updating" | "live" | "slow") => ({ at: a, since: 0 });
   assert.equal(liveWords(at("updating"), "is-bug", { signed: true, runs: true }), "Lines is updating with this change. You can keep working.");

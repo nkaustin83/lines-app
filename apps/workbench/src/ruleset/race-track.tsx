@@ -212,7 +212,7 @@ export function RaceTrack({ progress, planned, lights, finished, stopped }: { pr
       </table>
       <Left left={now.left} />
       <p role="status" data-race-status="" className="m-0 text-sm">
-        {finished ? `Finished: ${now.back} of ${now.calls} calls came back.${stopped ? ` It stopped before the end: ${stopped}` : ""}` : `Racing: ${now.models.reduce((n, m) => n + countOf(seen(m)), 0)} of ${now.calls} calls back. You can leave this page; the race goes on.`}
+        {finished ? `Finished: ${now.back} of ${now.calls} calls came back.${stopped ? ` ${stopped}` : ""}` : `Racing: ${now.models.reduce((n, m) => n + countOf(seen(m)), 0)} of ${now.calls} calls back. You can leave this page; the race goes on.`}
       </p>
     </div>
   );

@@ -47,7 +47,7 @@ export const BRIEF_TODAY = `${AT}/brief-today`;
 /** The last Brief: when, how many it filed and asked, and each issue's name, never its words. */
 export type BriefToday = { at: string | null; filed: number; asked: number; /** A Flag's sure noes: they do nothing, so they are in neither count, and are counted here. */ sureNo?: number; items: readonly { subject: string; rule: string; pick: string | null; filed: boolean }[] };
 
-export const answer = (status: number, body: unknown): Response => Response.json(body, { status });
+export const answer = (status: number, body: unknown, headers?: Record<string, string>): Response => Response.json(body, { status, ...(headers ? { headers } : {}) });
 export const no = (status: number, why: string, more: object = {}): Response => answer(status, { why, ...more });
 
 /** The repo this Lines' rules are in, which need not be the one the Brief reads, LINES_REPO, and how a yes goes into it. Null when the settings do not say, or say it wrong. */
@@ -102,6 +102,20 @@ async function askedOf(request: Request): Promise<Asked | null> {
   if (b["do"] === "off" || b["do"] === "on" || b["do"] === "reopen") return { do: b["do"], id };
   if ((b["do"] === "undo" || b["do"] === "delete") && typeof b["words"] === "string" && FINGERPRINT.test(b["words"])) return { do: b["do"], id, words: b["words"] };
   return null;
+}
+
+/** How long each part of a press took, for the page: the standard Server-Timing header, in ms. It says nothing but times. */
+function timings(clock: () => number) {
+  const parts: string[] = [];
+  return {
+    async of<T>(name: "read" | "accept" | "commit", work: () => Promise<T>): Promise<T> {
+      const from = clock();
+      const got = await work();
+      parts.push(`${name};dur=${Math.max(0, clock() - from).toFixed(1)}`);
+      return got;
+    },
+    header: () => ({ "server-timing": parts.join(", ") }),
+  };
 }
 
 /** The time, as a yes records it: to the thousandth, or a line signed within a second of its race would read as signed before it. */
@@ -162,8 +176,8 @@ function briefRoute(read: () => Promise<BriefToday>, outside: Outside) {
 }
 
 /** Everything the hosted workbench answers. The channel in agents/brief serves each as it is. `race` and `pool` are there where there is a database. */
-export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number; race?: RaceKit; pool?: () => PeoplePool; /** What carries every call to GitHub and Slack: outside.ts's door, in agents/brief. */ send?: typeof fetch; /** The runs lane's prefilled Slack app link, for the setup page. */ slackLink?: (address: string) => string; /** The last Brief, from the Brief's own store, by the runs lane's reader: Nate's shell order, Part 2. */ briefToday?: () => Promise<BriefToday>; /** The Env as Vercel has it, under the saved settings, when `env` is settingsEnv's: what a setting is saved against. */ base?: Env }): Route[] {
-  const { env, now = () => Date.now() } = given;
+export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number; /** Times a press's parts, in ms. */ clock?: () => number; race?: RaceKit; pool?: () => PeoplePool; /** What carries every call to GitHub and Slack: outside.ts's door, in agents/brief. */ send?: typeof fetch; /** The runs lane's prefilled Slack app link, for the setup page. */ slackLink?: (address: string) => string; /** The last Brief, from the Brief's own store, by the runs lane's reader: Nate's shell order, Part 2. */ briefToday?: () => Promise<BriefToday>; /** The Env as Vercel has it, under the saved settings, when `env` is settingsEnv's: what a setting is saved against. */ base?: Env }): Route[] {
+  const { env, now = () => Date.now(), clock = () => performance.now() } = given;
   const base = given.pool ?? given.race?.pool;
   const rulesAt = repoOf(env);
   // One with no GitHub writes through Lines' own GitHub App, where the owner kept its key: C6. Never by another person's token.
@@ -201,11 +215,12 @@ export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number
     try {
       const clash = clashOf(await repo.open(), asked.id);
       if (clash) return clash;
-      const before = await repo.door.read();
-      const result = asked.do === "where" ? await moveRule(rules, before.files, asked, given) : asked.do === "convert" ? await rules.convert(before.files, asked.draft, given) : await rules.giveYes(before.files, { kind: asked.do, rule: asked.id, ...("words" in asked ? { words: asked.words } : {}) }, given);
+      const took = timings(clock);
+      const before = await took.of("read", () => repo.door.read());
+      const result = await took.of("accept", () => (asked.do === "where" ? moveRule(rules, before.files, asked, given) : asked.do === "convert" ? rules.convert(before.files, asked.draft, given) : rules.giveYes(before.files, { kind: asked.do, rule: asked.id, ...("words" in asked ? { words: asked.words } : {}) }, given)));
       if (!result.ok) return result.stale === true ? no(409, MOVED, { stale: true }) : no(409, result.why);
-      const saved = await repo.door.write(result, before.at);
-      return answer(200, { at: saved.at, url: saved.url ?? null, via: repo.via });
+      const saved = await took.of("commit", () => repo.door.write(result, before.at));
+      return answer(200, { at: saved.at, url: saved.url ?? null, via: repo.via }, took.header());
     } catch (e) {
       return trouble(e);
     }

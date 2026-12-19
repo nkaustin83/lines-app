@@ -6,6 +6,7 @@
 // sent as text and read as jsonb in the statement, so each client sends them the same way.
 import { parseTicket } from "@eve-lines/shapes";
 
+import { UNDO_GUARD } from "./guard.ts";
 import type { Store } from "./store.ts";
 import { isTicketId } from "./tickets.ts";
 import type { BriefRecord, CallLogEntry, LabeledCase, Ticket } from "./types.ts";
@@ -37,6 +38,18 @@ export async function makeTables(sql: Sql): Promise<void> {
 }
 
 const CALLS_SINCE = `SELECT body FROM lines_calls WHERE (body ->> 'at') COLLATE "C" >= $1 ORDER BY seq`;
+
+/**
+ * What lastFilings in guard.ts keeps, asked of the database: the app's own filings of one rule, never a Flag's no, newest
+ * first. Times are compared as times, to the thousandth, as the guard reads them: as text, 08:00:00Z sorts after 08:00:00.500Z.
+ */
+const LAST_FILINGS = `SELECT body FROM (
+         SELECT seq, body, date_trunc('milliseconds', (body ->> 'appliedAt')::timestamptz) AS at FROM lines_tickets
+         WHERE body ->> 'rule' = $1 AND body ->> 'state' IN ('applied', 'undone') AND body ->> 'appliedBy' LIKE 'lines:%'
+           AND NOT (COALESCE(body ->> 'form', '') = 'flag' AND body ->> 'pick' = 'no')
+       ) AS filed
+       WHERE $2::text IS NULL OR at > $2::text::timestamptz
+       ORDER BY at DESC, seq DESC LIMIT $3::int`;
 
 type Table = "lines_tickets" | "lines_calls" | "lines_briefs" | "lines_cases";
 
@@ -76,6 +89,12 @@ export class PostgresStore implements Store {
 
   list(): Promise<Ticket[]> {
     return this.#all<Ticket>("lines_tickets");
+  }
+
+  async lastFilings(rule: string, { since, last = UNDO_GUARD.last }: { readonly since?: string | undefined; readonly last?: number | undefined } = {}): Promise<Ticket[]> {
+    const after = since === undefined ? Number.NaN : Date.parse(since);
+    const { rows } = await this.#sql.query(LAST_FILINGS, [rule, Number.isNaN(after) ? null : new Date(after).toISOString(), last]);
+    return rows.map((row) => (row as { body: Ticket }).body).reverse();
   }
 
   logCall(entry: CallLogEntry): Promise<void> {

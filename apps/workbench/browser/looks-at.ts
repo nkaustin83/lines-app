@@ -10,12 +10,13 @@ const WIDE = { width: 1280, height: 900 };
 // Tall, so a long form or report is in one picture, whole. Its width is what is looked at.
 const SIZES = [["wide", { width: 1280, height: 1800 }], ["phone", { width: 390, height: 2600 }]] as const;
 
-export async function looksAt(page: Page, name: string, of: Locator): Promise<void> {
+/** `moving` leaves motion as it is, for what only shows while it moves. */
+export async function looksAt(page: Page, name: string, of: Locator, { moving = false } = {}): Promise<void> {
   if (OUT) mkdirSync(OUT, { recursive: true });
   for (const [size, viewport] of SIZES) {
     await page.setViewportSize(viewport);
     for (const colorScheme of ["light", "dark"] as const) {
-      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await page.emulateMedia({ colorScheme, reducedMotion: moving ? "no-preference" : "reduce" });
       await expect(of.first()).toBeVisible();
       // Nothing is cut off at the side, and no word runs out of its box.
       const over = () => of.first().evaluate((el) => {

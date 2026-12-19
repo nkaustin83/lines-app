@@ -24,8 +24,12 @@ export function liveWords(live: Live | undefined, id: string, { signed, runs, as
   if (!live) return null;
   if (live.at === "updating") return "Lines is updating with this change. You can keep working.";
   if (live.at === "slow") return "The running Lines does not have this change yet. Look at its last deploy on Vercel.";
-  return !runs ? "Lines has this change now." : signed ? `${id} is live. Your coding agent can ask it now.` : `${id} is live.${asked ? " Your coding agent can ask it once you sign its lines." : ""}`;
+  if (!runs) return "Lines has this change now.";
+  const next = liveNext({ signed, runs, asked });
+  return `${id} is live.${next ? ` ${next}` : ""}`;
 }
+/** What can be done with a rule that is live, or nothing: the row says it, and so does the lap that ended there. */
+export const liveNext = ({ signed, runs, asked = false }: { signed: boolean; runs: boolean; asked?: boolean }): string | null => (!runs ? null : signed ? "Your coding agent can ask it now." : asked ? "Your coding agent can ask it once you sign its lines." : null);
 
 /** When a change that came by a pull request was first seen on the branch, for each rule: kept, so a reload does not start its clock again. */
 export type Seen = { read(): unknown; keep(seen: Record<string, { yes: number; at: number; in: boolean }>): void };
@@ -42,6 +46,8 @@ export type LiveWatch = {
   of(id: string): Live | undefined;
   /** The newest change still on its way, of any rule. One that is late is not waited for. */
   updating(): Updating | null;
+  /** Asks at once and not at the next turn: another watch saw the deploy come. */
+  look(): Promise<void>;
   /** A press was made here for this rule, so what is said of it starts again. */
   pressed(id: string): void;
   /** The rules were read: which are behind, and when each was last given a yes. */
@@ -63,20 +69,26 @@ export function liveWatch({ ask, changed, seen, now = () => Date.now(), wait = (
   const settle = (behind: readonly string[]) => {
     for (const [id, l] of held) if (l.at !== "live") held.set(id, behind.includes(id) ? late(l.since) : { at: "live", since: l.since });
   };
+  const going = () => [...held.values()].some((l) => l.at === "updating");
+  const look = async () => {
+    const behind = await ask().catch(() => null);
+    settle(behind ?? [...held.keys()]);
+    changed();
+  };
   const poll = async () => {
     if (asking) return;
     asking = true;
-    while ([...held.values()].some((l) => l.at === "updating")) {
+    while (going()) {
       await wait(EVERY_MS);
-      const behind = await ask().catch(() => null);
-      settle(behind ?? [...held.keys()]);
-      changed();
+      // It may have come in while this waited: then there is nothing to ask.
+      if (going()) await look();
     }
     asking = false;
   };
   return {
     of: (id) => held.get(id),
     updating: () => [...held].reduce<Updating | null>((newest, [rule, l]) => (l.at === "updating" && (!newest || l.since > newest.since) ? { rule, since: l.since } : newest), null),
+    look: () => (going() ? look() : Promise.resolve()),
     pressed(id) {
       pressedAt.set(id, now());
       held.delete(id);

@@ -187,6 +187,102 @@ test("a Rate races beside the Sort of the same levels, and what its race cannot 
   assert.equal("from" in hidden && hidden.from, "private", "a private race stays private");
 });
 
+/** Three made-up models, and how far each was when each answer came back. */
+const three = ["made-up/model-1", "made-up/model-2", "made-up/model-3"].map((id) => model(id));
+const sideBySide = async (n: number, { ask = asTold, how = {}, more = {} }: { ask?: Ask; how?: object; more?: object } = {}) => {
+  const back = new Map(three.map((m) => [m.id, 0]));
+  let apart = 0;
+  let firstDone: number[] | null = null;
+  const onRow = (row: { model: string }) => {
+    back.set(row.model, back.get(row.model)! + 1);
+    const counts = [...back.values()];
+    apart = Math.max(apart, Math.max(...counts) - Math.min(...counts));
+    if (firstDone === null && Math.max(...counts) === n) firstDone = counts;
+  };
+  const p = planRace({ rule: flag(), cases: group(n, "yes", "yes", 0.9, "side"), from: "public", models: three, ...more });
+  assert.ok("plan" in p, "why" in p ? p.why : "");
+  const r = await runRace(p.plan, { capUsd: 5, ask, report: "cases/race/made-up.json", now: () => new Date("2026-12-19T12:00:00.000Z"), onRow, ...how });
+  assert.ok("run" in r, "why" in r ? r.why : "");
+  return { run: r.run, apart, firstDone: firstDone as number[] | null };
+};
+const soon = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+test("the models race side by side: each case goes to every model before the next, so none is ever far ahead", async () => {
+  const { apart, firstDone } = await sideBySide(10);
+  assert.ok(firstDone!.every((n) => n > 0), "every model has a call back before any has all of its back");
+  // That much was always so, since each model's first call goes alone. What is new is that they stay together: no more apart than the
+  // six calls that may be out at once, and one.
+  assert.ok(apart <= 7, `${apart} apart`);
+  const slow = await sideBySide(40, { ask: async (m, job, state, o) => (await soon(m.id.endsWith("2") ? 4 : 0), asTold(m, job, state, o)) });
+  assert.ok(slow.apart <= 7, `a slow model: ${slow.apart} apart`);
+});
+
+test("the same cases and the same answers are the same run, whatever order the calls are made in or come back", async () => {
+  const uneven: Ask = async (m, job, state, o) => {
+    await soon(Math.random() * 3);
+    const asked = await asTold(m, job, state, o);
+    return { ...asked, costUsd: 1e-5 * (1 + Number(/\d+$/.exec(m.id)![0]) / 7) };
+  };
+  const one = await sideBySide(30, { ask: uneven, how: { workers: 1 } });
+  const six = await sideBySide(30, { ask: uneven });
+  assert.deepEqual(six.run, one.run);
+  assert.deepEqual(one.run.rows.map((x) => x.model), three.flatMap((m) => Array(30).fill(m.id)), "kept by model, then by case");
+});
+
+test("a model dropped at its first call takes no turn of the others", async () => {
+  const asked: string[] = [];
+  const ask = (bad: string | null): Ask => async (m, job, state, o) => {
+    asked.push(m.id);
+    const a = await asTold(m, job, state, o);
+    return m.id === bad ? { ...a, reading: { ...a.reading, pick: null, probability: null }, error: "Made up 500" } : a;
+  };
+  const { run } = await sideBySide(20, { ask: ask(three[1]!.id) });
+  assert.deepEqual(three.map((m) => asked.filter((id) => id === m.id).length), [20, 1, 20]);
+  assert.deepEqual(run.models.map((m) => m.asked), [20, 1, 20]);
+  // Past the first calls, the two that are left take turns, with no gap where the third was.
+  const rest = asked.slice(3);
+  assert.ok(rest.every((id, i) => i === 0 || id !== rest[i - 1]), rest.join(" "));
+});
+
+test("a race stopped part way, by its cap or by a person, leaves the models about equally far, proposes no line, and sets side by side only what each answered", async () => {
+  const before = await raced(sort(), [...group(60, "bug", "bug", 0.9, "side"), ...group(60, "enhancement", "enhancement", 0.9, "new")], { models: three });
+  const cases = casesOfRace({ race: before, rule: parseRule(flag()), labels: FOLD, read: async (ids) => ({ from: "public", words: new Map(ids.map((id) => [id, { title: /side/.test(id) ? "yes 0.95" : "no 0.95", body: "" }])) }) });
+  const got = await cases;
+  assert.ok("cases" in got);
+  const more = { cases: got.cases, sameAs: got.sameAs };
+  const stop = new AbortController();
+  let calls = 0;
+  const dear: Ask = async (m, job, state, o) => ({ ...(await asTold(m, job, state, o)), costUsd: 0.01 });
+  const NONE = "No model finished, so there are no lines.";
+  const timed: Ask = async (m, job, state, o) => (await soon(4), asTold(m, job, state, o));
+  for (const [how, ask, words, next] of [
+    [{ capUsd: 1 }, dear, "Stopped before passing 100.0 cents.", `${NONE} The cap stopped it: race fewer models or fewer cases, or give it a higher cap.`],
+    [{ signal: stop.signal }, async (m, job, state, o) => (++calls === 100 && stop.abort(), asTold(m, job, state, o)), "Stopped when asked.", `${NONE} A person stopped it: race it again to the end, or with fewer models or fewer cases.`],
+    [{ signal: () => AbortSignal.timeout(150) }, timed, "Stopped when its time was up.", `${NONE} Its time ran out: race fewer models or fewer cases.`],
+  ] as [{ signal?: AbortSignal | (() => AbortSignal) }, Ask, string, string][]) {
+    const { run, apart } = await sideBySide(120, { ask, how: { ...how, ...(typeof how.signal === "function" ? { signal: how.signal() } : {}) }, more });
+    assert.equal(run.stopped, words);
+    assert.ok(apart <= 7, `${apart} apart`);
+    for (const m of run.models) {
+      assert.ok(m.asked > 10 && m.asked < 120, `${m.id} was asked ${m.asked}`);
+      assert.deepEqual([m.line, m.sides?.yes.line, m.sides?.no.line], [null, null, null]);
+      assert.equal(m.why, `It was asked ${m.asked} of 120 cases before the race stopped. ${next}`);
+      assert.equal(run.sameAs?.models.find((x) => x.id === m.id)?.cases, m.asked, "side by side on what it answered, and no more");
+      assert.ok("why" in linesToSign(run, m.id, ["yes"]));
+    }
+  }
+});
+
+test("where one model had finished when the race stopped, the others' words do not say that none did", async () => {
+  // The last call of the last two models is never made: the cap is one call short for each.
+  const stop = new AbortController();
+  let back = 0;
+  const { run } = await sideBySide(30, { ask: async (m, job, state, o) => (++back === 88 && stop.abort(), asTold(m, job, state, o)), how: { workers: 1, signal: stop.signal } });
+  assert.deepEqual(run.models.map((m) => m.asked), [30, 29, 29]);
+  assert.doesNotMatch(run.models[0]!.why ?? "", /before the race stopped/);
+  for (const m of run.models.slice(1)) assert.equal(m.why, "It was asked 29 of 30 cases before the race stopped. Only a model that finished may have lines. A person stopped it: race it again to the end, or with fewer models or fewer cases.");
+});
+
 test("an old race kept for its cases, whose lines are null, can never be signed", async () => {
   const kept = await was();
   const imported = parseRaceRun({ ...kept, models: kept.models.map((m) => ({ ...m, line: null, why: "Kept for its cases. It was not raced here." })) });

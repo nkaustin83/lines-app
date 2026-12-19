@@ -1,5 +1,5 @@
 // How the Brief acts on a signed line, apart from eve, so a test can hold it.
-import { fileLineShut, shutFileLines, UNDO_GUARD, type FlagLines, type Line, type Ticket } from "@eve-lines/lane";
+import { fileLineShut, shutFileLines, UNDO_GUARD, type FlagLines, type Line, type Store, type Ticket } from "@eve-lines/lane";
 
 import { briefReopened } from "./brief-rules.generated.ts";
 
@@ -13,6 +13,14 @@ export const UNDO_GUARD_BUILT = true;
 /** The rules whose file line the guard has shut. Only Nate reopens one, and the count starts again at the time he did. */
 export function shutRules(tickets: readonly Ticket[], reopened: Readonly<Record<string, string>> = briefReopened): ReadonlySet<string> {
   return new Set(shutFileLines(tickets, reopened));
+}
+
+/**
+ * The same for one rule alone, from no more of the store than it takes: that rule's last 20 filings by the app since its
+ * reopen. The guard counts them itself, so the answer is the one shutRules gives for that rule from every ticket.
+ */
+export async function shutFor(rule: string, store: Pick<Store, "lastFilings">, reopened: Readonly<Record<string, string>> = briefReopened): Promise<ReadonlySet<string>> {
+  return shutRules(await store.lastFilings(rule, { since: reopened[rule] }), reopened);
 }
 
 /**

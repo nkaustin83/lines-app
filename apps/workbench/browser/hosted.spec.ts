@@ -190,8 +190,8 @@ test("the owner signs in, writes a rule, converts it, and it is a commit in thei
   await write(page);
   await button(page, "Convert").click();
   await expect(row(page, "stale")).toContainText("Accepted");
-  await expect(page.getByRole("status")).toContainText("stale is in Rules, accepted, and saved in");
-  await expect(page.getByRole("link", { name: /github\.com/ })).toHaveAttribute("href", new RegExp(`^https://github\\.com/${owner}/lines/commit/[a-f0-9]{40}$`));
+  await expect(page.getByRole("status")).toContainText("Deploy. The rule is in Rules, and Vercel is building it.");
+  await expect(page.getByRole("link", { name: "The commit" })).toHaveAttribute("href", new RegExp(`^https://github\\.com/${owner}/lines/commit/[a-f0-9]{40}$`));
   await expect(tags(page)).toHaveText([owner, `${owner}/lines`, "main", "Deploying"]);
   expect(gitHub.messages()).toHaveLength(2);
   expect(JSON.parse(file("rules/yeses.json")).yeses.slice(4).map((y: any) => [y.kind, y.rule, y.by])).toEqual([["accept", "stale", owner]]);
@@ -279,7 +279,7 @@ test("with pull requests, a yes says it counts once merged, and the draft stays"
   await expect(tags(page)).toHaveText([owner, `${owner}/lines`, "main", "by pull request"]);
   await write(page);
   await button(page, "Convert").click();
-  await expect(page.getByText("It counts once that is merged, and not squashed.").first()).toBeVisible();
+  await expect(page.locator("[data-lap-words]")).toContainText("Waits for your merge. Merge it on GitHub with a merge commit, not squashed, and it counts.");
   expect([gitHub.pulls.map((p) => [p.base, p.title.split(":")[0]]), gitHub.messages().length]).toEqual([[["main", "rules/stale"]], 1]);
   await page.goto(`${address}/admin.html?layout=canvas`);
   await expect(row(page, "stale")).toContainText("Draft");
@@ -816,7 +816,7 @@ test("Runs: the morning Brief, an eve draft, and a yes as a pull request each op
   // A yes, as a pull request.
   await write(page);
   await button(page, "Convert").click();
-  await expect(page.getByText("It counts once that is merged, and not squashed.").first()).toBeVisible();
+  await expect(page.locator("[data-lap-words]")).toContainText("Waits for your merge. Merge it on GitHub with a merge commit, not squashed, and it counts.");
   // Runs, from the rail: this page's own two, and the morning Brief the server keeps. Newest first.
   await page.getByRole("region", { name: "Places" }).getByRole("button", { name: "Runs", exact: true }).click();
   const cards = page.locator("[data-frame-layout='run'] [data-run]");

@@ -1,7 +1,7 @@
 import { defineTool } from "eve/tools";
 import { z } from "zod";
 
-import { shutRules } from "../lib/act";
+import { shutFor } from "../lib/act";
 import { askRules } from "../lib/ask-rules";
 import { askingFor } from "../lib/lane";
 import { askDescription, askRule, byAgent, notOn, ONLY_OVER_MCP } from "../lib/mcp";
@@ -28,8 +28,8 @@ export default defineTool({
     // A real model is asked in the production deployment alone, as the race and the chat are. A preview, whose address the same
     // sign-in may reach, spends nothing. LINES_DECISION_MODEL is for tests: a mock, or none.
     if (whyNotReal(process.env) !== null && process.env.LINES_DECISION_MODEL === undefined) return await askRule(found.job, { title, body }, { model: null, line: null });
-    // A file line the undo guard shut asks again here too, as in the Brief.
-    const shut = shutRules(await (await theStore()).list());
+    // A file line the undo guard shut asks again here too, as in the Brief. Only this rule's last filings are read for it.
+    const shut = await shutFor(found.job.id, await theStore());
     return await askRule(found.job, { title, body }, await askingFor(found.job, shut), ctx.abortSignal);
   },
 });

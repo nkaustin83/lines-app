@@ -1,7 +1,8 @@
 // The hosted workbench's rules: the admin's own repo on GitHub, through this Lines' own server. The page asks, and the server
 // checks who is signed in, gives the yes, and commits it: server/hosted.ts. The page holds no key, and no token.
 import type { LabelDoor, LabelLook, Race, RaceDoor, RaceLook, RacePlan, Refusal } from "../ruleset/race.ts";
-import { asLabels, askOf, type BarTag, DID, type Host, type OpenPull, type Place, Refused } from "../ruleset/place.ts";
+import { splitsOf } from "../ruleset/convert-lap.ts";
+import { asLabels, askOf, type BarTag, type DeployAt, DID, type Host, type OpenPull, type Place, Refused, type Went } from "../ruleset/place.ts";
 
 /** server/hosted.ts and server/sign-in.ts hold the same two. hosted-place.test.ts holds them together. */
 export const AT = { rules: "/eve/v1/lines/rules", race: "/eve/v1/lines/race", missed: "/eve/v1/lines/race/missed", running: "/eve/v1/lines/running", who: "/eve/v1/lines/who", in: "/eve/v1/lines/sign-in", another: "/eve/v1/lines/sign-in?another", create: "/eve/v1/lines/sign-in?create", google: "/eve/v1/lines/sign-in?with=google", createGoogle: "/eve/v1/lines/sign-in?with=google&create", code: "/eve/v1/lines/sign-in/code", enter: "/eve/v1/lines/sign-in/enter", link: "/eve/v1/lines/link/github", unlink: "/eve/v1/lines/unlink/github", drafts: "/eve/v1/lines/drafts", labels: "/eve/v1/lines/labels", kept: "/eve/v1/lines/kept", comments: "/eve/v1/lines/comments", agents: "/eve/v1/lines/agents", out: "/eve/v1/lines/sign-out" };
@@ -30,8 +31,9 @@ type Given = {
 };
 
 const NO_ANSWER = "This Lines did not answer. Check that you are online, and try again.";
-const LOOKS = 40;
-const EVERY_MS = 15_000;
+/** How often the deploy is looked for: every 3 seconds for two minutes, since most come in half of one, then every 15, for ten in all. */
+const SOON = { every: 3_000, until: 2 * 60_000 };
+const LATER = { every: 15_000, until: 10 * 60_000 };
 
 export type Role = "owner" | "admin" | "member" | "waiting";
 const ROLES: readonly unknown[] = ["owner", "admin", "member", "waiting"] satisfies Role[];
@@ -60,9 +62,12 @@ export function hostedPlace({ handle, name, fetch: get, go, running = null, race
   let ended = false;
   let deploy: "waits" | "live" | "slow" | null = null;
   let watched = 0;
+  // The build this page knows is running, as last heard, and each commit made here, oldest first, with the one that ran at its press.
+  let runs = running;
+  const commits: { at: string; before: string | null }[] = [];
   let heard = () => {};
 
-  const ask = async <T>(body?: unknown, path = AT.rules): Promise<T> => {
+  const ask = async <T>(body?: unknown, path = AT.rules, heads?: (h: Headers) => void): Promise<T> => {
     let res: Response;
     let b: Record<string, unknown>;
     try {
@@ -77,6 +82,7 @@ export function hostedPlace({ handle, name, fetch: get, go, running = null, race
       // Only a refusal says that nothing changed. Any other failure may have come after the write.
       throw [400, 401, 403, 409].includes(res.status) ? new Refused(why.replace(/ Nothing changed\.$/, "")) : new Error(why.replace(/\.$/, ""));
     }
+    heads?.(res.headers);
     return b as T;
   };
   const read = async (): Promise<Got> => {
@@ -89,25 +95,39 @@ export function hostedPlace({ handle, name, fetch: get, go, running = null, race
   /** Looks, for ten minutes, for the deploy of one commit. The newest press's is the one that counts. */
   const watch = async (commit: string): Promise<void> => {
     const mine = ++watched;
+    commits.push({ at: commit, before: runs });
     deploy = "waits";
     heard();
-    for (let i = 0; i < LOOKS; i++) {
-      await wait(EVERY_MS);
+    for (let waited = 0; waited < LATER.until; ) {
+      const { every } = waited < SOON.until ? SOON : LATER;
+      await wait(every);
+      waited += every;
       if (mine !== watched) return;
-      const { running } = await whoIsIn(get);
+      const now = (await whoIsIn(get)).running ?? null;
       if (mine !== watched) return;
-      if (running === commit) {
-        deploy = "live";
-        heard();
-        return;
-      }
+      const other = now !== null && now !== runs;
+      runs = now ?? runs;
+      if (now === commit) deploy = "live";
+      // Another build came up, this commit's or not: whoever waits on one may ask what it holds.
+      if (other || deploy === "live") heard();
+      if (deploy === "live") return;
     }
     deploy = "slow";
     heard();
   };
 
-  const press = async (id: string, what: keyof typeof DID, body: unknown, path = AT.rules): Promise<string> => {
-    const { at, url, via } = await ask<Saved>(body, path);
+  /** A later commit made here holds each one before it, so its build running is theirs running. */
+  const deployOf = (commit: string): DeployAt => {
+    const i = commits.findLastIndex((c) => c.at === commit);
+    if (i < 0 || runs === null) return "unknown";
+    if (commits.slice(i).some((c) => c.at === runs)) return "live";
+    return runs !== commits[i]!.before ? "moved" : deploy === "slow" ? "slow" : "waits";
+  };
+
+  const press = async (id: string, what: keyof typeof DID, body: unknown, path = AT.rules, went?: (w: Went) => void): Promise<string> => {
+    let splits: Went["splits"];
+    const { at, url, via } = await ask<Saved>(body, path, (h) => (splits = splitsOf(h.get("server-timing"))));
+    went?.({ at, url: url ?? null, via, splits });
     const link = url ? `: ${url}` : "";
     if (via === "pr") {
       const said = `Your press for ${id} is in a pull request${link} . It counts once that is merged, and not squashed.`;
@@ -126,7 +146,7 @@ export function hostedPlace({ handle, name, fetch: get, go, running = null, race
       const got = await read();
       return { files: got.files, answers: null, behind: got.behind, ...(got.pulls ? { pulls: got.pulls } : {}) };
     },
-    convert: (draft) => press(draft.rule.id, "convert", { do: "convert", rule: draft.rule, labels: asLabels(draft.labels) }),
+    convert: (draft, _at, went) => press(draft.rule.id, "convert", { do: "convert", rule: draft.rule, labels: asLabels(draft.labels) }, AT.rules, went),
     press: async (rule, what) => {
       const { kind, rule: id, ...more } = await askOf(rule, what);
       return press(id, what, { do: kind, rule: id, ...more });
@@ -180,6 +200,14 @@ export function hostedPlace({ handle, name, fetch: get, go, running = null, race
       go("/");
     },
     listen: (h) => void (heard = h),
+    deploy: deployOf,
+    landed(commit) {
+      // The rule is in the running build, though another commit's: the bar says Live with the row, and no one looks any more.
+      if (deploy !== "waits" || commits.at(-1)?.at !== commit) return;
+      watched++;
+      deploy = "live";
+      heard();
+    },
     ...(races ? { race, labels } : {}),
     // A member reads the rules as they were built, so nothing there is behind.
     ...(built ? {} : { behind: async () => (await ask<{ behind?: readonly string[] | null }>(undefined, `${AT.running}?at=${encodeURIComponent(now?.at ?? "")}`)).behind ?? null }),

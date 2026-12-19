@@ -212,6 +212,72 @@ for (const [name, open] of Object.entries(STORES)) {
     await store.put(filed[2]!);
     assert.deepEqual(shutFileLines(await store.list()), ["type"]);
   });
+
+  test(`${name}: one rule's last filings say what every ticket says of the undo guard, on each history that could tell them apart`, async () => {
+    // One letter a filing, oldest first, a minute apart: a the app's, kept; u the app's, undone; n a Flag's sure no; p a person's own, undone;
+    // x another rule's, undone; o still open; s superseded.
+    const minute = (i: number) => new Date(Date.UTC(2026, 11, 10, 0, i)).toISOString();
+    const told = (story: string, form?: "flag"): Ticket[] => [...story].map((is, i) => {
+      const [at, done] = [minute(i), is === "u" || is === "p" || is === "x"];
+      const who = is === "o" || is === "s" ? {} : { appliedBy: is === "p" ? "slack:T0MADEUP:U0MADEUP" : "lines:morning-brief", appliedAt: at };
+      return ticket({ ...(form ? { form, pick: is === "n" ? "no" : "yes" } : {}), rule: is === "x" ? "area" : "type", ...who, ...(done ? { undoneBy: "slack:T0MADEUP:U0MADEUP", undoneAt: at } : {}), state: is === "o" ? "open" : is === "s" ? "superseded" : done ? "undone" : "applied" });
+    });
+    const a = (n: number) => "a".repeat(n);
+    const stories: [string, Ticket[], string | undefined, number, boolean][] = [
+      ["none", [], undefined, 0, false],
+      ["fewer than 20, two undone", told("auaua"), undefined, 5, false],
+      ["fewer than 20, three undone", told("uauau"), undefined, 5, true],
+      ["more than 20, three undone among the last", told(`${a(15)}uuu${a(10)}`), undefined, 20, true],
+      ["three undone, the oldest the 20th from the end", told(`${a(5)}u${a(17)}uu`), undefined, 20, true],
+      ["three undone, the oldest the 21st from the end", told(`${a(5)}u${a(18)}uu`), undefined, 20, false],
+      ["three undone, all before the last 20", told(`uuu${a(20)}`), undefined, 20, false],
+      ["reopened in the middle, two undone since", told(`uuuaaauu${a(3)}`), minute(5), 5, false],
+      ["reopened in the middle, three undone since", told(`uuuaaauuu${a(3)}`), minute(5), 6, true],
+      ["reopened at the very time of an undone filing, which does not count", told("aaauuu"), minute(3), 2, false],
+      ["reopened, in another zone's words", told("aaauuu"), "2026-12-09T18:02:00-06:00", 3, true],
+      ["a reopen that is no time counts everything, as it does today", told("uuua"), "not a time", 4, true],
+      ["thirty people's taps, other rules' filings and open cards after three undos", told(`uuu${"pxos".repeat(8)}`), undefined, 3, true],
+      ["a Flag, thirty sure noes after three undone yeses", told(`uuu${"n".repeat(30)}`, "flag"), undefined, 3, true],
+      ["a Flag, noes among them, three undone, the oldest the 21st yes from the end", told(`u${"an".repeat(18)}unun`, "flag"), undefined, 20, false],
+      ["a Sort whose option is called no counts", told("uuu").map((t) => ({ ...t, pick: "no" })), undefined, 3, true],
+      ["three undone and then 20 more, all at one time: the later written are the newer", told(`uuu${a(20)}`).map((t) => ({ ...t, appliedAt: minute(0) })), undefined, 20, false],
+      ["written out of order", told(`uuu${a(20)}`).reverse(), undefined, 20, false],
+      ["times as text would misplace: 00:00Z is before 00:00.500Z", [...told("uuu").map((t) => ({ ...t, appliedAt: "2026-12-10T00:00:00Z" })), ...told(a(20)).map((t) => ({ ...t, appliedAt: "2026-12-10T00:00:00.500Z" }))], undefined, 20, false],
+    ];
+    for (const [what, tickets, since, counted, shut] of stories) {
+      const { store } = await open();
+      await store.put(...tickets);
+      const reopened: Record<string, string> = since === undefined ? {} : { type: since };
+      const some = await store.lastFilings("type", { since });
+      assert.equal(some.length, counted, what);
+      assert.deepEqual([shutFileLines(some, reopened), shutFileLines(await store.list(), reopened).filter((r) => r === "type")], shut ? [["type"], ["type"]] : [[], []], what);
+    }
+  });
+
+  test(`${name}: and on 300 made-up histories of three rules, whatever is in them`, async () => {
+    // The same histories each run, so one that fails can be found again.
+    let seed = 20261219;
+    const to = (n: number) => ((seed = (seed * 48271) % 2147483647) % n);
+    let shut = 0;
+    const { store } = await open();
+    for (let round = 0; round < 300; round += 1) {
+      const rule = `rule-${round}`;
+      const often = 2 + to(12);
+      const tickets = Array.from({ length: to(60) }, () => {
+        const at = new Date(Date.UTC(2026, 11, 10, 0, 0, to(90))).toISOString();
+        const state = (["applied", "undone", "open", "superseded"] as const)[to(often) === 0 ? 1 : to(8) === 0 ? 2 + to(2) : 0]!;
+        const flag = round % 3 === 0;
+        return ticket({ rule: to(5) === 0 ? `${rule}-other` : rule, pick: to(3) === 0 ? "no" : "yes", ...(flag ? { form: "flag" as const } : {}), state, ...(state === "applied" || state === "undone" ? { appliedBy: to(6) === 0 ? "slack:T0MADEUP:U0MADEUP" : "lines:morning-brief", appliedAt: at } : {}), ...(state === "undone" ? { undoneBy: "slack:T0MADEUP:U0MADEUP", undoneAt: at } : {}) });
+      });
+      await store.put(...tickets);
+      const reopened: Record<string, string> = to(3) === 0 ? { [rule]: new Date(Date.UTC(2026, 11, 10, 0, 0, to(90))).toISOString() } : {};
+      const [every, some] = [shutFileLines(tickets, reopened).filter((r) => r === rule), await store.lastFilings(rule, { since: reopened[rule] })];
+      assert.ok(some.length <= 20);
+      assert.deepEqual(shutFileLines(some, reopened), every, `round ${round}`);
+      shut += every.length;
+    }
+    assert.ok(shut > 60 && shut < 240, `both answers come up often: shut in ${shut} of 300`);
+  });
 }
 
 test("Postgres: making the tables twice changes nothing they hold", async () => {

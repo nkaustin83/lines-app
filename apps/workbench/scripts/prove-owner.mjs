@@ -485,13 +485,14 @@ for (const kind of KINDS) {
     });
     // 8c. The deploy that carries those accepts, as Vercel makes it. The page is not reloaded: it says Lines is updating, then that each is live.
     if (COPY_OWN(kind) === RULES_REPO) {
-      await step("Rules says Lines is updating, and after the copy's next deploy, with no reload, that each rule is live", async () => {
-        const at = (id) => row(page, id).locator("[data-rule-live]").getAttribute("data-rule-live");
-        const before = await Promise.all([FLAG, RATE].map(at));
+      await step("Each rule's lap waits at the deploy, and after the copy's next one, with no reload, says it is live", async () => {
+        // Each was converted on this page, so its lap says it, and no other line does.
+        const lap = (id) => row(page, id).locator("[data-convert-lap]");
+        const before = await Promise.all([FLAG, RATE].map((id) => lap(id).getAttribute("data-lap-at")));
         stop();
         await start(buildCopy(`accepted-${kind}`, repo()));
-        for (const id of [FLAG, RATE]) await row(page, id).locator('[data-rule-live="live"]').waitFor({ timeout: 60_000 });
-        return [before.every((b) => b === "updating"), `before: ${before.join(", ")}`];
+        for (const id of [FLAG, RATE]) await lap(id).filter({ hasText: /^Live\. Lap \d+:\d\d/ }).waitFor({ timeout: 60_000 });
+        return [before.every((b) => b === "runs"), `before: ${before.join(", ")}`];
       });
     }
     await page.clock.install();
@@ -618,7 +619,7 @@ for (const kind of KINDS) {
         await page.locator("[data-rule-draft]").getByLabel("What yes means").fill("It asks how something works.");
         await page.locator("[data-rule-draft]").getByLabel("What no means").fill("It asks nothing.");
         await button(page, "Convert").click();
-        await open(PULLED).waitFor();
+        await row(page, PULLED).locator('[data-lap-at="held"]').waitFor();
         await page.reload();
         await open(PULLED).waitFor();
         const link = await open(PULLED).getByRole("link").getAttribute("href");

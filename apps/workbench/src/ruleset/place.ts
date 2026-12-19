@@ -7,6 +7,7 @@
 import { type Ask, convert, giveYes, type Repo, type Result, saveDraft } from "@eve-lines/rules";
 import { type Rule, wordsFingerprint } from "@eve-lines/shapes";
 
+import type { ServerSplits } from "./convert-lap.ts";
 import type { Answers, Files } from "./read.ts";
 import type { LabelDoor, RaceDoor } from "./race.ts";
 import type { Change, Labels, RuleState, Where as Runs } from "./ruleset.ts";
@@ -17,11 +18,16 @@ export type Pressed = { id: string; state: RuleState; words: string | null; rule
 /** A yes that waits in a pull request: whose, what it does, and where to merge it. The server's, server/pulls.ts. */
 export type OpenPull = { readonly rule: string | null; readonly kind: string | null; readonly url: string };
 
+/** Where a yes went, on GitHub: the commit, its page, and how, with what the server measured of its own work. Only a hosted place says. */
+export type Went = { readonly at: string; readonly url: string | null; readonly via: "commit" | "pr"; readonly splits?: ServerSplits | undefined };
+/** Where one commit's deploy is. `moved` is another build than the one running at the press: maybe a later commit's, which holds it too. */
+export type DeployAt = "waits" | "live" | "moved" | "slow" | "unknown";
+
 export type Place = {
   /** `behind` is each rule the running Lines does not hold yet, where that is known: live.ts. */
   read(): Promise<{ files: Files; answers: Answers | null; behind?: readonly string[] | null | undefined; /** Lines' own pull requests still open, where a yes goes into one and GitHub said. */ pulls?: readonly OpenPull[] | undefined }>;
   /** Writes the rule and the owner's yes to it. Says what it did, once it is done. */
-  convert(draft: { rule: Rule; labels: Labels }, at: string): Promise<string>;
+  convert(draft: { rule: Rule; labels: Labels }, at: string, went?: (w: Went) => void): Promise<string>;
   /** Keeps a press on record and does it. Says what it did, once it is done. */
   press(rule: Pressed, what: Change, at: string): Promise<string>;
   /** Where a rule runs, changed. It stays accepted, and its lines stay signed. Left out where it cannot be changed. */
@@ -36,7 +42,7 @@ export type BarTag = { words: string; about: string; tone?: "good" | "caution" }
 export type Where = { says: string; press: string | null; bar?: readonly BarTag[] };
 
 /** A place that is open from the start, with no folder to pick: the hosted workbench's repo. */
-export type Host = { place: Place; line(trouble: string | null): Where; pressed(): Promise<void>; listen?(heard: () => void): void; race?: RaceDoor; labels?: LabelDoor; /** Which rules the running Lines does not hold yet, asked again: live.ts. */ behind?(): Promise<readonly string[] | null> };
+export type Host = { place: Place; line(trouble: string | null): Where; pressed(): Promise<void>; listen?(heard: () => void): void; race?: RaceDoor; labels?: LabelDoor; /** Which rules the running Lines does not hold yet, asked again: live.ts. */ behind?(): Promise<readonly string[] | null>; /** Where the deploy of one commit is, as last looked. A host that says has a fourth sector. */ deploy?(commit: string): DeployAt; /** The newest commit's rule is in the running build, so nothing is waited for any more. */ landed?(commit: string): void };
 
 /** A press that was refused for a reason, in words fit to show as they are. Nothing changed. */
 export class Refused extends Error {

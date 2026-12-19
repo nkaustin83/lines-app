@@ -8,12 +8,13 @@ import type { ReadRule } from "../rules/read-rules.ts";
 import type { FolderDoor } from "./browser-folder.ts";
 import { changer } from "./change.ts";
 import { converter, needsOf } from "./convert.ts";
+import type { Teller } from "./convert-lap.ts";
 import { formOf, keptDrafts, labelsOf } from "./drafts.ts";
 import type { Dir } from "./folder.ts";
 import { leftIn } from "./left.ts";
 import { liveWatch, raceWaitsUntil } from "./live.ts";
 import { moveOldDrafts } from "./move-drafts.ts";
-import { asLabels, type Host, type OpenPull, type Place } from "./place.ts";
+import { asLabels, type Host, type OpenPull, type Place, type Went } from "./place.ts";
 import type { RaceDoor } from "./race.ts";
 import type { Inbox, Outbox } from "../hosted/hosted-place.ts";
 import { type Read, readRuleset, rulesOf } from "./read.ts";
@@ -32,6 +33,13 @@ export type RulesDoor = RulesetDoor & { rulesNow(): RulesNow; refresh(): Promise
 // One he converted, whose folder is gone, is in no rule file: it shows only once the folder is open.
 const AS_BUILT = "These are your rules as this page was started, and one you converted may not be here.";
 
+/** Why Convert stopped before it wrote anything: the read it starts with failed. A refusal is in its own words, such as a sign-in that ended. */
+const notRead = (e: unknown, hosted: boolean): string => {
+  if (e instanceof Refused) return `${e.message} Nothing changed.`;
+  const what = !hosted ? "Your Lines folder could not be read just now." : e instanceof Error && e.message.startsWith("This Lines did not answer") ? "This Lines did not answer just now." : "GitHub could not be read just now.";
+  return `${what} Nothing changed. Press Convert again.`;
+};
+
 export function rulesDoor({ built, me, owner, owners, store, drafter, folder, placeOf, host, reopens = false, inbox, outbox, wait }: Given): RulesDoor {
   const key = (what: string) => `wx.lines.${what}.${me.id}`;
   const drafts = keptDrafts(store, key("ruleset-drafts"), drafter);
@@ -48,6 +56,8 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
   // The folder picked before, waiting on a press to be read again.
   let waiting: Dir | null = null;
   let trouble: string | null = null;
+  /** Why the last read failed, or null when it did not. */
+  let unread: unknown = null;
   const ears = new Set<() => void>();
 
   const folderNow = (): Ruleset["folder"] => {
@@ -86,6 +96,42 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
   const changed = () => {
     now = build();
     for (const e of ears) e();
+    follow();
+  };
+  // Each Convert whose lap is still on its way to the flag: one for each rule, the newest. Where a commit goes to a deploy, its row's
+  // "is live" is the one truth: the running build holds the rule. So the lap ends on that, and on the deploy's own watch with it.
+  const laps = new Map<string, { went: Went; lap: Teller; /** GitHub has listed its pull request. */ seen: boolean; /** The branch held it accepted before this one. */ was: boolean }>();
+  /** Another press on a rule: its row says what that one did, and a lap of it is over. */
+  const letGo = (id: string) => {
+    const l = laps.get(id);
+    laps.delete(id);
+    l?.lap.over();
+  };
+  const inForce = (id: string) => inRules().some((i) => i.rule.id === id && i.state !== "draft" && i.state !== "gone");
+  /** Another build came up, so what it holds is asked at once, and not at the row's next turn. Only then: never from the answer itself. */
+  const cameUp = () => {
+    changed();
+    if ([...laps].some(([id, l]) => l.went.via === "commit" && live.of(id)?.at === "updating" && host?.deploy?.(l.went.at) !== "waits")) void live.look();
+  };
+  const follow = () => {
+    for (const [id, l] of [...laps]) {
+      if (l.went.via === "pr") {
+        // Merged, or closed: GitHub lists it no more, or the branch holds the rule accepted. Then the row's own words take over.
+        const listed = pulls.some((p) => p.url === l.went.url);
+        if ((l.seen && !listed) || (!l.was && inForce(id))) letGo(id);
+        else l.seen ||= listed;
+        continue;
+      }
+      const [row, deploy] = [live.of(id)?.at, host?.deploy?.(l.went.at) ?? "unknown"];
+      const there = row ? row === "live" && deploy !== "waits" : deploy === "live";
+      if (!there && !(row ? row === "slow" : deploy === "slow")) continue;
+      laps.delete(id);
+      if (!there) l.lap.stop("Not live yet. Look on Vercel.");
+      else {
+        l.lap.end();
+        host?.landed?.(l.went.at);
+      }
+    }
   };
   drafts.listen(changed);
   inbox?.listen(changed);
@@ -132,7 +178,9 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
       live.read(behind, yesAt, from.waits?.() ?? false);
       dropMerged();
       trouble = null;
+      unread = null;
     } catch (e) {
+      unread = e ?? new Error();
       trouble = host ? `${e instanceof Error && e.message ? e.message : "Your rules could not be read."} These are your rules as last read.` : `Your Lines folder could not be read, so these are your rules as last read${e instanceof Error && e.message ? `: ${e.message}` : "."}`;
     }
     reads--;
@@ -177,7 +225,7 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
   // A folder granted before, still granted, is read with no press.
   void (async () => {
     if (host) {
-      host.listen?.(changed);
+      host.listen?.(cameUp);
       return refresh();
     }
     const before = await folder?.kept();
@@ -195,6 +243,8 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
     owner,
     async holds(rule) {
       await refresh();
+      // The rules as last read may not have one that is there now, so Convert would replace it and not ask first. So it stops here.
+      if (unread !== null) throw new Refused(notRead(unread, host !== undefined));
       const r = read.rules.find((x) => x.folder === rule.id);
       if (!r) return null;
       if (!("rule" in r)) return `${r.file}: ${r.problem}`;
@@ -203,11 +253,29 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
       const free = !ruling?.accepted && (ruling?.takenBack || words(r.rule) === words(rule));
       return free ? null : JSON.stringify(r.rule);
     },
-    async write(draft, at) {
+    async write(draft, at, lap) {
       if (!place) throw new Error("your Lines folder is not open");
-      const says = await place.convert(draft, at);
-      live.pressed(draft.rule.id);
+      const { id } = draft.rule;
+      let went: Went | null = null;
+      lap.start(2);
+      const says = await place.convert(draft, at, (w) => (went = w));
+      lap.end({ splits: (went as Went | null)?.splits });
+      live.pressed(id);
+      laps.delete(id);
+      lap.start(3);
       await refresh();
+      // The yes is saved all the same, and where is in what the press says. So it never reads as nothing done, and is not pressed again.
+      if (unread !== null) lap.stop(`${says} Your rules could not be read back just now, so it may not show here yet. There is nothing to press again.`);
+      else {
+        lap.end();
+        const to = went as Went | null;
+        if (to && host?.deploy) {
+          if (to.via === "pr") lap.hold(4, to.url);
+          else lap.start(4, { url: to.url });
+          laps.set(id, { went: to, lap, seen: false, was: inForce(id) });
+          follow();
+        }
+      }
       return says;
     },
     now: () => localTime(),
@@ -224,6 +292,7 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
         try {
           const says = await place.press({ id, state, words: read.rulings[id]?.words ?? null, rule }, what, at);
           live.pressed(id);
+          letGo(id);
           return says;
         } finally {
           await refresh();
@@ -264,7 +333,10 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
       return (host.race as RaceDoor).run(want, how);
     }, sign: async (...a) => {
       const got = await (host.race as RaceDoor).sign(...a);
-      if (got.outcome === "done") live.pressed(a[0].rule);
+      if (got.outcome === "done") {
+        live.pressed(a[0].rule);
+        letGo(a[0].rule);
+      }
       void refresh();
       return got;
     } } : undefined,
@@ -291,6 +363,7 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
             try {
               const says = await place.where(i.rule.id, to);
               live.pressed(i.rule.id);
+              letGo(i.rule.id);
               return { outcome: "done" as const, says };
             } catch (e) {
               return { outcome: "refused" as const, why: e instanceof Refused ? `${e.message.replace(/ Nothing changed\.$/, "")} Nothing changed.` : `It could not be written${e instanceof Error && e.message ? `: ${e.message}` : ""}. Look in Rules before you press again.` };
@@ -316,13 +389,14 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
       store.setItem(key("ruleset-lists"), JSON.stringify({ ...all, [list]: [...new Set([...all[list], slug])] }));
       changed();
     },
-    async convert(k) {
+    lap: { sectors: host?.deploy ? 4 : 3, key: key(`convert-laps.${host ? "repo" : "folder"}`) },
+    async convert(k, on) {
       const sent = sentOf(k);
-      if (sent) return door.convert(takeIn(sent));
+      if (sent) return door.convert(takeIn(sent), on);
       const d: { rule: Rule; labels: Labels } | undefined = drafts.list().find((x) => x.key === k) ?? inRules().find((x) => x.key === k);
       if (!d) return { outcome: "refused", why: "That draft is gone. Nothing changed." };
       if (!place && !(await openFolder())) return { outcome: "refused", why: trouble ?? "Convert writes to your Lines folder, and it is not open. Press Convert again to pick it, the one with rules in it. Nothing changed." };
-      const got = await convert({ rule: d.rule, labels: d.labels }, me);
+      const got = await convert({ rule: d.rule, labels: d.labels }, me, on);
       if (got.outcome === "done") {
         if (place?.waits?.()) keepPulled([...pulled(), k]);
         else drafts.remove(k);

@@ -16,6 +16,7 @@ import { hostedRoutes } from "../server/hosted.ts";
 import { poolOver, TOKEN } from "../server/made-up-auth.mjs";
 import type { PeoplePool } from "../server/people.ts";
 import type { Auth } from "../server/sign-in.ts";
+import { lineOf, TRACKS } from "../src/ruleset/lap-tracks.ts";
 import { yesesFor } from "../src/ruleset/made-up-folder.ts";
 import { withPulls, type WithPulls } from "../test/stand-in-pulls.ts";
 import { build } from "./build.ts";
@@ -68,9 +69,25 @@ let gone: number[] = [];
 /** How a yes goes into the repo, and its pull requests where it goes by one. */
 let via: "commit" | "pr" = "commit";
 let pulls: WithPulls;
+/** The rules' two routes, each held until a check lets its answer go, so a check says when a step answers. */
+const holds: Partial<Record<"GET" | "POST", Promise<void>>> = {};
+const holdOn = (method: "GET" | "POST"): (() => void) => {
+  let go = () => {};
+  const until = new Promise<void>((r) => (go = r));
+  holds[method] = until;
+  return () => {
+    if (holds[method] === until) delete holds[method];
+    go();
+  };
+};
+/** GitHub takes no commit: what it answers when the App may not write to the repo. */
+let noWrites = false;
 /** Held, so a race stays on the page for as long as a check looks at it. */
 let held: Promise<void> | null = null;
+/** The commit the running build was made from, as Vercel says it. */
+let builtFrom = "before-any-press";
 const deploy = async () => {
+  builtFrom = (await githubRepo({ token: TOKEN, owner, repo: "lines", branch: "main", send: gitHub.send }).read()).at;
   const on = (await readRuleset(gitHub.files())).rules.filter((r: RuleState) => r.state !== "draft" && !r.off);
   running = { ruleFiles: on.map((r) => r.rule), briefRules: on.filter((r) => r.inBrief).map((r) => r.id), briefLines: { lines: on.flatMap((r) => r.lines) } };
 };
@@ -95,12 +112,13 @@ test.beforeAll(async () => {
     ask: answers,
     ...(running ? { running: () => running } : {}),
   });
-  const rules = { giveYes, convert, saveDraft, buildHolds, githubRepo: (at: Parameters<typeof githubRepo>[0]) => githubRepo({ ...at, send: pulls.send }) };
+  const rules = { giveYes, convert, saveDraft, buildHolds, githubRepo: (at: Parameters<typeof githubRepo>[0]) => githubRepo({ ...at, send: async (i, init) => (noWrites && new Request(i, init).method !== "GET" ? Response.json({ message: "Resource not accessible by integration" }, { status: 403 }) : pulls.send(i, init)) }) };
   const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".ico": "image/x-icon" };
   server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", address);
     if (url.pathname.startsWith("/eve/")) {
-      const env = { BETTER_AUTH_URL: address, LINES_ADMINS: `${owner},made-up-admin`, LINES_RULES_REPO: `${owner}/lines`, LINES_RULES_BRANCH: "main", LINES_RULES_VIA: via, LINES_CASES_REPO: REPO };
+      const env = { BETTER_AUTH_URL: address, LINES_ADMINS: `${owner},made-up-admin`, LINES_RULES_REPO: `${owner}/lines`, LINES_RULES_BRANCH: "main", LINES_RULES_VIA: via, LINES_CASES_REPO: REPO, VERCEL_GIT_COMMIT_SHA: builtFrom };
+      if (url.pathname.endsWith("/lines/rules")) await holds[req.method as "GET" | "POST"];
       // Made again for each ask, as a new deploy is a new server.
       const route = hostedRoutes(rules as never, { env, auth: () => auth, send: pulls.send, pool: () => poolOver(db) as PeoplePool, race: kit() as never }).find((r) => r.path === url.pathname && r.method === req.method);
       if (!route) return void res.writeHead(404, { "content-type": "application/json" }).end("{}");
@@ -147,7 +165,8 @@ const yes = async (panel: Locator) => {
 test.beforeEach(async () => {
   signedInAs = owner;
   running = null;
-  [gone, via, held] = [[], "commit", null];
+  [gone, via, held, builtFrom, noWrites] = [[], "commit", null, "before-any-press", false];
+  for (const m of ["GET", "POST"] as const) delete holds[m];
   await db.query("delete from lines_races");
   const files: Record<string, string> = { "config/owner.json": text("config/owner.json") };
   for (const f of ["lists", "brief", "order"]) files[`rules/${f}.json`] = text(`rules/${f}.json`);
@@ -166,6 +185,10 @@ test.beforeEach(async () => {
 const row = (page: Page, id: string) => page.locator(`[data-rule-row="${id}"]`);
 const button = (of: Page | Locator, name: string | RegExp) => of.getByRole("button", { name, exact: true });
 const live = (page: Page, id: string) => row(page, id).locator("[data-rule-live]");
+/** The lap of a Convert, on its rule's row. */
+const lapOf = (page: Page, id: string) => row(page, id).locator(`[data-convert-lap="${id}"]`);
+const lapSays = (page: Page, id: string) => lapOf(page, id).locator("[data-lap-words]");
+const LIVE_ASK_LATER = /^Live\. Lap 0:\d\d(\.\d)?\. Your coding agent can ask it once you sign its lines\.$/;
 const inRules = async (page: Page) => {
   await page.goto(`${address}/admin.html?layout=canvas`);
   await expect(page.locator("[data-rules-bar]")).toBeVisible();
@@ -199,11 +222,10 @@ test("a Flag, in one sitting: accepted, raced on type's cases once Lines holds i
   await expect(row(page, "is-bug").locator("[data-row-answers] > div")).toHaveText([/^yes: Something is broken/, /^no: Nothing is broken/]);
   await looksAt(page, "5-draft-row", row(page, "is-bug"));
   await button(row(page, "is-bug"), "Convert").click();
-  await expect(live(page, "is-bug")).toHaveText("Lines is updating with this change. You can keep working.");
-  // What it did is said on that row, in view, and not above the list.
-  await expect(row(page, "is-bug").locator("[data-said]")).toContainText("is-bug is in Rules, accepted, and saved in");
-  await expect(row(page, "is-bug").locator("[data-said]")).toBeInViewport();
-  await expect(page.locator("[data-said]")).toHaveCount(1);
+  // What it did is said on that row, in view, and nowhere else, by the lap alone.
+  await expect(lapSays(page, "is-bug")).toHaveText("Deploy. The rule is in Rules, and Vercel is building it. You can keep working. The commit");
+  await expect(lapSays(page, "is-bug")).toBeInViewport();
+  await expect(page.locator("[data-said], [data-rule-live]")).toHaveCount(0);
   await looksAt(page, "6-updating", row(page, "is-bug"));
 
   // The cost never waits. The race does, and says why.
@@ -220,7 +242,7 @@ test("a Flag, in one sitting: accepted, raced on type's cases once Lines holds i
   await expect(button(panel, "Race")).toBeDisabled();
   await looksAt(page, "8-cost-and-held-start", panel);
   await deploy();
-  await expect(live(page, "is-bug")).toHaveText("is-bug is live. Your coding agent can ask it once you sign its lines.", { timeout: 15_000 });
+  await expect(lapSays(page, "is-bug")).toHaveText(LIVE_ASK_LATER, { timeout: 15_000 });
   await expect(panel.locator("[data-race-waits]")).toHaveCount(0);
   await looksAt(page, "9-cost-ready", panel);
   await button(panel, "Race").click();
@@ -258,6 +280,8 @@ test("a Flag, in one sitting: accepted, raced on type's cases once Lines holds i
   await expect(page.getByRole("status").filter({ hasText: "is-bug's lines are signed" })).toBeVisible();
   await expect(row(page, "is-bug")).toContainText("Signed");
   await expect(row(page, "is-bug").locator("[data-one-sided]")).toHaveText("Only its yes side is signed, so when it would say no, it says a person decides.");
+  // The lap was the Convert's. Signing says its own.
+  await expect(lapOf(page, "is-bug")).toHaveCount(0);
   await expect(live(page, "is-bug")).toContainText("Lines is updating");
   await deploy();
   await expect(live(page, "is-bug")).toHaveText("is-bug is live. Your coding agent can ask it now.", { timeout: 15_000 });
@@ -281,7 +305,7 @@ test("a Rate: raced on priority's cases, only the exact level right, its misses 
   await expect(row(page, "urgency").locator("[data-rule-type]")).toHaveText("Rate");
   await button(row(page, "urgency"), "Convert").click();
   await expect(row(page, "urgency")).toContainText("Accepted");
-  // Where a server cannot say what it runs, nothing is said and nothing waits.
+  // Where a server cannot say what its build holds, the row says nothing of it, and nothing waits.
   await expect(live(page, "urgency")).toHaveCount(0);
   const panel = await costOn(page, "urgency", "priority", N);
   await expect(panel).toContainText("p2 376, p1 187, p0 187, lowest first");
@@ -386,7 +410,7 @@ test("a race waits for another rule's change too, and says whose; and beside Con
 
   // The second rule is accepted, and the first one's next race waits for that update, by name.
   await button(row(page, "urgency"), "Convert").click();
-  await expect(live(page, "urgency")).toContainText("Lines is updating");
+  await expect(lapSays(page, "urgency")).toContainText("Deploy.");
   await button(panel, "Race again").click();
   await panel.getByRole("combobox", { name: "Cases", exact: true }).selectOption("race:type");
   await panel.getByRole("checkbox", { name: new RegExp(MODEL) }).check();
@@ -408,10 +432,11 @@ test("by pull request: the row says one is open, with its link, after a reload t
   await button(row(page, "is-bug"), "Convert").click();
   const open = row(page, "is-bug").locator("[data-pull-open]");
   const url = `https://github.com/${owner}/lines/pull/1`;
+  await expect(lapSays(page, "is-bug")).toContainText("Waits for your merge.");
+  await expect(open, "said once").toHaveCount(0);
+  await page.reload();
   await expect(open).toHaveText(`Its accept waits in a pull request. Merge it on GitHub with a merge commit, not squashed, and it counts: ${url}`);
   await expect(open.getByRole("link")).toHaveAttribute("href", url);
-  await page.reload();
-  await expect(open).toBeVisible();
   await expect(row(page, "is-bug")).toContainText("Draft");
   await expect(button(row(page, "is-bug"), "Convert")).toBeDisabled();
   await looksAt(page, "19-pull-open", row(page, "is-bug"));
@@ -447,4 +472,312 @@ test("by pull request: the row says one is open, with its link, after a reload t
   await expect(open).toHaveCount(0);
   await deploy();
   await expect(live(page, "is-bug")).toHaveText("is-bug is live. Your coding agent can ask it now.", { timeout: 15_000 });
+});
+
+// Convert as a lap, by Nate's words of Dec 18 and planning's order of that day. Each step answers only when the check lets it.
+
+/** Where the car is on the way round, from 0 to 1. */
+const car = async (lap: Locator) => Number(await lap.locator("[data-lap-car]").getAttribute("data-at"));
+const sector = (lap: Locator, n: number) => lap.locator(`[data-lap-sector="${n}"]`);
+const split = (lap: Locator, n: number) => sector(lap, n).locator("[data-lap-split]");
+/** While a step has not answered: the car moves, and is not past that step's gate, and the sector is drawn, and is not solid. */
+const runsShortOf = async (lap: Locator, n: number, of = 4) => {
+  await expect(sector(lap, n)).toHaveAttribute("data-lap-sector-at", "runs");
+  const before = await car(lap);
+  const seen = new Set<number>();
+  for (let i = 0; i < 12; i++) {
+    await lap.page().waitForTimeout(120);
+    const now = await car(lap);
+    seen.add(now);
+    expect(now).toBeGreaterThanOrEqual((n - 1) / of);
+    expect(now).toBeLessThan(n / of);
+  }
+  expect([...seen].at(-1), `it moves in sector ${n}`).toBeGreaterThan(before);
+  expect(seen.size, "twice a second, and not at every frame").toBeLessThanOrEqual(5);
+  const [solid, dithered] = (await sector(lap, n).locator("[data-lap-cells]").getAttribute("data-lap-cells"))!.split(" ").map(Number);
+  expect([solid, dithered! > 0 && dithered! < 16]).toEqual([0, true]);
+  // Drawn as it is meant to be: the cells have their height, and the clock is at the map's top left and not on the board.
+  const drawn = await lap.evaluate((el) => {
+    const box = (s: string) => el.querySelector(s)!.getBoundingClientRect();
+    const [map, clock, cells] = [box("[data-lap-circuit]"), box("[data-lap-clock]"), box("[data-lap-cells]")];
+    return { cells: cells.height, down: clock.top - map.top, right: clock.left - map.left, bottom: clock.bottom < map.top + map.height / 3 };
+  });
+  expect(drawn).toEqual({ cells: 14, down: 6, right: 8, bottom: true });
+  await expect(lap.locator(`[data-lap-sector-line="${n}"]`)).toHaveAttribute("stroke", /^url\(#.*-dither\)$/);
+};
+
+test("Convert is a lap: the car crosses a gate only when that step answers, the splits are real, and at the flag it folds to one line", async ({ page }) => {
+  test.setTimeout(120_000);
+  await deploy();
+  await inRules(page);
+  const lap = lapOf(page, "is-bug");
+  let read = holdOn("GET");
+  await button(row(page, "is-bug"), "Convert").click();
+  await expect(lapSays(page, "is-bug")).toHaveText(/^(Still: )?Read your rules\. $/);
+  await runsShortOf(lap, 1);
+  await looksAt(page, "30-lap-s1", row(page, "is-bug"), { moving: true });
+
+  const commit = holdOn("POST");
+  read();
+  await expect(sector(lap, 1)).toHaveAttribute("data-lap-sector-at", "done");
+  await expect(sector(lap, 1).locator("[data-lap-cells]")).toHaveAttribute("data-lap-cells", "16 0");
+  await runsShortOf(lap, 2);
+  await expect(lap.locator("[data-lap-parts]"), "the server's own times are not shown before they are real").toHaveCount(0);
+  await looksAt(page, "31-lap-s2", row(page, "is-bug"), { moving: true });
+
+  read = holdOn("GET");
+  commit();
+  await expect(sector(lap, 2)).toHaveAttribute("data-lap-sector-at", "done");
+  await expect(lap.locator("[data-lap-parts]")).toHaveText(/^Read \d:\d\d\.\d · Accept \d:\d\d\.\d · Commit \d:\d\d\.\d$/);
+  await runsShortOf(lap, 3);
+  await looksAt(page, "32-lap-s3", row(page, "is-bug"), { moving: true });
+
+  // In Rules, and the lap goes on there: on the rule's own row, in view, with what it says in focus.
+  read();
+  await expect(row(page, "is-bug")).toContainText("Accepted");
+  await expect(lapSays(page, "is-bug")).toBeFocused();
+  await runsShortOf(lap, 4);
+  await expect(lapSays(page, "is-bug").getByRole("link", { name: "The commit" })).toHaveAttribute("href", new RegExp(`^https://github\\.com/${owner}/lines/commit/`));
+  await expect(page.locator("[data-rule-live], [data-said]"), "one thing says it").toHaveCount(0);
+  await expect(page.locator("[data-rules-bar]")).toContainText("Deploying");
+  await looksAt(page, "33-lap-s4", row(page, "is-bug"), { moving: true });
+
+  await deploy();
+  await expect(lapSays(page, "is-bug")).toHaveText(LIVE_ASK_LATER, { timeout: 15_000 });
+  await expect(page.locator("[data-rules-bar]")).toContainText("Live");
+  await expect(lap.locator("[data-lap-circuit], [data-lap-board], [data-lap-clock]")).toHaveCount(0);
+  await looksAt(page, "34-lap-folded", row(page, "is-bug"));
+  await lap.locator("[data-lap-fold]").click();
+  for (const n of [1, 2, 3, 4]) await expect(split(lap, n)).toHaveText(/^\d:\d\d\.\d$/);
+  await looksAt(page, "35-lap-opened", row(page, "is-bug"));
+  // Of a lap, its splits alone are kept, and the lap itself goes with the page.
+  const kept = await page.evaluate(() => Object.entries(localStorage).filter(([k]) => /convert-laps\.repo\.[^.]+$/.test(k) || /convert-laps\.repo$/.test(k)).map(([, v]) => JSON.parse(v)));
+  expect(kept).toEqual([[[expect.any(Number), expect.any(Number), expect.any(Number), expect.any(Number)]]]);
+  await page.reload();
+  await expect(row(page, "is-bug")).toContainText("Accepted");
+  await expect(page.locator("[data-convert-lap]")).toHaveCount(0);
+});
+
+test("a Convert GitHub refuses stops the car in its sector, with the reason, and the next press starts a new lap", async ({ page }) => {
+  await deploy();
+  await inRules(page);
+  noWrites = true;
+  await button(row(page, "is-bug"), "Convert").click();
+  const lap = lapOf(page, "is-bug");
+  await expect(lap).toHaveAttribute("data-lap-at", "stopped");
+  await expect(lapSays(page, "is-bug")).toContainText(/^Stopped in sector 2\. /);
+  await expect(split(lap, 2)).toHaveText("STOP");
+  await expect(lap.locator("[data-lap-car]")).toHaveAttribute("opacity", "0.4");
+  const at = await car(lap);
+  expect(at).toBeGreaterThanOrEqual(0.25);
+  expect(at).toBeLessThan(0.5);
+  await page.waitForTimeout(1100);
+  expect(await car(lap), "it stands still").toBe(at);
+  await expect(row(page, "is-bug")).toContainText("Draft");
+  await looksAt(page, "36-lap-stopped", row(page, "is-bug"), { moving: true });
+  noWrites = false;
+  await button(row(page, "is-bug"), "Convert").click();
+  await expect(row(page, "is-bug")).toContainText("Accepted");
+  await expect(lap).toHaveAttribute("data-lap-at", "runs");
+});
+
+test("rules that cannot be read stop it in the first sector, and nothing is written", async ({ page }) => {
+  await deploy();
+  await inRules(page);
+  await page.route("**/eve/v1/lines/rules", (r) => (r.request().method() === "GET" ? r.fulfill({ status: 502, json: { why: "GitHub answered 502." } }) : r.continue()));
+  await button(row(page, "is-bug"), "Convert").click();
+  await expect(lapSays(page, "is-bug")).toHaveText("Stopped in sector 1. GitHub could not be read just now. Nothing changed. Press Convert again.");
+  expect(gitHub.messages()).toHaveLength(1);
+});
+
+test("by pull request the lap is held at the fourth sector with the link, its clock too, and goes once it is merged", async ({ page }) => {
+  via = "pr";
+  await deploy();
+  await inRules(page);
+  await button(row(page, "is-bug"), "Convert").click();
+  const lap = lapOf(page, "is-bug");
+  await expect(lap).toHaveAttribute("data-lap-at", "held");
+  await expect(lapSays(page, "is-bug")).toHaveText("Waits for your merge. Merge it on GitHub with a merge commit, not squashed, and it counts. The pull request");
+  await expect(lapSays(page, "is-bug").getByRole("link")).toHaveAttribute("href", `https://github.com/${owner}/lines/pull/1`);
+  await expect(split(lap, 4)).toHaveText("MERGE");
+  const clock = await lap.locator("[data-lap-clock]").textContent();
+  await page.waitForTimeout(1100);
+  expect(await lap.locator("[data-lap-clock]").textContent()).toBe(clock);
+  expect(await car(lap)).toBe(0.75);
+  await looksAt(page, "37-lap-held", row(page, "is-bug"), { moving: true });
+  await pulls.merge(1);
+  await page.evaluate(() => dispatchEvent(new Event("focus")));
+  await expect(lap).toHaveCount(0);
+  await expect(live(page, "is-bug")).toContainText("Lines is updating");
+});
+
+test("asked for less motion, nothing flashes and the car waits at the last gate crossed, and the words, the cells and the clock still change", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await deploy();
+  await inRules(page);
+  const read = holdOn("GET");
+  await button(row(page, "is-bug"), "Convert").click();
+  const lap = lapOf(page, "is-bug");
+  const clock = lap.locator("[data-lap-clock]");
+  await expect(clock).toHaveText(/^0:0[2-9]\./);
+  expect(Number((await sector(lap, 1).locator("[data-lap-cells]").getAttribute("data-lap-cells"))!.split(" ")[1])).toBeGreaterThan(5);
+  expect(await car(lap)).toBe(0);
+  const commit = holdOn("POST");
+  read();
+  await expect(lapSays(page, "is-bug")).toContainText("Accept and commit.");
+  await page.waitForTimeout(1200);
+  expect(await car(lap)).toBe(0.25);
+  await looksAt(page, "38-lap-less-motion", row(page, "is-bug"));
+  // The pictures leave motion on again.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  commit();
+  await expect(lapSays(page, "is-bug")).toContainText("Deploy.");
+  expect(await car(lap)).toBe(0.75);
+  expect(await lap.getAttribute("class")).not.toContain("lines-flash");
+});
+
+test("from the form, the lap starts under it, and goes on in Rules on the rule's own row", async ({ page }) => {
+  await deploy();
+  await inRules(page);
+  await button(row(page, "urgency"), "Keep writing").click();
+  const commit = holdOn("POST");
+  await button(page, "Convert").click();
+  const form = page.locator("[data-write]");
+  await expect(form.locator('[data-convert-lap="urgency"]')).toBeInViewport();
+  await runsShortOf(form.locator("[data-convert-lap]"), 2);
+  await looksAt(page, "39-lap-in-the-form", form.locator("[data-convert-lap]"), { moving: true });
+  commit();
+  await expect(form).toHaveCount(0);
+  await expect(lapSays(page, "urgency")).toContainText("Deploy.");
+  await expect(lapOf(page, "urgency")).toBeInViewport();
+  await expect(page.locator("[data-convert-lap]")).toHaveCount(1);
+});
+
+test("each Convert is driven on the next track, and the flag says its name, by pointer, by keyboard, and to a screen reader", async ({ page }) => {
+  await deploy();
+  await inRules(page);
+  noWrites = true;
+  const lap = lapOf(page, "is-bug");
+  const names: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    // The third is after a reload: whose turn it is, is kept.
+    if (i === 2) await page.reload();
+    await button(row(page, "is-bug"), "Convert").click();
+    await expect(lap).toHaveAttribute("data-lap-at", "stopped");
+    names.push((await lap.locator("[data-lap-circuit]").getAttribute("data-lap-circuit"))!);
+    await expect(button(row(page, "is-bug"), "Convert")).toBeEnabled();
+  }
+  expect(names).toEqual(TRACKS.slice(0, 3).map((t) => t.name));
+  const { name, place } = TRACKS[2]!;
+  const flag = lap.getByRole("button", { name: `${name}, ${place}`, exact: true });
+  const popup = lap.locator("[data-lap-track-name]");
+  await expect(popup).toHaveCount(0);
+  await flag.hover();
+  await expect(popup).toHaveText(`${name}, ${place}`);
+  await page.mouse.move(0, 0);
+  await expect(popup).toHaveCount(0);
+  await button(row(page, "is-bug"), "Convert").focus();
+  for (let i = 0; i < 12 && !(await flag.evaluate((el) => (el.getRootNode() as ShadowRoot).activeElement === el)); i++) await page.keyboard.press("Shift+Tab");
+  await expect(flag).toBeFocused();
+  await expect(popup).toHaveText(`${name}, ${place}`);
+  await looksAt(page, "42-flag-popup", row(page, "is-bug"), { moving: true });
+  await page.keyboard.press("Escape");
+  await expect(popup).toHaveCount(0);
+  await expect(lap, "and Escape closed nothing else").toBeVisible();
+  // No word on the page is another's mark.
+  expect(await page.locator("[data-ruleset]").innerText()).not.toMatch(/\bF1\b|Formula/);
+});
+
+test("the board is inverted once as a sector closes, and the drawing stops while the page is hidden", async ({ page }) => {
+  await deploy();
+  await inRules(page);
+  const read = holdOn("GET");
+  await button(row(page, "is-bug"), "Convert").click();
+  const lap = lapOf(page, "is-bug");
+  await expect(sector(lap, 1)).toHaveAttribute("data-lap-sector-at", "runs");
+  await lap.evaluate((el) => {
+    (window as any).flashes = 0;
+    el.addEventListener("animationstart", (e) => void ((e as AnimationEvent).animationName.startsWith("lines-flash") && (window as any).flashes++));
+  });
+  const clock = lap.locator("[data-lap-clock]");
+  const hide = (on: boolean) =>
+    page.evaluate((h) => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => h });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, on);
+  await hide(true);
+  const was = await clock.textContent();
+  await page.waitForTimeout(1300);
+  expect(await clock.textContent()).toBe(was);
+  await hide(false);
+  await expect(clock).not.toHaveText(was!);
+  const commit = holdOn("POST");
+  read();
+  await expect(sector(lap, 2)).toHaveAttribute("data-lap-sector-at", "runs");
+  await expect.poll(() => page.evaluate(() => (window as any).flashes)).toBe(1);
+  await page.waitForTimeout(700);
+  expect(await page.evaluate(() => (window as any).flashes), "once").toBe(1);
+  commit();
+});
+
+test("every track draws whole: its sectors, its gates, its names and its flag", async ({ page }) => {
+  test.setTimeout(240_000);
+  await deploy();
+  await inRules(page);
+  noWrites = true;
+  const lap = lapOf(page, "is-bug");
+  for (const [i, track] of TRACKS.entries()) {
+    await button(row(page, "is-bug"), "Convert").click();
+    await expect(lap.locator("[data-lap-circuit]")).toHaveAttribute("data-lap-circuit", track.name);
+    await expect(lap).toHaveAttribute("data-lap-at", "stopped");
+    await expect(button(row(page, "is-bug"), "Convert")).toBeEnabled();
+    // The line this page measures by is the browser's own, and no part of the track is past its box.
+    const { length, out } = await lap.evaluate((el) => {
+      const svg = el.querySelector("svg")!;
+      const box = svg.getBoundingClientRect();
+      return {
+        length: svg.querySelector<SVGPathElement>("path[stroke-width='3']")!.getTotalLength(),
+        out: [...svg.querySelectorAll("text, circle, [data-lap-flag] line, [data-lap-flag] rect:nth-of-type(2)")].filter((e) => {
+          const r = e.getBoundingClientRect();
+          return r.left < box.left - 1 || r.right > box.right + 1 || r.top < box.top - 1 || r.bottom > box.bottom + 1;
+        }).map((e) => e.outerHTML.slice(0, 80)),
+      };
+    });
+    expect(Math.abs(length - lineOf(track.path).length), track.name).toBeLessThan(0.5);
+    expect(out, `${track.name}: nothing past the map`).toEqual([]);
+    // As drawn, wide and on a phone: no sector's name is on another, or on the clock, and each has an edge in the panel's own color.
+    const names = () =>
+      lap.evaluate((el) => {
+        const boxes = [...el.querySelectorAll("[data-lap-name]")].map((e) => [e.textContent!, e.getBoundingClientRect()] as const);
+        const words = document.createRange();
+        words.selectNodeContents(el.querySelector("[data-lap-clock]")!);
+        boxes.push(["the clock", words.getBoundingClientRect()]);
+        const on = boxes.flatMap(([a, r], i) => boxes.slice(i + 1).flatMap(([b, s]) => (r.left < s.right && s.left < r.right && r.top < s.bottom && s.top < r.bottom ? [`${a} on ${b}`] : [])));
+        const panel = getComputedStyle(el).backgroundColor;
+        const edges = [...el.querySelectorAll("[data-lap-name]")].map((e) => getComputedStyle(e)).every((s) => s.stroke === panel && s.paintOrder.startsWith("stroke"));
+        return { on, edges, clock: getComputedStyle(el.querySelector("[data-lap-clock]")!).textShadow.includes(panel) };
+      });
+    const readable = { on: [], edges: true, clock: true };
+    expect(await names(), track.name).toEqual(readable);
+    // Its name fits beside the flag, however long it is, on a phone too.
+    await page.setViewportSize({ width: 390, height: 900 });
+    expect(await names(), `${track.name}, on a phone`).toEqual(readable);
+    await lap.locator("[data-lap-flag]").focus();
+    const name = await lap.evaluate((el) => [el.querySelector("[data-lap-track-name]")!, el.querySelector("[data-lap-circuit]")!].map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
+    expect([name[0]!.left >= name[1]!.left - 1, name[0]!.right <= name[1]!.right + 1, name[0]!.top >= name[1]!.top - 1, name[0]!.bottom <= name[1]!.bottom + 1], `${track.name}: its name is inside the map`).toEqual([true, true, true, true]);
+    await lap.locator("[data-lap-flag]").blur();
+    await page.setViewportSize({ width: 1280, height: 900 });
+    if (["Circuit de Monaco", "Suzuka International Racing Course"].includes(track.name)) await looksAt(page, `47-${track.place.toLowerCase()}`, lap, { moving: true });
+    if (process.env["LINES_PHASE_H"]) await lap.locator("[data-lap-circuit]").screenshot({ path: join(process.env["LINES_PHASE_H"], `track-${String(i + 1).padStart(2, "0")}.png`) });
+  }
+});
+
+test("a race that stopped part way says why once, in the engine's own sentence", async ({ page }) => {
+  await racedBefore("type");
+  await db.query("update lines_races set run = jsonb_set(run::jsonb, '{stopped}', '\"Stopped when its time was up.\"')");
+  await inRules(page);
+  await button(row(page, "type"), "Race").click();
+  const panel = row(page, "type").locator("[data-race-panel]");
+  await expect(panel).toContainText(/^.*Raced .*, for .*\. Stopped when its time was up\./s);
+  await expect(panel).not.toContainText("It stopped before the end");
 });

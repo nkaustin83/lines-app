@@ -8,6 +8,7 @@ import type { Actor } from "@wxbase/contracts";
 
 import { parseRuleDraft } from "../drafts/rule-draft.ts";
 import { mayAccept } from "../seam/only-owner.ts";
+import { type LapListener, type Teller, tellerOf } from "./convert-lap.ts";
 import { Refused } from "./place.ts";
 import type { Labels } from "./ruleset.ts";
 
@@ -15,7 +16,8 @@ import type { Labels } from "./ruleset.ts";
 export const TOO_SOON_MS = 500;
 
 export type Converted = { outcome: "done"; says: string } | { outcome: "asks"; says: string } | { outcome: "refused"; why: string };
-export type Convert = (draft: { rule: Rule; labels: Labels }, who: Actor) => Promise<Converted>;
+/** `on` hears the press as it goes: convert-lap.ts. */
+export type Convert = (draft: { rule: Rule; labels: Labels }, who: Actor, on?: LapListener) => Promise<Converted>;
 
 /** What a draft still lacks before it can be converted, the first thing, in plain words, or null. */
 export function needsOf(rule: Rule, labels: Labels): string | null {
@@ -43,10 +45,10 @@ export function oneAtATime<A extends unknown[]>(press: (...a: A) => Promise<Conv
 
 type Given = {
   owner: string | undefined;
-  /** The rule already in the ruleset by this one's id, as it reads, when converting this one would replace it, or null. */
+  /** The rule already in the ruleset by this one's id, as it reads, when converting this one would replace it, or null. It throws Refused, with all there is to say, where the rules could not be read. */
   holds: (rule: Rule) => string | null | Promise<string | null>;
-  /** Writes the rule, accepted at this time. Says what it did, once it is done. */
-  write: (draft: { rule: Rule; labels: Labels }, at: string) => Promise<string>;
+  /** Writes the rule, accepted at this time. Says what it did, once it is done, and tells the lap its sectors, from the second on. */
+  write: (draft: { rule: Rule; labels: Labels }, at: string, lap: Teller) => Promise<string>;
   now?: () => string;
   clock?: () => number;
 };
@@ -54,7 +56,7 @@ type Given = {
 export function converter({ owner, holds, write, now = () => new Date().toISOString(), clock = () => Date.now() }: Given): Convert {
   // The rule the last press asked about, as both read. Only the very next press, over the same words, may answer it.
   let asked: { id: string; over: string; with: string; at: number } | null = null;
-  return oneAtATime(async (draft, who) => {
+  return oneAtATime(async (draft, who, on) => {
     const pressed = clock();
     const answers = asked;
     asked = null;
@@ -63,7 +65,22 @@ export function converter({ owner, holds, write, now = () => new Date().toISOStr
     const needs = needsOf(draft.rule, draft.labels);
     if (needs) return { outcome: "refused", why: `It is not ready: ${needs}. Nothing changed.` };
     const id = draft.rule.id;
-    const over = await holds(draft.rule);
+    const lap = tellerOf(on, clock);
+    /** A refusal stops the lap where it is, in the words the press gives. */
+    const refused = (why: string): Converted => {
+      lap.stop(why);
+      return { outcome: "refused", why };
+    };
+    let over: string | null;
+    lap.start(1);
+    try {
+      over = await holds(draft.rule);
+    } catch (e) {
+      // It could not be seen whether Rules holds this one, so nothing may be written over it unasked. Nothing was.
+      if (e instanceof Refused) return refused(e.message);
+      throw e;
+    }
+    lap.end();
     const mine = JSON.stringify(draft);
     if (over !== null) {
       const answered = answers !== null && answers.id === id && answers.over === over && answers.with === mine;
@@ -74,10 +91,10 @@ export function converter({ owner, holds, write, now = () => new Date().toISOStr
       }
     }
     try {
-      return { outcome: "done", says: await write(draft, now()) };
+      return { outcome: "done", says: await write(draft, now(), lap) };
     } catch (e) {
-      if (e instanceof Refused) return { outcome: "refused", why: `${e.message} Nothing changed.` };
-      return { outcome: "refused", why: `It could not be written${e instanceof Error && e.message ? `: ${e.message}` : ""}. Look in Rules before you press Convert again.` };
+      if (e instanceof Refused) return refused(`${e.message} Nothing changed.`);
+      return refused(`It could not be written${e instanceof Error && e.message ? `: ${e.message}` : ""}. Look in Rules before you press Convert again.`);
     }
   });
 }

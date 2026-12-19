@@ -61,18 +61,20 @@ export async function runPool<J, R extends { readonly usd?: number | null; reado
     readonly estimateOf: (job: J) => number;
     readonly call: (job: J) => Promise<R>;
     readonly onDone?: (job: J, result: R) => void;
-    /** True once a person has asked it to stop. */
-    readonly halted?: () => boolean;
+    /** True once a person has asked it to stop, or why else it has to, in words. */
+    readonly halted?: () => boolean | string;
   },
-): Promise<{ readonly stopped: string | null; readonly left: number }> {
+): Promise<{ readonly stopped: string | null; readonly byCap: boolean; readonly left: number }> {
   let queue = [...jobs];
   let stopped: string | null = null;
+  let byCap = false;
   async function once(job: J): Promise<R | null> {
     const kind = kindOf(job);
     const estimate = estimateOf(job);
     const reserved = money.reserve(kind, estimate);
     if (reserved === null) {
-      stopped = `Stopped before passing ${(money.capUsd * 100).toFixed(1)} cents.`;
+      if (stopped === null) byCap = true;
+      stopped ??= `Stopped before passing ${(money.capUsd * 100).toFixed(1)} cents.`;
       return null;
     }
     const result = await call(job);
@@ -81,7 +83,8 @@ export async function runPool<J, R extends { readonly usd?: number | null; reado
     return result;
   }
   const stopNow = () => {
-    if (stopped === null && halted()) stopped = "Stopped when asked.";
+    const halt = stopped === null && halted();
+    if (halt) stopped = halt === true ? "Stopped when asked." : halt;
     return stopped !== null;
   };
   const firsts = new Map<string, J>();
@@ -103,5 +106,5 @@ export async function runPool<J, R extends { readonly usd?: number | null; reado
     }
   }
   await Promise.all(Array.from({ length: workers }, worker));
-  return { stopped, left: queue.length };
+  return { stopped, byCap, left: queue.length };
 }

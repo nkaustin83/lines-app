@@ -155,7 +155,7 @@ test("an owner who claimed Lines by email converts a rule, and the commit names 
     await expect(page.locator("[data-rules-bar]")).toBeVisible();
     await write(page, "stale");
     await button(page, "Convert").click();
-    await expect(page.getByRole("status")).toContainText("stale is in Rules, accepted, and saved in");
+    await expect(page.getByRole("status")).toContainText("Deploy. The rule is in Rules, and Vercel is building it.");
     await expect(row(page, "stale")).toContainText("Accepted");
     await expect(page.getByText("Nobody can accept yet")).toHaveCount(0);
     await shot(page, `email-owner-convert-${scheme}`);
