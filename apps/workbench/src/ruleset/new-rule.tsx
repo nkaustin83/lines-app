@@ -4,7 +4,8 @@
 import { Button, cx } from "@wxbase/ui";
 import { useState } from "react";
 
-import { type BriefAt, type Where, WHERE_WORDS } from "./ruleset.ts";
+import { WHERE_ELSEWHERE } from "./elsewhere.ts";
+import { type BriefAt, NO_BRIEF, type Where, WHERE_WORDS } from "./ruleset.ts";
 import { type Form, TYPE_WORDS, TYPES } from "./types.ts";
 
 const focus = (el: HTMLElement | null) => el?.focus({ preventScroll: true });
@@ -15,7 +16,7 @@ const WHERES: readonly { where: Where; what: string }[] = [
   { where: "asked", what: "Nothing runs it by itself. Your coding agent asks it when it needs an answer." },
 ];
 
-export function NewRule({ brief, onStart, onBack }: { brief: BriefAt; onStart: (form: Form, where: Where) => void; onBack: () => void }) {
+export function NewRule({ brief, elsewhere = false, onStart, onBack }: { brief: BriefAt; /** The rules are kept in a repo this Lines does not run. */ elsewhere?: boolean; onStart: (form: Form, where: Where) => void; onBack: () => void }) {
   const [form, setForm] = useState<Form | null>(null);
   return (
     <div data-new-rule={form ?? "type"} className="grid gap-4">
@@ -33,7 +34,7 @@ export function NewRule({ brief, onStart, onBack }: { brief: BriefAt; onStart: (
           ? WHERES.filter((w) => w.where === "asked" || brief).map((w) => (
               <button key={w.where} type="button" data-where={w.where} className={CARD} onClick={() => onStart(form, w.where)}>
                 <span className="text-base font-label">{WHERE_WORDS[w.where]}</span>
-                <span className="text-sm text-text-2">{w.what}</span>
+                <span className="text-sm text-text-2">{elsewhere ? WHERE_ELSEWHERE[w.where] : w.what}</span>
               </button>
             ))
           : TYPES.map((t) => (
@@ -46,6 +47,7 @@ export function NewRule({ brief, onStart, onBack }: { brief: BriefAt; onStart: (
               </button>
             ))}
       </div>
+      {form && !brief ? <p data-no-brief="" className="m-0 max-w-[46rem] text-sm text-text-2">{NO_BRIEF}</p> : null}
     </div>
   );
 }

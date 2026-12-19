@@ -4,6 +4,7 @@
 //   - any other Lines folder, which holds rules/ alone: a press is the owner's yes, in rules/yeses.json, by packages/rules.
 //   - the hosted workbench's repo on GitHub: the same yes, by the same package, on the server.
 // Planning's word, Dec 10, 9:55 p.m.: "A folder is Lines' if it holds rules/", and "Nate's main checkout stays one such folder."
+import type { Elsewhere } from "./elsewhere.ts";
 import { type Ask, convert, giveYes, type Repo, type Result, saveDraft } from "@eve-lines/rules";
 import { type Rule, wordsFingerprint } from "@eve-lines/shapes";
 
@@ -25,7 +26,7 @@ export type DeployAt = "waits" | "live" | "moved" | "slow" | "unknown";
 
 export type Place = {
   /** `behind` is each rule the running Lines does not hold yet, where that is known: live.ts. */
-  read(): Promise<{ files: Files; answers: Answers | null; behind?: readonly string[] | null | undefined; /** Lines' own pull requests still open, where a yes goes into one and GitHub said. */ pulls?: readonly OpenPull[] | undefined }>;
+  read(): Promise<{ files: Files; answers: Answers | null; behind?: readonly string[] | null | undefined; /** The rules are kept in a repo that is not this Lines' own, so it runs none of them: elsewhere.ts. */ elsewhere?: Elsewhere | null; /** Lines' own pull requests still open, where a yes goes into one and GitHub said. */ pulls?: readonly OpenPull[] | undefined }>;
   /** Writes the rule and the owner's yes to it. Says what it did, once it is done. */
   convert(draft: { rule: Rule; labels: Labels }, at: string, went?: (w: Went) => void): Promise<string>;
   /** Keeps a press on record and does it. Says what it did, once it is done. */

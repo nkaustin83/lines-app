@@ -8,6 +8,7 @@ import { hostedRoutes, repoDoor, type Route, type Rules } from "../../../../apps
 import type { RaceKit } from "../../../../apps/workbench/server/race.ts";
 import { settingsVersion, withSettings } from "../../../../apps/workbench/server/settings.ts";
 import { type Admin, member } from "../../../../apps/workbench/server/sign-in.ts";
+import { askRules } from "../lib/ask-rules";
 import { askTheAgent, chatRoutes } from "../lib/chat";
 import { CHAT_INSTRUCTIONS } from "../lib/chat-instructions.generated.ts";
 import { linesState, rulesAsBuilt, rulesNow } from "../lib/chat-state";
@@ -46,8 +47,8 @@ const kit = {
   ask: whyNotReal(process.env) === null ? race.gatewayAsk() : null,
 };
 
-// `slackLink` is the Slack app's link, for the setup page.
-const hosted = () => hostedRoutes(rules as unknown as Rules, { ...outside, race: kit as unknown as RaceKit, base, slackLink: createLink, briefToday });
+// `slackLink` is the Slack app's link, for the setup page. `rulesOn` is the list the ask tool answers from, for Applications.
+const hosted = () => hostedRoutes(rules as unknown as Rules, { ...outside, race: kit as unknown as RaceKit, base, slackLink: createLink, briefToday, rulesOn: () => askRules.map((r) => r.job.id) });
 
 // The chat. It is made with the workbench's one guard too, and asks a model in production alone. It reads the rules from
 // GitHub, as the person themselves, or as they were deployed for one GitHub does not let read them, and the rest from the

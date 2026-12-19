@@ -2,12 +2,13 @@
 // checks who is signed in, gives the yes, and commits it: server/hosted.ts. The page holds no key, and no token.
 import type { LabelDoor, LabelLook, Race, RaceDoor, RaceLook, RacePlan, Refusal } from "../ruleset/race.ts";
 import { splitsOf } from "../ruleset/convert-lap.ts";
+import type { Elsewhere } from "../ruleset/elsewhere.ts";
 import { asLabels, askOf, type BarTag, type DeployAt, DID, type Host, type OpenPull, type Place, Refused, type Went } from "../ruleset/place.ts";
 
 /** server/hosted.ts and server/sign-in.ts hold the same two. hosted-place.test.ts holds them together. */
 export const AT = { rules: "/eve/v1/lines/rules", race: "/eve/v1/lines/race", missed: "/eve/v1/lines/race/missed", running: "/eve/v1/lines/running", who: "/eve/v1/lines/who", in: "/eve/v1/lines/sign-in", another: "/eve/v1/lines/sign-in?another", create: "/eve/v1/lines/sign-in?create", google: "/eve/v1/lines/sign-in?with=google", createGoogle: "/eve/v1/lines/sign-in?with=google&create", code: "/eve/v1/lines/sign-in/code", enter: "/eve/v1/lines/sign-in/enter", link: "/eve/v1/lines/link/github", unlink: "/eve/v1/lines/unlink/github", drafts: "/eve/v1/lines/drafts", labels: "/eve/v1/lines/labels", kept: "/eve/v1/lines/kept", comments: "/eve/v1/lines/comments", agents: "/eve/v1/lines/agents", out: "/eve/v1/lines/sign-out" };
 
-type Got = { files: Record<string, string>; /** Each rule the running build does not hold yet, where the server knows. */ behind?: readonly string[] | null; pulls?: readonly OpenPull[]; at?: string; repo: string; branch: string; via: "commit" | "pr" };
+type Got = { files: Record<string, string>; /** Set where the rules are kept in a repo that is not this Lines' own. */ elsewhere?: Elsewhere; /** Each rule the running build does not hold yet, where the server knows. */ behind?: readonly string[] | null; pulls?: readonly OpenPull[]; at?: string; repo: string; branch: string; via: "commit" | "pr" };
 type Saved = { at: string; url: string | null; via: "commit" | "pr" };
 type Given = {
   handle: string;
@@ -134,7 +135,8 @@ export function hostedPlace({ handle, name, fetch: get, go, running = null, race
       ran?.({ rule: id, said, url: url ?? null, via });
       return said;
     }
-    void watch(at);
+    // A commit in another repo starts no deploy of this Lines, so there is none to look for.
+    if (!now?.elsewhere) void watch(at);
     const said = `${DID[what](id, `${now?.repo ?? "your repo"} on GitHub`)}${url ? ` ${url}` : ""}`;
     ran?.({ rule: id, said, url: url ?? null, via: "commit" });
     return said;
@@ -144,7 +146,7 @@ export function hostedPlace({ handle, name, fetch: get, go, running = null, race
     read: async () => {
       if (built) return { files: built, answers: null };
       const got = await read();
-      return { files: got.files, answers: null, behind: got.behind, ...(got.pulls ? { pulls: got.pulls } : {}) };
+      return { files: got.files, answers: null, behind: got.behind, ...(got.elsewhere ? { elsewhere: got.elsewhere } : {}), ...(got.pulls ? { pulls: got.pulls } : {}) };
     },
     convert: (draft, _at, went) => press(draft.rule.id, "convert", { do: "convert", rule: draft.rule, labels: asLabels(draft.labels) }, AT.rules, went),
     press: async (rule, what) => {

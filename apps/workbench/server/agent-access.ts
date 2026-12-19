@@ -11,6 +11,12 @@ export const mayConnect = (role: string | null | undefined): boolean => typeof r
 
 /** Where the agent asks: eve's MCP channel, the address Nate's order keeps. */
 export const MCP_PATH = "/eve/v1/mcp";
+/**
+ * Where an application asks with a key, Phase J, by Nate's order of Dec 19, item 6: a channel of its own beside MCP_PATH, with the same
+ * one tool, since some applications drop a key at any address that offers sign-in. It is not under MCP_PATH, so no sign-in document can
+ * sit under it. The one place this address is kept.
+ */
+export const KEY_MCP_PATH = "/eve/v1/mcp-key";
 /** Where Better Auth answers, the sign-in server for agents as for people: sign-in.ts's base path. */
 export const AUTH_PATH = "/eve/v1/lines/auth";
 /**

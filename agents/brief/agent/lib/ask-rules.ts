@@ -24,8 +24,11 @@ export const ASK = "ask";
  * hides a route's own context on the arguments; it puts one property on them and leaves the rest alone. And where anything is
  * not the shape it knows, or throws, as Lines loads or as it is asked, eve gets its own back as it gave it. The caller then
  * gets the tool with no price. Its rules are right either way: they come from the load, not from here.
+ *
+ * `alone` leaves every other tool out, for the key address, by the orchestrator's call of Dec 19: eve lists every tool or none,
+ * and runs only one it listed. Where this cannot be done, eve lists them all, and the Brief's own still refuse.
  */
-export function withFreshAsk(routes: Channel["routes"], rules: readonly SignedRule[] = askRules, book: Pick<PriceBook, "now"> = prices): Channel["routes"] {
+export function withFreshAsk(routes: Channel["routes"], rules: readonly SignedRule[] = askRules, book: Pick<PriceBook, "now"> = prices, { alone = false } = {}): Channel["routes"] {
   try {
     return routes.map((route) => {
       if (route.method === "WEBSOCKET" || typeof route.handler !== "function") return route;
@@ -33,7 +36,7 @@ export function withFreshAsk(routes: Channel["routes"], rules: readonly SignedRu
       return {
         ...route,
         handler: (request, args) => {
-          freshen(args, rules, book);
+          freshen(args, rules, book, alone);
           return handler(request, args);
         },
       };
@@ -50,7 +53,7 @@ type AgentTold = Awaited<ReturnType<RouteArgs["describe"]>>;
 const seen = new WeakSet<object>();
 
 /** Puts the fresh `describe` on eve's own arguments, or leaves them as they are. It never throws. */
-function freshen(args: Described, rules: readonly SignedRule[], book: Pick<PriceBook, "now">): void {
+function freshen(args: Described, rules: readonly SignedRule[], book: Pick<PriceBook, "now">, alone: boolean): void {
   try {
     if (typeof args.describe !== "function" || seen.has(args)) return;
     const asEveTells = args.describe.bind(args);
@@ -60,7 +63,8 @@ function freshen(args: Described, rules: readonly SignedRule[], book: Pick<Price
       writable: true,
       async value() {
         // What eve itself throws here is eve's to answer, as it would with no wrapper.
-        const agent = await asEveTells();
+        const told = await asEveTells();
+        const agent = alone && Array.isArray(told.tools) ? { ...told, tools: told.tools.filter((tool) => tool.name === ASK) } : told;
         try {
           const description = askDescription(rules, await book.now());
           return { ...agent, tools: agent.tools.map((tool) => (tool.name === ASK ? { ...tool, description } : tool)) };

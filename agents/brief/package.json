@@ -10,7 +10,7 @@
     "#evals/*": "./evals/*"
   },
   "scripts": {
-    "build": "eve build",
+    "build": "node scripts/rules-list.mjs && eve build",
     "deploy": "eve deploy",
     "dev": "eve dev",
     "eval": "eve eval",
@@ -24,6 +24,7 @@
     "prove:member": "node --no-deprecation scripts/prove-member.mjs"
   },
   "dependencies": {
+    "@better-auth/api-key": "1.7.30",
     "@better-auth/cimd": "1.7.30",
     "@better-auth/mcp": "1.7.30",
     "@eve-lines/lane": "workspace:*",

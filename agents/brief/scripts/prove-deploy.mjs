@@ -4,12 +4,13 @@
 //   node agents/brief/scripts/prove-deploy.mjs
 import { execSync, spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
-import { cpSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, cpSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { checkDeploy, DOORS, OPEN, STRANGER, visitorWho } from "./check-deploy.mjs";
 import { agentDir, check, finish, freePort, reached, seedCatalog, tried, wait, watcher, work } from "./harness.mjs";
 import { postgresHere } from "./postgres-here.mjs";
+import { proveKeys } from "./prove-keys.mjs";
 
 const SITE = "https://a-listed-site.example";
 /** Link, unlink, the key's look, and a key press, for a visitor, a made-up sign-in, and an account that waits. */
@@ -39,15 +40,19 @@ async function asProduction(name, extra, run, start = [join(built, "server", "in
   const watch = join(work, `${name}.txt`);
   const base = `http://127.0.0.1:${port}`;
   const env = { ...plain, NODE_ENV: "production", VERCEL_ENV: "production", PORT: String(port), HOST: "127.0.0.1", NODE_OPTIONS: watcher, WATCH_FILE: watch, SLACK_BOT_TOKEN: "made-up-bot-token", SLACK_SIGNING_SECRET: "made-up-signing-secret", GITHUB_SANDBOX_TOKEN: "made-up-github-token", LINES_BRIEF_CHANNEL: "C0MADEUP01", LINES_REPO: "made-up/sandbox", LINES_OWNER: "slack:T0MADEUP:U0OWNER", ...extra, ...(extra.BETTER_AUTH_SECRET ? { BETTER_AUTH_URL: base } : {}) };
-  const app = spawn(process.execPath, start, { cwd: built, env, stdio: "ignore" });
+  // What it writes, kept beside the watcher's, so a proof can look in it for what must not be there.
+  const said = join(work, `${name}.log`);
+  const log = openSync(said, "a");
+  const app = spawn(process.execPath, start, { cwd: built, env, stdio: ["ignore", log, log] });
   try {
     for (const end = Date.now() + 60_000; ; await wait(250)) {
       if ((await fetch(`${base}/eve/v1/health`).catch(() => null)) !== null) break;
       if (Date.now() > end || app.exitCode !== null) throw new Error("the built app did not start");
     }
-    await run(base, () => reached(watch), () => tried(watch));
+    await run(base, () => reached(watch), () => tried(watch), () => readFileSync(said, "utf8"));
   } finally {
     app.kill();
+    closeSync(log);
   }
 }
 
@@ -208,6 +213,9 @@ await asProduction("with-email", { ...SIGN_IN, RESEND_API_KEY: "made-up", LINES_
   check("A wrong code for each: the same answer, and no one is let in", wrongKnown.status === 400 && JSON.stringify(wrongKnown) === JSON.stringify(wrongUnknown) && (await sessions()) === before, `${wrongKnown.status} ${wrongKnown.text} | ${wrongUnknown.status} ${wrongUnknown.text}`);
   check("and nothing but Resend was asked for", out().every((host) => host === "api.resend.com"), out().join(", ") || "nothing");
 });
+
+// Phase J: an application with a key, beside one that signed in.
+await proveKeys(asProduction, SIGN_IN);
 
 // With Vercel's Skew Protection on, an old deployment could let back in someone taken off the list. So no one signs in.
 await asProduction("skewed", { ...SIGN_IN, VERCEL_SKEW_PROTECTION_ENABLED: "1" }, async (base) => {

@@ -4,6 +4,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import "./agent-imports.ts";
+import { KEY_FIRST } from "../../../apps/workbench/server/agent-plugins.ts";
+import { ASKS_A_MINUTE } from "../../../apps/workbench/server/asks.ts";
 const { DAY_CAP } = await import("../agent/lib/cap.ts");
 const { ASK_CAP_USD } = await import("../agent/lib/chat.ts");
 const { callGitHub, slackFetch, whyNotReal } = await import("../agent/lib/outside.ts");
@@ -25,6 +27,10 @@ test("its numbers are the code's", () => {
   assert.ok(doc.includes(`${TRIES_AN_HOUR} tries an hour`));
   assert.ok(doc.includes("3 undos in a rule's last 20"));
   assert.ok(doc.includes(`An ask stops at ${ASK_CAP_USD * 100} cents.`));
+  // A key's, Phase J. The README says the first of them too.
+  assert.ok(doc.includes(`${ASKS_A_MINUTE} times in a minute`));
+  assert.ok(readFileSync(new URL("README.md", root), "utf8").includes(`${ASKS_A_MINUTE} times a minute`));
+  assert.ok(doc.includes(`its first ${["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"][KEY_FIRST]} characters`));
 });
 
 test("only production is real, one channel may be posted to, and an issue may be read and labeled but nothing more", async () => {

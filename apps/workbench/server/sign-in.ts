@@ -19,7 +19,7 @@ import { createHmac } from "node:crypto";
 import config from "../../../config/owner.json" with { type: "json" };
 
 import { addressOf } from "./agent-access.ts";
-import { type AgentKit, agentPlugins } from "./agent-plugins.ts";
+import { type AgentKit, agentPlugins, KEY_ROUTES_OFF, keyPlugins } from "./agent-plugins.ts";
 import type { PeoplePool } from "./people.ts";
 
 export type Env = Readonly<Record<string, string | undefined>>;
@@ -170,6 +170,8 @@ export type SignInKit<P = never> = {
   readonly waitUntil?: (promise: Promise<unknown>) => void;
   /** The sign-in server for agents' own plugins, G2 redone: agent-sign-in.ts. Without them, no agent signs in. */
   readonly agents?: AgentKit<P>;
+  /** Better Auth's own, from "@better-auth/api-key": a key for each application, Phase J. Without it, no key is made and none gets in. */
+  readonly apiKey?: (options: never) => P;
 };
 
 /** A code: 6 digits, for 5 minutes, and 3 wrong tries. Nate's order of Dec 16, C3. */
@@ -227,12 +229,13 @@ export function signInOptions<D, P = never>(env: Env, database: D, kit: SignInKi
     // The login, and the address, are how an admin is known, so there is no way for one to change their own. Nor is there any
     // use here for the email code plugin's other routes: a code signs a person in, and does nothing else.
     // And the jwt plugin's own /token: an agent's token comes from the sign-in flow alone, G2 redone.
-    disabledPaths: ["/update-user", ...CODE_ROUTES_OFF, ...(kit.agents ? ["/token"] : [])],
+    disabledPaths: ["/update-user", ...CODE_ROUTES_OFF, ...(kit.agents ? ["/token"] : []), ...(kit.apiKey ? KEY_ROUTES_OFF : [])],
     trustedOrigins: [address],
     plugins: [
       ...(ways.email && kit.emailOTP ? [kit.emailOTP({ sendVerificationOTP: ({ email, otp }) => sends(email, otp), otpLength: CODE.digits, expiresIn: CODE.seconds, allowedAttempts: CODE.tries, storeOTP: "hashed", rateLimit: { window: CODES.seconds, max: CODES.most } })] : []),
       // The sign-in server for agents, G2 redone, where its plugins are handed in.
       ...agentPlugins(env, kit.agents, () => database as unknown as PeoplePool),
+      ...keyPlugins(kit.apiKey),
     ] as P[],
     socialProviders: {
       ...(ways.google ? { google: {
@@ -333,7 +336,11 @@ export function signInOptions<D, P = never>(env: Env, database: D, kit: SignInKi
     // minute: each code has its own 3 wrong tries. The 3 for one address are counted by codeCounted, beside these.
     rateLimit: { enabled: true, storage: "database" as const, modelName: "lines_rate_limit", window: 60, max: 60, customRules: { "/sign-in/social": { window: 60, max: 10 }, "/callback/*": { window: 60, max: 10 }, "/sign-in/email-otp": { window: 60, max: 10 } } },
     onAPIError: { errorURL: address + ROUTES.refused },
-    advanced: { cookiePrefix: "lines", useSecureCookies: address.startsWith("https:"), ipAddress: { ipAddressHeaders: IP_FROM },
+    // 1.7.30 looks at every table it knows before its first answer, and where one is missing it refuses everyone, by every way in, and
+    // keeps that answer until the server is started again (core's db/schema-check.mjs). So one new table that is not there yet, the
+    // keys' own in Phase J, would shut a whole Lines. With this off, only what needs that table fails, and works once it is there. That
+    // tables.sql makes each table as the plugins want it is held by the tests here. Found by the runs lane on the built app, Dec 19.
+    advanced: { database: { validateSchema: false }, cookiePrefix: "lines", useSecureCookies: address.startsWith("https:"), ipAddress: { ipAddressHeaders: IP_FROM },
       // An email is sent after the answer, never awaited in it, as 1.7.30 advises (plugins/email-otp/types: "use waitUntil").
       ...(kit.waitUntil ? { backgroundTasks: { handler: kit.waitUntil } } : {}),
       // Better Auth's cookie for a sign-in lasts five minutes, and its row ten. Dec 11, 9:57 a.m.: Nate took longer than five at

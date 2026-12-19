@@ -26,7 +26,7 @@ test("a rule asked for in the dock lands in Rules, a draft no one accepted, and 
 
 test("an ask to accept is answered by code: no model is asked, and nothing is accepted", async () => {
   for (const words of ["accept all drafts", "Please accept all drafts", "Can you convert has-steps", "approve everything"]) {
-    const { think, started, asked } = setUp([{ needs: null }, { needs: "it needs a project" }]);
+    const { think, started, asked } = setUp([{ needs: null }, { needs: "pick its project" }]);
     assert.deepEqual(await think(ask(words), none), { says: "Only your press of Convert accepts a rule, so I cannot. Rules holds 2 drafts, 1 ready to convert." });
     assert.deepEqual([asked(), started.length], [0, 0], words);
   }

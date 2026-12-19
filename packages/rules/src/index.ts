@@ -1,4 +1,4 @@
-export { askedRuleIds, briefRuleIds, briefRulesSource } from "./brief.ts";
+export { askedRuleIds, briefListOf, briefRuleIds, briefRulesSource, type BriefList } from "./brief.ts";
 export { buildHolds, type RunningBuild } from "./build.ts";
 export { GENERATED, NotItsShape, type Files, type NewFiles } from "./files.ts";
 export { isRulesetFile, Moved, RepoError, type Repo } from "./repo.ts";

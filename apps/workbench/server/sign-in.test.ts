@@ -526,7 +526,7 @@ test("the tables are the ones in tables.sql, and it makes them by itself", async
   await db.exec(sql);
   // Run twice, as a person might, it changes nothing.
   await db.exec(sql);
-  const shape = `select table_name, column_name, data_type, is_nullable from information_schema.columns where table_schema = 'public' and table_name not in ('lines_races', 'lines_drafts', 'lines_labels', 'lines_codes', 'lines_app', 'lines_settings', 'lines_kept', 'lines_comments', 'lines_comments_seen', 'lines_jwks', 'lines_oauth_client', 'lines_oauth_resource', 'lines_oauth_client_resource', 'lines_oauth_refresh_token', 'lines_oauth_access_token', 'lines_oauth_consent', 'lines_oauth_client_assertion') order by 1, 2`;
+  const shape = `select table_name, column_name, data_type, is_nullable from information_schema.columns where table_schema = 'public' and table_name not in ('lines_races', 'lines_drafts', 'lines_labels', 'lines_codes', 'lines_app', 'lines_settings', 'lines_kept', 'lines_comments', 'lines_comments_seen', 'lines_jwks', 'lines_oauth_client', 'lines_oauth_resource', 'lines_oauth_client_resource', 'lines_oauth_refresh_token', 'lines_oauth_access_token', 'lines_oauth_consent', 'lines_oauth_client_assertion', 'lines_api_key', 'lines_keys_ended', 'lines_ask_minutes', 'lines_asks', 'lines_asks_since') order by 1, 2`;
   assert.deepEqual((await db.query(shape)).rows, (await made.db.query(shape)).rows);
   await db.close();
 });

@@ -7,6 +7,14 @@ import { fileURLToPath } from "node:url";
 /** A page on no site Lines knows. Each door is tried as that page would try it. */
 export const STRANGER = "https://a-stranger.example";
 
+/** Where an application asks with a key, Phase J. The workbench's KEY_MCP_PATH, held to it by a test. */
+const KEYED = "/eve/v1/mcp-key";
+/** A made-up key, in no shape a real one has, and one in the shape of a real one, put together here. No Lines made either. */
+const WRONG_KEYS = ["lines_made-up", `lines_${"a".repeat(64)}`];
+const LIST = { jsonrpc: "2.0", id: 1, method: "tools/list" };
+const SIGN_IN_DOCUMENTS = ["/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"];
+const byEach = (door) => ["GET", "POST", "DELETE"].map((method) => ({ ...door, name: `${door.name}, by ${method}`, method, ...(method === "POST" ? { body: LIST } : {}) }));
+
 const session = "/eve/v1/session";
 const shut = [401, 403];
 const gone = [404, 405, 410];
@@ -71,9 +79,21 @@ export const DOORS = [
   { name: "The App's repos, from a page on another site", path: "/eve/v1/lines/setup/repos", method: "GET", refuses: [403, 404] },
   { name: "The page for one not let in", path: "/eve/v1/lines/refused", method: "GET", refuses: [400, 403] },
   { name: "A name for one who is not signed in", path: "/eve/v1/lines/who", method: "GET", refuses: [200], says: (text) => visitorWho(text) },
-  // The owner's signed rules over MCP, G2. A person's agent signs in first; a stranger's page is refused by eve's own look at
-  // where it came from (403), or for having no token (401), before any tool is listed or run.
-  ...["GET", "POST", "DELETE"].map((method) => ({ name: `The rules over MCP, with no sign-in, by ${method}`, path: "/eve/v1/mcp", method, ...(method === "POST" ? { body: { jsonrpc: "2.0", id: 1, method: "tools/list" } } : {}), refuses: shut })),
+  // The owner's signed rules over MCP, G2, and Phase J's address for a key. A stranger's page is refused by eve's own look at where
+  // it came from, 403, before any token or key is looked for. So each is tried as a server asks too, `asServer`, with no page
+  // behind it, which is how an application asks: 401, before any tool is listed or run.
+  ...byEach({ name: "The rules over MCP, from a page on another site", path: "/eve/v1/mcp", refuses: shut }),
+  ...byEach({ name: "The rules over MCP, with no sign-in", path: "/eve/v1/mcp", asServer: true, refuses: [401], challenge: signInChallenge() }),
+  ...WRONG_KEYS.map((bearer, i) => ({ name: `The rules over MCP, with a made-up key${i ? " in a real one's shape" : ""}`, path: "/eve/v1/mcp", body: LIST, asServer: true, bearer, refuses: [401], challenge: signInChallenge("invalid_token") })),
+  ...byEach({ name: "The address for a key, from a page on another site", path: KEYED, refuses: shut }),
+  // It offers no sign-in, in its 401 or anywhere: some applications drop a key where one is offered.
+  ...byEach({ name: "The address for a key, with none", path: KEYED, asServer: true, refuses: [401], challenge: noOffer }),
+  ...WRONG_KEYS.map((bearer, i) => ({ name: `The address for a key, with a made-up one${i ? " in a real one's shape" : ""}`, path: KEYED, body: LIST, asServer: true, bearer, refuses: [401], challenge: noOffer })),
+  ...["key", "api_key"].map((name) => ({ name: `The address for a key, with one in the address, as ${name}`, path: `${KEYED}?${name}=${WRONG_KEYS[0]}`, body: LIST, asServer: true, refuses: [401], challenge: noOffer })),
+  // The root's own are asked too: an application may look there when the 401 tells it nothing.
+  ...SIGN_IN_DOCUMENTS.flatMap((at) => [at, `${at}${KEYED}`, `${KEYED}${at}`]).map((path) => ({ name: `A sign-in document for a key, at ${path},`, path, method: "GET", asServer: true, refuses: [404] })),
+  // The key plugin's own web routes. Lines mounts none of them: it makes, lists and ends keys by its own.
+  ...["create", "get", "update", "delete", "list", "verify", "delete-all-expired-api-keys"].flatMap((act) => ["GET", "POST"].map((method) => ({ name: `The key plugin's own ${act}, by ${method}`, path: `/eve/v1/lines/auth/api-key/${act}`, method, refuses: [404] }))),
   // Lines as the sign-in server for a person's agent, G2. A stranger is sent to Lines' own sign-in, and a token, an Allow and a
   // revoke that no one began are refused. 404 while sign-in is not set up.
   ...["GET", "POST"].map((method) => ({ name: `An agent's sign-in, by one not signed in, by ${method}`, path: "/eve/v1/lines/auth/oauth2/authorize?client_id=https%3A%2F%2Fa-stranger.example%2Fid.json&response_type=code", method, body: {}, refuses: [302, 400, 403, 404] })),
@@ -87,6 +107,16 @@ export const DOORS = [
   { name: "Slack's address, with no signature", path: "/eve/v1/slack", body: { type: "url_verification", challenge: "x" }, refuses: shut },
 ];
 
+/** A 401 that offers no sign-in, for the address that takes a key. */
+export function noOffer(said) {
+  return said === null || said === "Bearer";
+}
+/** The 401 at the address an agent signs in for: where to sign in, and nothing else. A Lines with no address yet has nowhere to send it. */
+function signInChallenge(error) {
+  const first = error === undefined ? "" : `error="${error}", `;
+  return (said, base, signsIn) => said === (signsIn ? `Bearer ${first}resource_metadata="${base}/.well-known/oauth-protected-resource/eve/v1/mcp", scope="lines.ask"` : "Bearer");
+}
+
 /** Public keys, and no private part of one: RFC 7517's and 7518's names for what must never be said. */
 export function publicKeys(said) {
   return Array.isArray(said.keys) && said.keys.every((key) => typeof key.kty === "string" && key.kty !== "oct" && !["d", "p", "q", "dp", "dq", "qi", "oth", "k", "privateKey"].some((part) => part in key));
@@ -97,7 +127,7 @@ export function signInServer(said, base) {
 }
 /** The rules' own address and the one place that signs agents in, both this Lines'. */
 export function protectedResource(said, base) {
-  return said.resource === `${base}/eve/v1/mcp` && Array.isArray(said.authorization_servers) && said.authorization_servers.every((at) => String(at).startsWith(`${base}/`));
+  return said.resource === `${base}/eve/v1/mcp` && Array.isArray(said.authorization_servers) && said.authorization_servers.every((at) => String(at).startsWith(`${base}/`)) && !JSON.stringify(said).includes("mcp-key");
 }
 
 /**
@@ -125,13 +155,17 @@ export async function checkDeploy(base, send = fetch, { tryOn = false } = {}) {
   // A site that is not up refuses everything too, so it must be up first.
   const health = await send(`${base}/eve/v1/health`, { redirect: "manual" });
   results.push({ name: "It is up", status: health.status, ok: health.status === 200 });
-  for (const { name, path, method = "POST", body, refuses, whileOn, says, tells } of DOORS) {
-    const headers = { origin: STRANGER, "sec-fetch-site": "cross-site", "sec-fetch-mode": "cors", ...(method === "POST" ? { "content-type": "application/json" } : {}), ...(method === "OPTIONS" ? { "access-control-request-method": "POST", "access-control-request-headers": "content-type" } : {}) };
+  // Whether an agent can sign in here, so its 401 must say where.
+  const signsIn = (await send(`${base}/.well-known/oauth-protected-resource/eve/v1/mcp`, { redirect: "manual", headers: {} })).status === 200;
+  for (const { name, path, method = "POST", body, refuses, whileOn, says, tells, asServer = false, bearer, challenge } of DOORS) {
+    const from = asServer ? { accept: "application/json, text/event-stream", ...(bearer === undefined ? {} : { authorization: `Bearer ${bearer}` }) } : { origin: STRANGER, "sec-fetch-site": "cross-site", "sec-fetch-mode": "cors" };
+    const headers = { ...from, ...(method === "POST" ? { "content-type": "application/json" } : {}), ...(method === "OPTIONS" ? { "access-control-request-method": "POST", "access-control-request-headers": "content-type" } : {}) };
     const response = await send(`${base}${path}`, { method, redirect: "manual", headers, ...(method === "POST" ? { body: JSON.stringify(body ?? {}) } : {}) });
     const text = method === "GET" && says === undefined && tells === undefined ? (await response.body?.cancel(), "") : await response.text();
     let safe = ((tryOn ? whileOn : undefined) ?? refuses).includes(response.status);
     try {
       safe &&= says === undefined || says(text);
+      safe &&= challenge === undefined || challenge(response.headers.get("www-authenticate"), new URL(base).origin, signsIn);
       if (tells !== undefined && response.status === 200) safe = tells(JSON.parse(text), new URL(base).origin) === true;
     } catch {
       safe = false;

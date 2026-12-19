@@ -524,7 +524,8 @@ test("the owner.json the repo step wrote, redeployed with the copy, leaves the p
   const state = await asOwner("GET", SETUP);
   assert.equal(state.status, 200);
   assert.equal(state.json?.["owner"], true);
-  assert.deepEqual(state.json?.["repos"], { rules: "dana/rules", brief: "dana/issues" });
+  // With Vercel's two names not set, the page is not told which repo is this Lines' own.
+  assert.deepEqual(state.json?.["repos"], { rules: "dana/rules", brief: "dana/issues", own: null });
   assert.notEqual((await asOwner("POST", SETUP, { do: "slack", token: "", secret: "" })).status, 403);
   // A visitor learns only that it has its owner, and the code opens nothing.
   const visitor = browser();

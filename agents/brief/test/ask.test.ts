@@ -23,7 +23,7 @@ const { decide } = await import("@eve-lines/lane");
 const { MOCK_MODEL_ID, mockDecisionModel, spikeLine } = await import("../agent/lib/spike.ts");
 
 const here = (path: string) => new URL(`../${path}`, import.meta.url);
-const as = (authenticator: string) => ({ session: { auth: { current: { authenticator, principalId: "u1", principalType: "user", attributes: {} }, initiator: null } }, abortSignal: undefined });
+const as = (authenticator: string) => ({ session: { auth: { current: { authenticator, principalId: "u1", principalType: "user", attributes: { role: "member", way: "signed-in", id: "c" } }, initiator: null } }, abortSignal: undefined });
 const AGENT = as(AGENT_AUTHENTICATOR);
 const SLACK = as("slack");
 type Tool = { description: string; approval: { request(ctx: unknown): unknown }; execute(input: unknown, ctx: unknown): Promise<unknown> };
@@ -33,7 +33,7 @@ const temps: string[] = [];
 after(() => temps.forEach((t) => rmSync(t, { recursive: true, force: true })));
 
 /** Starts the agent on a copy's files, in a process of its own, and says what it loaded and what ask lists. */
-type Up = { tools: string[]; channels: string[]; description: string; answer: unknown; slack: [number, string]; mcp: number; signsIn: number; routes: string[]; input: unknown; told: [number, string]; quiet: string };
+type Up = { tools: string[]; channels: string[]; description: string; answer: unknown; slack: [number, string]; mcp: number; keyed: number; signsIn: number; routes: string[]; input: unknown; told: [number, string]; quiet: string };
 function start(at: Files, name?: string, settings: Record<string, string> = {}): Up {
   const dir = mkdtempSync(join(tmpdir(), "lines-ask-"));
   temps.push(dir);
@@ -175,6 +175,8 @@ test("with the sign-in server's settings missing, wrong or not https, Lines stil
   const SECRET = { BETTER_AUTH_SECRET: "made-up-secret-of-32-characters-or-more" };
   const good = start(at, undefined, { ...SECRET, BETTER_AUTH_URL: "https://lines.example" });
   assert.equal(good.signsIn, 200, "with an address it will have, an agent is told where to sign in");
+  assert.equal(good.keyed, 401, "and the address for a key is there, and shut");
+  assert.deepEqual(good.routes.filter((r) => r.includes("mcp-key")), ["DELETE", "GET", "POST"].map((method) => `mcp-key ${method} /eve/v1/mcp-key`), "with no sign-in document of its own");
   for (const [what, settings] of Object.entries<Record<string, string>>({
     "nothing set": {},
     "no address": SECRET,
@@ -188,6 +190,7 @@ test("with the sign-in server's settings missing, wrong or not https, Lines stil
     const up = start(at, undefined, settings);
     assert.deepEqual(up.slack, good.slack, `${what}: Slack`);
     assert.equal(up.mcp, 401, `${what}: a stranger's agent`);
+    assert.equal(up.keyed, 401, `${what}: one with a made-up key`);
     assert.deepEqual(up.channels, good.channels, what);
     assert.deepEqual(up.routes, good.routes, `${what}: eve fixes its routes at the build, which may not know the address yet`);
     assert.equal(up.signsIn, what === "no secret" ? 200 : 404, `${what}: where to sign in`);
@@ -301,7 +304,7 @@ test("ask answers a person's agent alone; the Brief's own tools refuse one befor
 test("the channel's caller is who the workbench's check says, and a check that says no one, or throws, lets no one in", async (t) => {
   const request = new Request("https://lines.example/eve/v1/mcp", { method: "POST" });
   const who = { userId: "u1", handle: "someone", role: "member", clientId: "https://client.example/id.json" };
-  assert.deepEqual(await agentAuth(async () => who)(request), { authenticator: AGENT_AUTHENTICATOR, principalId: "u1", principalType: "user", attributes: { role: "member", client: who.clientId } });
+  assert.deepEqual(await agentAuth(async () => who)(request), { authenticator: AGENT_AUTHENTICATOR, principalId: "u1", principalType: "user", attributes: { role: "member", way: "signed-in", id: who.clientId } });
   assert.equal(await agentAuth(async () => null)(request), null);
   const said: string[] = [];
   t.mock.method(console, "error", (line: string) => void said.push(line));

@@ -213,7 +213,7 @@ const takeTurn = (store: Store, key: string): number => {
   return turn;
 };
 /** The laps of this page, one for each rule, the newest press of it. The splits of each that finished are kept in `store`, the last five. */
-export function lapKeeper({ sectors, key: kept }: { sectors: 3 | 4; key: string }, store: Store): LapKeeper {
+export function lapKeeper({ sectors, now = () => sectors, key: kept }: { sectors: 3 | 4; /** As this press finds it, where a read may change it. */ now?: (() => 3 | 4) | undefined; key: string }, store: Store): LapKeeper {
   let runs: readonly Running[] = [];
   const ears = new Set<() => void>();
   const arriving = new Set<string>();
@@ -241,7 +241,7 @@ export function lapKeeper({ sectors, key: kept }: { sectors: 3 | 4; key: string 
         hear(e) {
           if (!began) {
             began = true;
-            const lap = onLap(newLap(sectors), e);
+            const lap = onLap(newLap(now()), e);
             arriving.delete(id);
             return put(lap ? { id, key, lap, says: null, pace: paceOf(past(store, kept)), turn: takeTurn(store, `${kept}.turn`), closed: null } : null);
           }

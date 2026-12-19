@@ -16,7 +16,7 @@ An agent makes the same small choices all day. Which label fits this issue? Is i
 1. **Write the rule.** Pick its type, then write its question and answers, or draft them with the agent in the workbench.
 2. **Race models on your own examples.** A case is something the rule was asked, with the answer a person gave. Closed GitHub issues are the first source. You see the cost before anything is called.
 3. **Sign the winner's lines.**
-4. **Your agent runs it.** In the Brief, it files, suggests, or asks, and every filing has Undo. Asked by your coding agent, it answers, and files nothing.
+4. **Your agent runs it.** In the Brief, it files, suggests, or asks, and every filing has Undo. Asked by your coding agent or a script, it answers, and files nothing.
 
 A rule is one of three types:
 
@@ -36,7 +36,7 @@ A signed rule has up to two lines on the model's score, and they decide what hap
 
 A Flag has its own two lines for yes and for no, and you may sign one side alone. When the Brief is sure of a no, it does nothing.
 
-Asked by your coding agent, a rule files nothing at any score. Its answer says sure or likely, or that a person decides.
+Asked by your coding agent or a script, a rule files nothing at any score. Its answer says sure or likely, or that a person decides.
 
 **You sign every line.** With none signed, or with the model off, a rule asks, or, if all it does is mark something, it adds nothing. It never files what cannot be undone, or anything that reaches outside, such as a comment.
 
@@ -72,7 +72,7 @@ Open `<your app's address>/setup.html` and type your code. The page goes in five
 1. **Email codes.** Optional. Paste a Resend API key, and the address it sends from, if you want to sign in with a code by email. Until you add a domain of your own at Resend, it sends only to your Resend account's own address. That is enough for you.
 2. **Lines' GitHub App.** One press makes it in your GitHub, for your app's address.
 3. **You, the owner.** Sign in, by any way that is on. With no email codes, make the App first, then sign in with GitHub. The first person to sign in here owns this Lines, and the page locks for good: after that, the code opens nothing.
-4. **The repos.** Install the App on the repo whose issues the Brief reads, and on the one your rules are in. They can be the same repo.
+4. **The repos.** Install the App on this Lines' own repo: the one Vercel made when you pressed Deploy, or the fork you deployed. Your rules are kept there, and Lines runs no others. Install it too on the repo whose issues the Brief reads. That may be the same one, or any other of yours.
 5. **Slack, and the Brief's channel.** The page gives you a link that makes Lines' Slack app for your address. Install it, and paste its bot token and signing secret. Then, in the channel where the Brief should post, invite `@Lines`, and type `@Lines` and the code the page shows. That channel becomes the Brief's, and you become the owner in Slack too. The step's last switch posts the Brief at 8 each weekday, in UTC, or in `LINES_ZONE` once you set that in Vercel and deploy again.
 
 Every key the page takes is kept sealed in your own database, and never shown again. Lines makes the secret it seals them with the first time it runs, and keeps it in the same database. So a copy of one table gives nothing away, but a copy of the whole database does. To keep the secret apart, set `BETTER_AUTH_SECRET` in Vercel, to 32 or more random characters, before you open the page. One set there always wins. If it ever changes, what was sealed can no longer be read, and you paste those keys again.
@@ -126,7 +126,7 @@ Anyone can make an account: at `<your app's address>/admin`, they press **Create
 
 The account then waits. In **People**, you give it a yes, as an admin or a member, or a no, which deletes it. **Remove** ends someone's sessions and deletes them. Anyone `LINES_ADMINS` names is in already: a GitHub handle and its number, as ana:1234, or an email address, once they prove it by a code or by Google. Lines never joins two accounts because their addresses match.
 
-**Someone with no GitHub can still give a yes.** A yes is a commit in your rules repo. One who has GitHub linked makes it with their own GitHub key, as before. One with none makes it through your GitHub App, the one people sign in with: in **People**, under **Lines' GitHub App key**, paste the private key GitHub gives you once, and press **Keep this key**. Lines keeps it sealed in your database and never shows it again, to anyone. The commit names the person by their Lines account. With **Own tokens only** on, no one writes without their own GitHub.
+**Someone with no GitHub can still give a yes.** A yes is a commit in this Lines' own repo, where your rules are kept. One who has GitHub linked makes it with their own GitHub key, as before. One with none makes it through your GitHub App, the one people sign in with: in **People**, under **Lines' GitHub App key**, paste the private key GitHub gives you once, and press **Keep this key**. Lines keeps it sealed in your database and never shows it again, to anyone. The commit names the person by their Lines account. With **Own tokens only** on, no one writes without their own GitHub.
 
 **An email address never goes in git.** Where Lines writes who did something, it writes a GitHub handle, or a Lines account's id and name. A check refuses a commit with an address in a rule's folder or in `rules/yeses.json`.
 
@@ -135,7 +135,7 @@ The account then waits. In **People**, you give it a yes, as an admin or a membe
 | Read the rules, the Brief, and the races | Yes | Yes | Yes |
 | Chat, and draft rules with the agent | Yes | Yes | Yes |
 | Start a race, which spends your money | Yes | Yes | No |
-| Connect a coding agent, whose calls spend your money | Yes | Yes | Yes |
+| Connect an application, such as a coding agent, whose asks spend your money | Yes | Yes | Yes |
 | Accept a rule, and sign its lines | Yes | No | No |
 | Say yes or no to people, and remove them | Yes | No | No |
 
@@ -148,7 +148,7 @@ pnpm lines new size
 pnpm lines accept size
 ```
 
-The first asks for the rule's type, where it runs, its question, and its answers. A rule runs in the Brief, on each new issue, or only when asked, by your coding agent. The second shows you its words. To accept it, or to give any yes here, you type the rule's name. In the Brief, it now asks you about every case.
+The first asks for the rule's type, where it runs, its question, and its answers. A rule runs in the Brief, on each new issue, or only when asked, by an application you connect. The second shows you its words. To accept it, or to give any yes here, you type the rule's name. In the Brief, it now asks you about every case.
 
 ### 4. Race models on your cases
 
@@ -180,17 +180,18 @@ Commit, push, and let Vercel deploy. Then, in your channel, mention Lines with t
 
 **The Try box** lets a visitor try your rules. It is off unless you set `LINES_TRY` to `1` and give it a key of your own, in `LINES_TRY_KEY`. Every visitor's try spends that key, so put a budget on it.
 
-### 7. Use your rules in your coding agent
+### 7. Use your rules in your coding agent, or a script
 
-Your signed rules can answer your coding agent too, those in the Brief and those that run only when asked. On Windows, put your app's own address in this, and paste it in PowerShell:
+Your signed rules can answer your coding agent, or a script of your own: those in the Brief and those that run only when asked. In your account, at `<your app's address>/admin`, press **Connect an application**. Pick what it is, and copy the one block the page shows. Your address is in it already. Open a new session in your agent, since one that was open may not see it, and ask. The page then says **Connected**.
 
-```sh
-claude mcp add --transport http --scope user lines https://<your app's address>/eve/v1/mcp; claude mcp login lines
-```
+There are two ways in, and the page shows first the one that fits:
 
-Your account, at `<your app's address>/admin`, shows the same command with your address already in it, and a Copy button. No secret is in it. Claude Code opens Lines in your browser: sign in as you always do, then press **Allow**. The same line is written for Terminal on a Mac or Linux, but it has not been tried there yet.
+- **With a key,** made for that application alone and shown once. No one has to press Allow, so a script can use it.
+- **By signing in,** with no secret to copy. Your browser opens, and you press **Allow**.
 
-Then ask, in Claude Code, by the rule's name: "Ask Lines for the type of owner/name issue 123." It files nothing. What comes back:
+For a script, start from [`ask-with-a-key.mjs`](agents/brief/scripts/ask-with-a-key.mjs): it asks one rule about one issue, and installs nothing.
+
+An ask files nothing. What comes back:
 
 - **A Sort:** its pick, and the score.
 - **A Flag:** yes or no, and how likely yes is.
@@ -200,8 +201,9 @@ Each says whether it is sure or likely, which model answered, and what the call 
 
 - **Who can connect one:** you, an admin, or a member. Never an account that waits.
 - **Every call spends your AI Gateway.** Lines puts no cap on it by day or by person, so put a budget on the Gateway.
-- **To stop one,** press **Disconnect** on your account.
-- **Another agent** takes the address alone: `https://<your app's address>/eve/v1/mcp`. Lines lets no agent register itself, so it must be able to sign in with a client ID metadata document, as Claude Code does. No other agent has been tried yet.
+- **One key may ask 60 times a minute,** to stop a loop that runs away. It is not a spending limit.
+- **To stop one,** press **Disconnect** beside it. Its next ask is refused. If Codex then tells you to sign in, that is wrong for a key: make a new one.
+- **What was tried:** live, with a real model, Claude Code with a key, once. On the built app, with a stand-in for the model, Claude Code and Codex 0.178.0-alpha.5, each both ways, and a script with a key. All of it on Windows. Anything else is under **Something else**, and may not work. Lines lets no application register itself, so one that signs in must do it with a client ID metadata document, as those two do.
 
 `pnpm lines help` lists every command. [`agents/brief/.env.example`](agents/brief/.env.example) names every variable. [`SECURITY.md`](SECURITY.md) says what Lines can and cannot reach.
 
@@ -245,6 +247,7 @@ Your agent gets one tool. A person gets the question, and your function gets the
 | The workbench, on the web: a yes becomes a commit | Proven live on a real repo: an owner signed in by email accepts, and a member's draft the owner accepted, each a commit naming the owner. A pull request in its place is tested on stand-ins only |
 | The workbench, on the web: sign-in by email | Proven live: sign-up by a code, a wrong or spent code refused, the limit on codes, and an unknown address answered like a known one |
 | Your rules in your coding agent | Works on a live Lines: Claude Code, on Windows, signed in and asked three signed rules, once each. The Sort and the Flag answered. The Rate's score was below its call line, so it said a person decides. A Rate that answers with a level is tested on stand-ins only. Not yet tried on a Mac, on Linux, or on a new copy |
+| Connect an application: a key, or a sign-in | Seen live once, on Dec 19, 2026: Claude Code with a key asked a Sort, a real model answered for $0.000016, and after Disconnect its next call was refused. On the built app, with a stand-in for the model: Claude Code and Codex both ways, and a script with a key |
 | Deploy it, on a new copy | Proven live: by the button and the setup page, in about 19 minutes |
 | On a new copy: a member's chat, an admin's race, and the owner's sign | Proven with stand-ins only. Live model calls on a Vercel Hobby team need bought AI Gateway credit, and the page has no exception press yet |
 

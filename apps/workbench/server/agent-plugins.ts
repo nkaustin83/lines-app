@@ -81,3 +81,38 @@ export function agentPlugins<P>(env: Env, kit: AgentKit<P> | undefined, pool: ()
     } as never),
   ];
 }
+
+/** The key plugin's table, under Lines' name, Phase J. */
+export const KEY_TABLE = "lines_api_key";
+/** A key as it is made: lines_, which a secret scanner can know it by, and 64 letters. */
+export const KEY_PREFIX = "lines_";
+export const KEY_SHAPE = /^lines_[A-Za-z]{64}$/;
+/** How much of a key is kept to tell it from another: lines_ and four letters. The plugin's own six would be lines_ for every key. */
+export const KEY_FIRST = 10;
+/** The longest name a person may give one. */
+export const KEY_NAME_MOST = 64;
+/**
+ * The key plugin's own web routes, all shut: Lines makes, lists and ends keys by its own routes, agent-routes.ts, and mounts none of
+ * these. Shut here too, so one that is handed to Better Auth by mistake still answers 404.
+ */
+export const KEY_ROUTES_OFF = ["/api-key/create", "/api-key/get", "/api-key/update", "/api-key/delete", "/api-key/list", "/api-key/verify", "/api-key/delete-all-expired-api-keys"];
+
+/**
+ * The key plugin with Lines' rules, as probe 1 of Dec 19 found it must be set: a key never stands in for a sign-in; its own limit is
+ * off, since it counts by a window each ask moves, and stops a steady asker (asks.ts has Lines' own); and nothing here ends a key by
+ * time or by use, by Nate's order, item 11.
+ */
+export function keyPlugins<P>(apiKey: ((options: never) => P) | undefined): P[] {
+  if (!apiKey) return [];
+  return [
+    apiKey({
+      enableSessionForAPIKeys: false,
+      defaultPrefix: KEY_PREFIX,
+      startingCharactersConfig: { shouldStore: true, charactersLength: KEY_FIRST },
+      requireName: true,
+      maximumNameLength: KEY_NAME_MOST,
+      rateLimit: { enabled: false },
+      schema: { apikey: { modelName: KEY_TABLE } },
+    } as never),
+  ];
+}

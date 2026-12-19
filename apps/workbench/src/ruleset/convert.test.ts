@@ -34,8 +34,8 @@ test("only Nate's press: another person, an agent, or no owner converts nothing"
 test("a rule that does not fit, or has no project, workflow, or type, is refused in words", async () => {
   const { convert, wrote } = setUp();
   assert.deepEqual(await convert({ rule: { ...rule, question: "" }, labels }, nate), { outcome: "refused", why: "It is not ready: the question is empty. Nothing changed." });
-  assert.equal(needsOf(rule, { ...labels, project: null }), "it needs a project");
-  assert.equal(needsOf(rule, { ...labels, workflow: null }), "it needs a workflow");
+  assert.equal(needsOf(rule, { ...labels, project: null }), "pick its project");
+  assert.equal(needsOf(rule, { ...labels, workflow: null }), "pick its workflow");
   assert.equal(needsOf(rule, { ...labels, type: null }), "say what it does");
   assert.equal(needsOf(rule, labels), null);
   assert.deepEqual(wrote, []);

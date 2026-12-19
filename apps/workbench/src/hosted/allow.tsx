@@ -4,7 +4,7 @@
 import { Button, Notice } from "@wxbase/ui";
 import { useEffect, useState } from "react";
 
-import type { Agent } from "./agents.tsx";
+import type { Agent } from "./applications-door.ts";
 import { Alone } from "./alone.tsx";
 import { AT } from "./hosted-place.ts";
 

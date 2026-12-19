@@ -5,7 +5,7 @@
 // It imports nothing that is not node's own: packages/rules is handed to it, by the channel that serves it in agents/brief.
 import type { Admin, Env, Outside } from "./sign-in.ts";
 import { draftRoutes } from "./drafts.ts";
-import { agentRoutes } from "./agent-routes.ts";
+import { agentRoutes, type RulesOn } from "./agent-routes.ts";
 import { agentAuthRoutes } from "./agent-sign-in.ts";
 import { keptRoutes } from "./kept.ts";
 import { commentRoutes, forgetGone } from "./comments.ts";
@@ -50,6 +50,20 @@ export type BriefToday = { at: string | null; filed: number; asked: number; /** 
 export const answer = (status: number, body: unknown, headers?: Record<string, string>): Response => Response.json(body, { status, ...(headers ? { headers } : {}) });
 export const no = (status: number, why: string, more: object = {}): Response => answer(status, { why, ...more });
 
+/** This Lines' own repo, the one Vercel builds it from, whose rules are the ones it runs. Null where Vercel does not say, as on a machine. */
+export function ownRepoOf(env: Env): string | null {
+  const [owner, repo] = [env["VERCEL_GIT_REPO_OWNER"], env["VERCEL_GIT_REPO_SLUG"]];
+  return owner && repo && /^[A-Za-z0-9._-]+$/.test(owner) && /^[A-Za-z0-9._-]+$/.test(repo) ? `${owner}/${repo}` : null;
+}
+/**
+ * Where the rules are kept in a repo that is not this Lines' own: then it runs none of them, since it runs the rules it was built with. Null
+ * where they are one, whatever the letters' size, as GitHub reads them, and where it is not known which is its own.
+ */
+export function elsewhereOf(env: Env): { kept: string; own: string } | null {
+  const [at, own] = [repoOf(env), ownRepoOf(env)];
+  const kept = at && `${at.owner}/${at.repo}`;
+  return kept && own && kept.toLowerCase() !== own.toLowerCase() ? { kept, own } : null;
+}
 /** The repo this Lines' rules are in, which need not be the one the Brief reads, LINES_REPO, and how a yes goes into it. Null when the settings do not say, or say it wrong. */
 export function repoOf(env: Env): { owner: string; repo: string; branch: string; via: "commit" | "pr" } | null {
   const [owner, repo, ...more] = env["LINES_RULES_REPO"]?.split("/") ?? [env["VERCEL_GIT_REPO_OWNER"], env["VERCEL_GIT_REPO_SLUG"]];
@@ -176,7 +190,7 @@ function briefRoute(read: () => Promise<BriefToday>, outside: Outside) {
 }
 
 /** Everything the hosted workbench answers. The channel in agents/brief serves each as it is. `race` and `pool` are there where there is a database. */
-export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number; /** Times a press's parts, in ms. */ clock?: () => number; race?: RaceKit; pool?: () => PeoplePool; /** What carries every call to GitHub and Slack: outside.ts's door, in agents/brief. */ send?: typeof fetch; /** The runs lane's prefilled Slack app link, for the setup page. */ slackLink?: (address: string) => string; /** The last Brief, from the Brief's own store, by the runs lane's reader: Nate's shell order, Part 2. */ briefToday?: () => Promise<BriefToday>; /** The Env as Vercel has it, under the saved settings, when `env` is settingsEnv's: what a setting is saved against. */ base?: Env }): Route[] {
+export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number; /** Times a press's parts, in ms. */ clock?: () => number; race?: RaceKit; pool?: () => PeoplePool; /** What carries every call to GitHub and Slack: outside.ts's door, in agents/brief. */ send?: typeof fetch; /** The runs lane's prefilled Slack app link, for the setup page. */ slackLink?: (address: string) => string; /** The last Brief, from the Brief's own store, by the runs lane's reader: Nate's shell order, Part 2. */ briefToday?: () => Promise<BriefToday>; /** The rules the ask tool answers now, by name, in its own order: Phase J. */ rulesOn?: RulesOn; /** The Env as Vercel has it, under the saved settings, when `env` is settingsEnv's: what a setting is saved against. */ base?: Env }): Route[] {
   const { env, now = () => Date.now(), clock = () => performance.now() } = given;
   const base = given.pool ?? given.race?.pool;
   const rulesAt = repoOf(env);
@@ -197,8 +211,10 @@ export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number
       // A rule the owner deleted takes its comments with it, however it was deleted: shell Part 6.
       const talkPool = outside.pool ?? outside.race?.pool;
       if (talkPool) await forgetGone(talkPool as () => PeoplePool, files).catch(() => undefined);
-      const waits = await behind(got.files, got.at).catch(() => null);
-      return answer(200, { files, ...(waits ? { behind: waits } : {}), ...(pulls ? { pulls } : {}), at: got.at, repo: `${repo.owner}/${repo.repo}`, branch: repo.branch, via: repo.via });
+      // Rules kept in another repo are in no build of this Lines, so none is on its way, and the page says so in place of "updating".
+      const away = elsewhereOf(env);
+      const waits = away ? null : await behind(got.files, got.at).catch(() => null);
+      return answer(200, { files, ...(waits ? { behind: waits } : {}), ...(away ? { elsewhere: away } : {}), ...(pulls ? { pulls } : {}), at: got.at, repo: `${repo.owner}/${repo.repo}`, branch: repo.branch, via: repo.via });
     } catch (e) {
       return trouble(e);
     }
@@ -244,8 +260,8 @@ export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number
     { method: "POST", path: RULES, handler: press },
     ...(pool ? peopleRoutes(pool, outside) : []),
     ...(pool ? draftRoutes(pool, outside) : []),
-    // The coding agents a person connected, and Disconnect: G2 redone.
-    ...(pool ? agentRoutes(pool, outside) : []),
+    // The applications a person connected, a key for one, and Disconnect: Phase J.
+    ...(pool ? agentRoutes(pool, outside, given.rulesOn) : []),
     // The sign-in server for agents: authorize, token, Allow, revoke, keys, and its metadata. Nothing else of it is mounted.
     ...(pool ? agentAuthRoutes(outside) : []),
     // What each person keeps for themselves, their own alone: shell Part 5.

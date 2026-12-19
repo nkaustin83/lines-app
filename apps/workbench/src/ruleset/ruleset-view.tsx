@@ -13,10 +13,12 @@ import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react
 
 import { RULE_SURFACE_CSS } from "../drafts/rule-surface-css.ts";
 import { RuleFields } from "../drafts/rule-surface.tsx";
-import type { Converted } from "./convert.ts";
+import { type Converted, pickOf } from "./convert.ts";
 import { insightsOf } from "./insight.ts";
 import { linked } from "./linked.tsx";
 import { type LapKeeper, lapKeeper, type LapListener, rowOf, type Running } from "./convert-lap.ts";
+import { type Elsewhere, keptElsewhere } from "./elsewhere.ts";
+import { leave } from "./leave.ts";
 import { liveNext, liveWords, type Updating } from "./live.ts";
 import { NewRule } from "./new-rule.tsx";
 import type { LeftAt } from "./left.ts";
@@ -54,10 +56,11 @@ import {
   type View,
   type Where,
   WHERE_WORDS,
+  NO_BRIEF,
   whereOf,
 } from "./ruleset.ts";
 
-export type Ruleset = { items: readonly RulesetItem[]; lists: Lists; problems: readonly { file: string; problem: string }[]; folder: Folder | null; /** What the Brief runs, or null where that is not known. */ briefOf?: BriefAt; /** The newest change the running Lines does not have yet, of any rule. */ updating?: Updating | null; /** A yes here goes into a pull request, and counts once the owner merges it. */ merges?: boolean; /** The rules are being read again, as after a press. A check waits on this, never on a time. */ reading?: boolean | undefined };
+export type Ruleset = { items: readonly RulesetItem[]; lists: Lists; problems: readonly { file: string; problem: string }[]; folder: Folder | null; /** What the Brief runs, or null where that is not known. */ briefOf?: BriefAt; /** The newest change the running Lines does not have yet, of any rule. */ updating?: Updating | null; /** A yes here goes into a pull request, and counts once the owner merges it. */ merges?: boolean; /** The rules are kept in a repo that is not this Lines' own, so it runs none of them. */ elsewhere?: Elsewhere | null; /** The rules are being read again, as after a press. A check waits on this, never on a time. */ reading?: boolean | undefined };
 export type RulesetDoor = {
   /** The same one until something changes. */
   now(): Ruleset;
@@ -81,7 +84,7 @@ export type RulesetDoor = {
   /** `on` hears the press as it goes, sector by sector: convert-lap.ts. */
   convert(key: string, on?: LapListener): Promise<Converted>;
   /** How many sectors a Convert has here, and where the splits of the last ones are kept. Left out where nothing converts. */
-  lap?: { sectors: 3 | 4; key: string } | undefined;
+  lap?: { sectors: 3 | 4; now?: () => 3 | 4; key: string } | undefined;
   /** Undo, Turn off, Turn on, Reopen, or Delete, for a rule or a draft. It asks first, and `yes` is the press that answers. */
   change(key: string, change: Change, yes: boolean): Promise<Converted>;
   /** wb-14: labeling a rule's cases, where there is a server to keep them. */
@@ -351,7 +354,7 @@ function Row({ item, ruleset, door, under, said, racing: goes, onRacing, onOpen,
           {liveWords(item.live, rule.id, { signed: item.state === "signed", runs: !draft && !item.off, asked: where === "asked" })}
         </p>
       ) : null}
-      {item.needs ? <p className="m-0 text-sm text-attn">Before it can be converted, {item.needs}.</p> : null}
+      {item.needs ? <p className="m-0 text-sm text-attn">Before it can be converted, {!door.readOnly && item.needs === pickOf(labels) ? "press Keep writing and " : ""}{item.needs}.</p> : null}
       {draft && !door.readOnly
         ? insightsOf(rule, labels, brief)
             .filter((i) => i.rethink || i.id === "runs")
@@ -633,6 +636,7 @@ function Write({ item, ruleset, door, laps, run, onBack }: { item: RulesetItem; 
                 choices={(["brief", "asked"] as const).filter((w) => w === "asked" || brief).map((w) => ({ value: w, words: WHERE_WORDS[w] }))}
                 onPick={(v) => (v ? change(rule, runAt(labels, v as Where, brief, ruleset.lists)) : undefined)}
               />
+              {brief ? null : <p className="m-0 mt-1 text-xs text-text-2">{NO_BRIEF}</p>}
             </div>
           </div>
           <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] items-start gap-3">
@@ -657,8 +661,8 @@ function Write({ item, ruleset, door, laps, run, onBack }: { item: RulesetItem; 
         {item.pull ? <PullOpen pull={item.pull} /> : null}
         {run ? <ConvertLap run={run} next={null} arrives={() => false} /> : null}
         {told ? <Notice kind="warning">{linked(told)}</Notice> : null}
-        <Insights item={item} brief={brief} />
-        <p className="m-0 text-sm text-text-2">{door.send ? "Send to owner puts a copy in the owner's Rules, who may change it and convert it. Yours stays here." : item.needs ? `Before it can be converted, ${item.needs}.` : `${ruleset.merges ? "Convert opens a pull request. Once you merge it, the rule is in Rules, accepted." : "Convert puts it in Rules, accepted."} Its lines are signed apart, after a race.`}</p>
+        <Insights item={item} brief={brief} elsewhere={Boolean(ruleset.elsewhere)} />
+        <p data-convert-waits={!door.send && item.needs ? "" : undefined} className={cx("m-0 text-sm", !door.send && item.needs ? "text-attn" : "text-text-2")}>{door.send ? "Send to owner puts a copy in the owner's Rules, who may change it and convert it. Yours stays here." : item.needs ? `Before it can be converted, ${item.needs}${item.needs === pickOf(labels) ? ", at the top of this form" : ""}.` : `${ruleset.merges ? "Convert opens a pull request. Once you merge it, the rule is in Rules, accepted." : "Convert puts it in Rules, accepted."} Its lines are signed apart, after a race.`}</p>
         <div className="flex flex-wrap gap-2">
           <Button tone="primary" disabled={busy || (!door.send && (item.needs !== null || item.pull !== undefined))} onClick={convert}>
             {door.send ? "Send to owner" : "Convert"}
@@ -673,13 +677,13 @@ function Write({ item, ruleset, door, laps, run, onBack }: { item: RulesetItem; 
 }
 
 /** What to know before a rule is converted, in the form, above Convert. It advises, and never blocks. */
-function Insights({ item, brief }: { item: RulesetItem; brief: BriefAt }) {
+function Insights({ item, brief, elsewhere }: { item: RulesetItem; brief: BriefAt; elsewhere: boolean }) {
   if (isBlank(item)) return null;
   return (
     <section data-rule-insight="" aria-label="Before you convert it" className="grid gap-1 rounded-sm border border-border-2 bg-bg-2 px-3 py-2">
       <h3 className="m-0 text-sm font-label">Before you convert it</h3>
       <ul className="m-0 grid gap-1 pl-4 text-sm">
-        {insightsOf(item.rule, item.labels, brief).map((i) => (
+        {insightsOf(item.rule, item.labels, brief, elsewhere).map((i) => (
           <li key={i.id} className={i.rethink ? "text-attn" : "text-text-2"}>
             {i.says}
           </li>
@@ -821,7 +825,7 @@ function Rules({ door, laps }: { door: RulesetDoor; laps: LapKeeper | null }) {
   const runs = useSyncExternalStore(laps?.listen ?? noPeople, laps?.now ?? (() => noRuns));
   const waiting = useSyncExternalStore(door.people?.listen ?? noPeople, door.people?.waiting ?? none);
   const [panel, setPanel] = useState<"people" | "account" | null>(null);
-  const press = (which: "people" | "account") => setPanel(panel === which ? null : which);
+  const press = (which: "people" | "account") => leave(() => setPanel(panel === which ? null : which));
   const [writing, setWritingNow] = useState<string | null>(() => door.left.read().writing);
   const [said, setSaid] = useState<Said | null>(null);
   // New rule, before a word is written: its type, then where it runs.
@@ -858,11 +862,17 @@ function Rules({ door, laps }: { door: RulesetDoor; laps: LapKeeper | null }) {
           ) : null}
         </div>
       ) : null}
+      {ruleset.elsewhere && !(panel && !item) ? (
+        <div data-rules-elsewhere="" className="max-w-[46rem]">
+          <Notice kind="warning">{keptElsewhere(ruleset.elsewhere)}</Notice>
+        </div>
+      ) : null}
       {panel && !item ? (
-        <PanelHere body={panel === "people" ? door.people?.body : door.account?.body} onBack={() => setPanel(null)} />
+        <PanelHere body={panel === "people" ? door.people?.body : door.account?.body} onBack={() => leave(() => setPanel(null))} />
       ) : starting && door.write ? (
         <NewRule
           brief={ruleset.briefOf ?? null}
+          elsewhere={Boolean(ruleset.elsewhere)}
           onBack={() => setStarting(false)}
           onStart={(form, where) => {
             setStarting(false);

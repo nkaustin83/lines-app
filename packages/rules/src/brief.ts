@@ -12,7 +12,7 @@
 // yes changes it, so a yes given anywhere deploys the right rules, and a test fails when it is stale.
 import { doesOf, orderFor, typesOf } from "@eve-lines/shapes";
 
-import { BRIEF_OF, LISTS, NotItsShape, ORDER, OWNER, YESES, type Files } from "./files.ts";
+import { BRIEF_OF, GENERATED, LISTS, NotItsShape, ORDER, OWNER, ruleFile, sameText, textOf, YESES, type Files } from "./files.ts";
 import { readRuleset, type Ruleset, type RuleState } from "./ruleset.ts";
 
 /** Every accepted rule that is on: the Brief's first, in the order each issue's cards open in, then the rest by what each does and its id. */
@@ -76,4 +76,40 @@ export async function briefRulesSource(files: Files): Promise<string> {
     `export const briefLines = { version: 1, lines: [${signed.length ? `\n${signed.map((line) => `  ${JSON.stringify(line)},`).join("\n")}\n` : ""}] } as const;`,
     "",
   ].join("\n");
+}
+
+/** The Brief's list as rules/ says it now, or every file that keeps it from being made. */
+export type BriefList =
+  | {
+      readonly ok: true;
+      readonly source: string;
+      /** Whether the copy holds this very list already. */
+      readonly current: boolean;
+      /** The rules the Brief runs, and those that answer only when asked. */
+      readonly runs: readonly string[];
+      readonly asked: readonly string[];
+    }
+  | { readonly ok: false; readonly why: string; readonly unread: readonly string[] };
+
+/** What every copy has, from the first public one on. Where one of them is gone, so is the rest, or a part of it. */
+const ALWAYS = [OWNER, BRIEF_OF, LISTS];
+
+/**
+ * What `lines brief` and the app's build both write, by the orchestrator's call of Dec 19. The list alone says what the app runs, so
+ * a stale one is written again: rules/ holds the owner's yeses, and a person with no terminal could not mend it. Where a file of rules/
+ * cannot be read there is no list, since any would be a guess: before this, a rule with a conflict mark in it was left out with no
+ * word. A copy with no rule accepted is not that, and has an empty list.
+ */
+export async function briefListOf(files: Files): Promise<BriefList> {
+  const set = await readRuleset(files);
+  const gone = [
+    ...ALWAYS.filter((path) => textOf(files, path) === undefined),
+    // An accepted rule with no labels would be left out, since nothing says where it runs.
+    ...set.rules.filter((r) => r.state !== "draft" && !r.off && textOf(files, ruleFile(r.id, "labels.json")) === undefined).map((r) => ruleFile(r.id, "labels.json")),
+  ];
+  const unread = [...gone.map((file) => ({ file, problem: "It is not there." })), ...set.problems.filter((p) => p.unread)];
+  if (unread.length) return { ok: false, why: `Your rules cannot be read, so Lines will not guess which ones run. ${unread.map((p) => `${p.file}: ${p.problem}`).join(" ")}`, unread: unread.map((p) => p.file) };
+  const source = await briefRulesSource(files);
+  const rules = listed(set);
+  return { ok: true, source, current: sameText(textOf(files, GENERATED), source), runs: rules.filter((r) => r.inBrief).map((r) => r.id), asked: rules.filter((r) => !r.inBrief).map((r) => r.id) };
 }

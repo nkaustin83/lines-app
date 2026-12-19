@@ -50,7 +50,7 @@ export async function agentCaller(request: Request, outside: Pick<Outside, "env"
     const clientId = typeof payload["azp"] === "string" ? payload["azp"] : typeof payload["client_id"] === "string" ? payload["client_id"] : null;
     if (!userId || !clientId) return null;
     if (!(await (deps.allowed ?? consentStands(deps.pool))(userId, clientId))) return null;
-    const [user] = (await deps.pool().query(`select "id", "login", "githubId", "name", "email", "role" from "lines_user" where "id" = $1`, [userId])).rows;
+    const [user] = (await deps.pool().query(`select "id", "login", "githubId", "name", "email", "emailVerified", "role" from "lines_user" where "id" = $1`, [userId])).rows;
     if (!user) return null;
     const role = roleOf(outside as Outside, user);
     const handle = signerOf(user);

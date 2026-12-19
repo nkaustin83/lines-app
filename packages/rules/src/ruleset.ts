@@ -63,7 +63,8 @@ export interface Ruleset {
   readonly order: Order | null;
   readonly briefOf: BriefOf | null;
   readonly yeses: Yeses;
-  readonly problems: readonly { readonly file: string; readonly problem: string }[];
+  /** `unread` is true when the file could not be read at all, so what it says is not in here. */
+  readonly problems: readonly { readonly file: string; readonly problem: string; readonly unread?: true }[];
 }
 
 /**
@@ -82,13 +83,13 @@ export function ownersFormOf(signer: string | null, ownerSigners: readonly strin
 
 /** Reads it all. A file that does not fit its shape is a problem in words, and never stops the rest. */
 export async function readRuleset(files: Files): Promise<Ruleset> {
-  const problems: { file: string; problem: string }[] = [];
+  const problems: { file: string; problem: string; unread?: true }[] = [];
   const read = <T>(path: string, shape: (value: unknown) => T): T | null => {
     try {
       return readAs(files, path, shape);
     } catch (error) {
       if (!(error instanceof NotItsShape)) throw error;
-      problems.push({ file: path, problem: "It cannot be read: it does not fit its shape." });
+      problems.push({ file: path, problem: "It cannot be read: it does not fit its shape.", unread: true });
       return null;
     }
   };
@@ -109,7 +110,7 @@ export async function readRuleset(files: Files): Promise<Ruleset> {
     const rule = read(path, parseRule);
     if (rule === null) continue;
     if (rule.id !== id) {
-      problems.push({ file: path, problem: `It names itself ${rule.id}, and its folder is ${id}.` });
+      problems.push({ file: path, problem: `It names itself ${rule.id}, and its folder is ${id}.`, unread: true });
       continue;
     }
     const labels = read(ruleFile(id, "labels.json"), parseLabels);

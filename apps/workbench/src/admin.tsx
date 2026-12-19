@@ -9,7 +9,8 @@ import { AppKeyBox } from "./hosted/app-key.tsx";
 import { appKeyDoor } from "./hosted/app-key-door.ts";
 import { AccountPanel } from "./hosted/account.tsx";
 import { accountDoor } from "./hosted/account-door.ts";
-import { AgentsPanel, agentsDoor } from "./hosted/agents.tsx";
+import { ApplicationsPanel } from "./hosted/applications.tsx";
+import { applicationsDoor } from "./hosted/applications-door.ts";
 import { AllowPage, asksToAllow } from "./hosted/allow.tsx";
 import { isOwnAuthorize } from "../server/agent-gate.ts";
 import { followingStore, keptDoor } from "./hosted/kept-store.ts";
@@ -103,8 +104,8 @@ if (!handle || !role) {
   const kept = followingStore(localStorage, id, keptDoor(get));
   await Promise.race([kept.start(), new Promise((r) => setTimeout(r, 3000))]);
   addEventListener("pagehide", () => void kept.flush());
-  // Your account, and your coding agents: G2 redone.
-  door.account = { body: (<><AccountPanel me={{ name, handle, github, role }} gitHubOn={ways.github} door={accountDoor(get)} go={{ to: go, again: () => location.reload() }} forget={() => kept.forget()} /><AgentsPanel door={agentsDoor(get)} origin={location.origin} /></>) };
+  // Your account, and Applications: Phase J.
+  door.account = { body: (<><AccountPanel me={{ name, handle, github, role }} gitHubOn={ways.github} door={accountDoor(get)} go={{ to: go, again: () => location.reload() }} forget={() => kept.forget()} /><ApplicationsPanel door={applicationsDoor(get)} origin={location.origin} owner={role === "owner"} /></>) };
   if (people) door.people = { waiting: () => waitingIn(people.now()).length, listen: people.listen, body: (<><PeopleList door={people} /><AppKeyBox door={appKeyDoor(get)} /></>) };
   if (people) {
     void people.refresh();

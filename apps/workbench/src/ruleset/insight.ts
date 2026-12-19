@@ -5,12 +5,13 @@
 // Code can tell what the rule will do, from its labels and its floor, and what it lacks. It can also see words that often
 // mean a date or a field decides, so no model is needed: planning's word, Dec 9, "A rule a date or a field decides, like
 // stale, needs no model and no race: code decides it." Whether the rule is a good idea takes judgment: wb-eve-insight asks.
+import { CONVERTED_ELSEWHERE } from "./elsewhere.ts";
 import type { Rule } from "@eve-lines/shapes";
 
 import { type BriefAt, type Labels, whereOf } from "./ruleset.ts";
 
 export type Insight = {
-  id: "date" | "field" | "not-new" | "runs" | "quiet" | "asked" | "cases";
+  id: "date" | "field" | "not-new" | "runs" | "quiet" | "asked" | "elsewhere" | "cases";
   /** True when it says to think again about the rule. The rest say what it will do. */
   rethink: boolean;
   says: string;
@@ -22,8 +23,8 @@ const NOT_NEW = /\b(stale|outdated|overdue|inactive|no longer|still (?:needs?|ac
 
 const wordIn = (text: string, at: RegExp) => at.exec(text)?.[0] ?? null;
 
-/** `brief` is the project and workflow the Brief runs: rules/brief.json. */
-export function insightsOf(rule: Rule, labels: Labels, brief: BriefAt): Insight[] {
+/** `brief` is the project and workflow the Brief runs: rules/brief.json. `elsewhere`: the rules are in a repo this Lines does not run. */
+export function insightsOf(rule: Rule, labels: Labels, brief: BriefAt, elsewhere = false): Insight[] {
   const out: Insight[] = [];
   // A rule's id and its options' ids are words too, joined by dashes.
   const text = [rule.id, rule.question, ...rule.options.flatMap((o) => [o.id, o.sentence])].map((s) => s.replaceAll("-", " ")).join(". ");
@@ -34,7 +35,8 @@ export function insightsOf(rule: Rule, labels: Labels, brief: BriefAt): Insight[
   const where = whereOf(labels, brief);
   const old = where === "brief" ? wordIn(text, NOT_NEW) : null;
   if (old) out.push({ id: "not-new", rethink: true, says: `It says "${old}", but it will be asked about new issues. Most of those would get the same answer.` });
-  if (where === "brief" && rule.floor === "ask") out.push({ id: "runs", rethink: false, says: "Once you convert it, the Brief asks you about it on every new GitHub issue, until you sign its lines." });
+  if (elsewhere && where) out.push({ id: "elsewhere", rethink: true, says: CONVERTED_ELSEWHERE });
+  else if (where === "brief" && rule.floor === "ask") out.push({ id: "runs", rethink: false, says: "Once you convert it, the Brief asks you about it on every new GitHub issue, until you sign its lines." });
   else if (where === "brief") out.push({ id: "quiet", rethink: false, says: "Once you convert it, it adds nothing to the Brief until you sign its lines." });
   else if (where === "asked") out.push({ id: "asked", rethink: false, says: "Once you convert it and sign its lines, your coding agent can ask it. Until then nothing runs it, and it asks you nothing." });
   out.push({ id: "cases", rethink: false, says: "Its lines are signed after a race, which measures models on cases a person labeled." });

@@ -187,7 +187,7 @@ test("a draft says what it lacks, Convert waits for it, and a list takes a new e
   await row(page, "has-steps").getByRole("button", { name: "Keep writing" }).click();
   const labels = page.locator("[data-rule-labels]");
   await labels.getByLabel("Workflow").selectOption("");
-  await expect(page.getByText("Before it can be converted, it needs a workflow.")).toBeVisible();
+  await expect(page.getByText("Before it can be converted, pick its workflow, at the top of this form.")).toBeVisible();
   await expect(button(page, "Convert")).toBeDisabled();
   await labels.getByLabel("Workflow").selectOption("+add");
   await labels.getByLabel("A new workflow").fill("Old Issues");

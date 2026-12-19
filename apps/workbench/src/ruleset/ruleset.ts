@@ -23,6 +23,11 @@ export const FIRST_TYPES = ["label", "route", "mark"];
 export type BriefAt = { readonly project: string; readonly workflow: string } | null;
 export type Where = "brief" | "asked";
 export const WHERE_WORDS: Record<Where, string> = { brief: "In the Brief, on new GitHub issues", asked: "Only when asked" };
+/**
+ * Why In the Brief is not there to pick, and what brings it back. The Brief runs the rules this Lines was built with, its own repo's, so a
+ * rules repo of its own has none to offer. It is said wherever the choice is left out, so no one looks for it.
+ */
+export const NO_BRIEF = "In the Brief is not here to pick, since rules/brief.json does not say what the Brief runs. It comes back once your rules are in this Lines' own repo, with that file beside them.";
 /** Where a rule runs, by its labels, or null while nothing says yet. */
 export const whereOf = (l: Labels, brief: BriefAt): Where | null =>
   !l.project && !l.workflow && !l.runs ? null : runsInBrief({ project: l.project ?? "", workflow: l.workflow ?? "", runs: l.runs }, brief) ? "brief" : "asked";

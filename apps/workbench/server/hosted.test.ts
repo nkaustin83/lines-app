@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { hostedRoutes, repoOf, RULES, type Rules } from "./hosted.ts";
+import { elsewhereOf, hostedRoutes, ownRepoOf, repoOf, RULES, type Rules } from "./hosted.ts";
 import { type Auth, type Env, ROUTES } from "./sign-in.ts";
 
 const ADDRESS = "https://lines.example";
@@ -53,6 +53,16 @@ test("a signed-in admin reads the rules, and only the rules, from their own repo
   assert.deepEqual(got.body, { files: { "rules/stale/rule.json": "{}" }, at: "before", repo: "ana/lines", branch: "main", via: "commit" });
   assert.deepEqual(did, [["repo", { token: TOKEN, owner: "ana", repo: "lines", branch: "main" }]]);
   assert.equal(got.headers.get("cache-control"), "no-store");
+});
+
+test("rules kept in a repo that is not this Lines' own: the page is told where they are and which is its own, and waits for no update", async () => {
+  const away = { VERCEL_GIT_REPO_OWNER: "ana", VERCEL_GIT_REPO_SLUG: "lines", LINES_RULES_REPO: "ana/rules", LINES_RULES_BRANCH: "main" };
+  const got = await setUp({ env: away }).ask("GET", RULES);
+  assert.deepEqual([got.body["repo"], got.body["elsewhere"], got.body["behind"]], ["ana/rules", { kept: "ana/rules", own: "ana/lines" }, undefined]);
+  // One repo, whatever its letters' size; and none is claimed to be its own where Vercel does not say.
+  assert.equal(elsewhereOf({ ...ENV, LINES_RULES_REPO: "Ana/Lines" }), null);
+  for (const missing of ["VERCEL_GIT_REPO_OWNER", "VERCEL_GIT_REPO_SLUG"]) assert.equal(elsewhereOf({ ...ENV, ...away, [missing]: undefined }), null, missing);
+  assert.equal(ownRepoOf({ VERCEL_GIT_REPO_OWNER: "a b", VERCEL_GIT_REPO_SLUG: "x" }), null);
 });
 
 test("a visitor reads nothing, changes nothing, and nothing at all is done", async () => {

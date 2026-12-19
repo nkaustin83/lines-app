@@ -32,7 +32,9 @@ for (const folder of ["tools", "channels"]) {
 }
 await import(new URL("agent.ts", agent).href);
 const { AGENT_AUTHENTICATOR } = await import(new URL("lib/mcp.ts", agent).href);
-const ctx = { session: { auth: { current: { authenticator: AGENT_AUTHENTICATOR } } } };
+/** A made-up person's application, as a channel lets one in. */
+const someone = { authenticator: AGENT_AUTHENTICATOR, principalId: "u1", principalType: "user", attributes: { role: "member", way: "signed-in", id: "c" } };
+const ctx = { session: { auth: { current: someone } } };
 const { ask } = loaded.tools;
 // No model is ever reached from here, whatever rule is named and whatever keys this machine holds: each rule reads this when asked.
 process.env.LINES_DECISION_MODEL = "off";
@@ -50,10 +52,12 @@ const hello = JSON.stringify({ type: "url_verification", challenge: "made-up-cha
 const at = String(Math.floor(Date.now() / 1000));
 const slack = await asked("slack", "POST", "/eve/v1/slack", { headers: { "x-slack-request-timestamp": at, "x-slack-signature": `v0=${createHmac("sha256", process.env.SLACK_SIGNING_SECRET).update(`v0:${at}:${hello}`).digest("hex")}` }, body: hello });
 const mcp = await asked("mcp", "POST", "/eve/v1/mcp", { headers: { accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+// The address for a key, Phase J, asked by one with a made-up key.
+const keyed = await asked("mcp-key", "POST", "/eve/v1/mcp-key", { headers: { accept: "application/json, text/event-stream", authorization: "Bearer lines_made-up" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
 const signsIn = (await asked("mcp", "GET", "/.well-known/oauth-protected-resource/eve/v1/mcp"))?.[0] ?? null;
 // A person's agent that connected to an earlier build asks this one as it did: no handshake first, and no session named.
 const { mcpChannel } = await import("eve/channels/mcp");
-const mine = mcpChannel({ auth: async () => ({ authenticator: AGENT_AUTHENTICATOR, principalId: "u1", principalType: "user", attributes: {} }), agent: false, tools: true }).routes.find((r) => r.method === "POST");
+const mine = mcpChannel({ auth: async () => someone, agent: false, tools: true }).routes.find((r) => r.method === "POST");
 const called = { jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "ask", arguments: { rule: name ?? "none", title: "x", body: "" } } };
 const told = await mine.handler(new Request("http://127.0.0.1:4999/eve/v1/mcp", { method: "POST", headers: { host: "127.0.0.1:4999", "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-11-25" }, body: JSON.stringify(called) }), {
   describe: async () => ({ name: "Lines", skills: [], tools: [{ approval: true, name: "ask", description: ask.description, inputSchema: { type: "object", properties: {} } }] }),
@@ -75,5 +79,5 @@ const quiet = briefBlocks("a/b", [], { noRules: jobs.length === 0 }).text;
 /** Every path eve would fix when it builds. They must not turn on a setting, since a build may not have it. */
 const routes = Object.entries(loaded.channels).flatMap(([name, channel]) => channel.routes.map((r) => `${name} ${r.method} ${r.path}`)).sort();
 
-process.stdout.write(`\n${JSON.stringify({ slack, mcp: mcp?.[0] ?? null, signsIn, routes, tools: Object.keys(loaded.tools).sort(), channels: Object.keys(loaded.channels).sort(), description: ask.description, input: z.toJSONSchema(ask.inputSchema), told: [told.status, toldWords], quiet, answer: name ? await ask.execute({ rule: name, title: "x", body: "" }, ctx) : null })}\n`);
+process.stdout.write(`\n${JSON.stringify({ slack, mcp: mcp?.[0] ?? null, keyed: keyed?.[0] ?? null, signsIn, routes, tools: Object.keys(loaded.tools).sort(), channels: Object.keys(loaded.channels).sort(), description: ask.description, input: z.toJSONSchema(ask.inputSchema), told: [told.status, toldWords], quiet, answer: name ? await ask.execute({ rule: name, title: "x", body: "" }, ctx) : null })}\n`);
 process.exit(0);

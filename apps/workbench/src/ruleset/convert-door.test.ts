@@ -31,7 +31,7 @@ const settle = async () => {
 const told = (heard: readonly LapEvent[]) => heard.map(({ sector, state, why, url, splits }) => [`${sector} ${state}`, ...(why ?? url ?? splits ? [why ?? url ?? splits] : [])]);
 const THROUGH = [["1 start"], ["1 end"], ["2 start"], ["2 end"], ["3 start"], ["3 end"]];
 
-const onGitHub = async (how: { via?: "commit" | "pr"; splits?: Went["splits"]; known?: boolean } = {}) => {
+const onGitHub = async (how: { via?: "commit" | "pr"; splits?: Went["splits"]; known?: boolean; /** The rules are in a repo that is not this Lines' own. */ away?: boolean } = {}) => {
   const files: Record<string, string> = { "rules/type/rule.json": TYPE };
   const at = { behind: [] as string[], deploy: "waits" as DeployAt, pulls: [] as OpenPull[], fails: null as Error | null, refuses: null as Error | null, asks: 0, landed: [] as string[], accepts: how.via !== "pr" };
   let heard = () => {};
@@ -60,7 +60,7 @@ const onGitHub = async (how: { via?: "commit" | "pr"; splits?: Went["splits"]; k
         read: async () => {
           if (at.fails) throw at.fails;
           const all = { ...files, ...(await yesesFor(...Object.entries(files).flatMap(([p, t]) => (p.endsWith("/rule.json") ? [t] : [])))) };
-          return { files: all, answers: null, behind: how.known === false ? null : at.behind, pulls: at.pulls };
+          return { files: all, answers: null, behind: how.known === false || how.away ? null : at.behind, pulls: at.pulls, ...(how.away ? { elsewhere: { kept: "nate/rules", own: "nate/lines" } } : {}) };
         },
         convert: async (d, _at, went) => {
           if (at.refuses) throw at.refuses;
@@ -95,6 +95,18 @@ test("on the web, four sectors: each around its own step, with the server's time
   assert.deepEqual([door.lap?.sectors, (await convert()).outcome], [4, "done"]);
   assert.deepEqual(told(heard), [["1 start"], ["1 end"], ["2 start"], ["2 end", splits], ["3 start"], ["3 end"], ["4 start", URL_]]);
   assert.ok(heard.every((e, i) => i === 0 || e.at >= heard[i - 1]!.at));
+});
+
+test("rules kept in another repo: three sectors, since no deploy of this Lines carries them, and Rules knows where they are and where its own are", async () => {
+  const { door, convert, heard, row } = await onGitHub({ away: true });
+  assert.deepEqual([door.lap?.now?.(), (await convert()).outcome, told(heard)], [3, "done", THROUGH]);
+  assert.deepEqual([door.now().elsewhere, door.now().updating, row()?.live], [{ kept: "nate/rules", own: "nate/lines" }, null, undefined]);
+  // By pull request it is held at the fourth, with the link, as anywhere.
+  const pr = await onGitHub({ away: true, via: "pr" });
+  await pr.convert();
+  assert.deepEqual([pr.door.lap?.now?.(), pr.heard.at(-1)?.sector, pr.heard.at(-1)?.state], [4, 4, "held"]);
+  const own = await onGitHub();
+  assert.deepEqual([own.door.lap?.now?.(), own.door.now().elsewhere], [4, null]);
 });
 
 test("the lap ends on the row's own truth: the deploy's word alone does not end it, and asks at once, once, what the running build holds", async () => {

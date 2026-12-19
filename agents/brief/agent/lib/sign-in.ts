@@ -1,6 +1,7 @@
-// Who is signed in, for the two channels that need to know: the hosted workbench, agent/channels/lines.ts, and the person's own
-// coding agent, agent/channels/mcp.ts. One Better Auth between them, made once, so the keys that sign an agent's token are the
-// keys that check it.
+// Who is signed in, for the channels that need to know: the hosted workbench, agent/channels/lines.ts, and the applications a person
+// connects, agent/channels/mcp.ts for one that signs in and agent/channels/mcp-key.ts for one with a key. One Better Auth between
+// them, made once, so the keys that sign an agent's token are the keys that check it.
+import { apiKey } from "@better-auth/api-key";
 import { cimd } from "@better-auth/cimd";
 import { fetchClientMetadataResource } from "@better-auth/cimd/node";
 import { mcp } from "@better-auth/mcp";
@@ -27,7 +28,7 @@ export const door = rulesFetch(() => repoOf(env), () => casesRepo(env), () => en
 let made: { auth: Auth | null; version: number } | null = null;
 export function auth(): Auth | null {
   if (made !== null && made.version === settingsVersion()) return made.auth;
-  const kit: SignInKit<BetterAuthPlugin> = { emailOTP, waitUntil, agents: { jwt, mcp, cimd, fetchClientMetadataResource } };
+  const kit: SignInKit<BetterAuthPlugin> = { emailOTP, waitUntil, agents: { jwt, mcp, cimd, fetchClientMetadataResource }, apiKey };
   const options = signInOptions(env, thePool(), kit);
   made = { auth: options === null ? null : (betterAuth(options) as unknown as Auth), version: settingsVersion() };
   return made.auth;

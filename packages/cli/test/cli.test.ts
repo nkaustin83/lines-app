@@ -165,6 +165,21 @@ test("nothing piped in gives a yes: it takes a person at a keyboard", async () =
   assert.equal(piped.status, 1);
 });
 
+test("lines brief never says written when it left a rule out: it names the file it cannot read, and writes nothing", async () => {
+  const c = owned(draft("size"));
+  assert.equal((await c.lines("accept size", ["size"])).code, 0);
+  const list = c.read(GENERATED);
+  c.put("rules/size/rule.json", `<<<<<<< HEAD\n${c.read("rules/size/rule.json")}`);
+  for (const command of ["brief", "brief --check"]) {
+    const r = await c.lines(command);
+    assert.equal(r.code, 1, command);
+    assert.match(r.said, /rules\/size\/rule\.json: It cannot be read/);
+    assert.match(r.said, /Nothing was written/);
+    assert.doesNotMatch(r.said, /The Brief's list is/);
+  }
+  assert.equal(c.read(GENERATED), list);
+});
+
 test("a yes is refused when the rule changed while the owner was reading it", async () => {
   const c = owned(draft("size"));
   const said: string[] = [];

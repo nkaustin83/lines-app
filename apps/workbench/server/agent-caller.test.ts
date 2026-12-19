@@ -37,13 +37,13 @@ const verify = { verifyAccessTokenRequest, requestToResourceInput } as never;
 const deps = () => ({ pool, jwks: async () => JWKS, verify });
 before(async () => {
   db = new PGlite();
-  await db.exec(`create table "lines_user" ("id" text primary key, "name" text not null, "email" text not null, "login" text, "githubId" text, "role" text);
+  await db.exec(`create table "lines_user" ("id" text primary key, "name" text not null, "email" text not null, "emailVerified" boolean not null default true, "login" text, "githubId" text, "role" text);
     create table "${CONSENT_TABLE}" ("id" text primary key, "userId" text not null references "lines_user" ("id") on delete cascade, "clientId" text not null);`);
 });
 after(async () => db.close());
 beforeEach(async () => {
   await db.exec(`delete from "${CONSENT_TABLE}"; delete from "lines_user";`);
-  await db.query(`insert into "lines_user" values ('user-mallory', 'Mallory', '99@users.noreply.github.com', 'mallory', '99', 'member')`);
+  await db.query(`insert into "lines_user" ("id", "name", "email", "login", "githubId", "role") values ('user-mallory', 'Mallory', '99@users.noreply.github.com', 'mallory', '99', 'member')`);
   await db.query(`insert into "${CONSENT_TABLE}" values ('c1', 'user-mallory', 'https://agent.example/client.json')`);
 });
 
@@ -94,9 +94,28 @@ test("a person set back to waiting is out on the next call", async () => {
 });
 
 test("an admin by the list and the owner may connect too, read as the server reads roles", async () => {
-  await db.query(`insert into "lines_user" values ('user-bo', 'Bo', '8@users.noreply.github.com', 'bo', '8', null)`);
+  await db.query(`insert into "lines_user" ("id", "name", "email", "login", "githubId", "role") values ('user-bo', 'Bo', '8@users.noreply.github.com', 'bo', '8', null)`);
   await db.query(`insert into "${CONSENT_TABLE}" values ('c2', 'user-bo', 'https://agent.example/client.json')`);
   assert.equal((await agentCaller(ask(token({ sub: "user-bo" })), { env: env() }, deps()))?.role, "admin");
+});
+
+test("an admin whom LINES_ADMINS names by email alone may connect, once they proved the address; one who did not is refused", async () => {
+  const byEmail = { env: { ...env(), LINES_ADMINS: "ana,cy@example.com" } };
+  await db.query(`insert into "lines_user" ("id", "name", "email", "emailVerified") values ('userCy', 'Cy', 'cy@example.com', true)`);
+  await db.query(`insert into "${CONSENT_TABLE}" values ('c3', 'userCy', 'https://agent.example/client.json')`);
+  assert.equal((await agentCaller(ask(token({ sub: "userCy" })), byEmail, deps()))?.role, "admin");
+  await db.query(`update "lines_user" set "emailVerified" = false where "id" = 'userCy'`);
+  assert.equal(await agentCaller(ask(token({ sub: "userCy" })), byEmail, deps()), null);
+});
+
+test("an owner kept by LINES_OWNER_ACCOUNT is the owner, whatever is known of their address", async () => {
+  await db.query(`insert into "lines_user" ("id", "name", "email", "emailVerified") values ('userDee', 'Dee', 'dee@example.com', true)`);
+  await db.query(`insert into "${CONSENT_TABLE}" values ('c4', 'userDee', 'https://agent.example/client.json')`);
+  const kept = { env: { ...env(), LINES_OWNER_ACCOUNT: "lines:userDee Dee" } };
+  for (const verified of [true, false]) {
+    await db.query(`update "lines_user" set "emailVerified" = $1 where "id" = 'userDee'`, [verified]);
+    assert.deepEqual(await agentCaller(ask(token({ sub: "userDee" })), kept, deps()), { userId: "userDee", handle: "lines:userDee Dee", role: "owner", clientId: "https://agent.example/client.json" });
+  }
 });
 
 test("one copy's token is refused by another; a token for another resource, from another issuer, or signed by another key is refused", async () => {

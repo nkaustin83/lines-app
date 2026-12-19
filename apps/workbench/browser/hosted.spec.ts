@@ -12,11 +12,13 @@ import { expect, type Page, test } from "@playwright/test";
 import { newRule } from "./new-rule.ts";
 
 import { build } from "./build.ts";
+import { looksAt } from "./looks-at.ts";
 import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 import { jwt } from "better-auth/plugins";
 import { cimd } from "@better-auth/cimd";
 import { mcp } from "@better-auth/mcp";
+import { apiKey } from "@better-auth/api-key";
 
 import { PGlite } from "@electric-sql/pglite";
 import { convert, giveYes, readRuleset } from "@eve-lines/rules";
@@ -24,6 +26,9 @@ import { githubRepo } from "@eve-lines/rules/github";
 
 import { type StandIn, standInGitHub } from "../../../packages/rules/test/stand-in-github.ts";
 import { yesesFor } from "../src/ruleset/made-up-folder.ts";
+import { KEY_MCP_PATH } from "../server/agent-access.ts";
+import { keyCaller, keyCallerDeps } from "../server/agent-key.ts";
+import { type Asked, keepAsk, mayAsk } from "../server/asks.ts";
 import { hostedRoutes } from "../server/hosted.ts";
 import { madeUpAuth, madeUpGitHub, TOKEN, CLIENT_SECRET } from "../server/made-up-auth.mjs";
 import type { PeoplePool } from "../server/people.ts";
@@ -58,6 +63,11 @@ let made: Awaited<ReturnType<typeof madeUpAuth>>;
 /** The first made-up closed issue, when a check needs one of its own. */
 let firstIssue: { title: string; body: string } | null = null;
 const file = (path: string) => gitHub.files()[path] ?? "null";
+/** The rules the ask tool answers now, as the runs lane's channel says them, and a database that does not answer. */
+let rulesOn: readonly string[] = ["is-bug", "urgency"];
+let down = false;
+const noDatabase = { query: async () => Promise.reject(new Error("no database")) } as unknown as PeoplePool;
+const thePool = () => (down ? noDatabase : (made.pool as PeoplePool));
 const env: Record<string, string> = {};
 
 test.beforeAll(async () => {
@@ -84,7 +94,7 @@ test.beforeAll(async () => {
   } as unknown as RaceKit;
   // The last Brief, made up, as the runs lane's reader gives it: Nate's shell order, Part 2.
   const briefToday = async () => ({ at: "2026-12-16T14:02:00.000Z", filed: 3, asked: 2, items: [{ subject: "public-org/history#12", rule: "type", pick: "bug", filed: true }] });
-  const routes = hostedRoutes(rules, { env, auth: () => auth, pool: () => made.pool as PeoplePool, race, briefToday });
+  const routes = hostedRoutes(rules, { env, auth: () => auth, pool: thePool, race, briefToday, rulesOn: () => rulesOn });
   routes.push({
     method: "POST",
     path: "/eve/v1/lines/chat",
@@ -121,10 +131,10 @@ test.beforeAll(async () => {
   Object.assign(env, { BETTER_AUTH_URL: address, BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: `${owner},ana`, LINES_RULES_REPO: `${owner}/lines`, LINES_RULES_BRANCH: "main", LINES_CASES_REPO: "public-org/history" });
   // The sign-in server for agents, G2 redone, with the real plugins; an agent's metadata comes from a stand-in that records each fetch.
   const agents = { jwt, mcp, cimd, fetchClientMetadataResource: async (input: RequestInfo | URL) => (agentFetches.push(String(input instanceof Request ? input.url : input)), Response.json(AGENT_DOC, { headers: { "cache-control": "max-age=3600" } })) };
-  made = await madeUpAuth({ betterAuth, getMigrations, PGlite, signInOptions }, env, { agents });
+  made = await madeUpAuth({ betterAuth, getMigrations, PGlite, signInOptions }, env, { agents, apiKey });
   auth = made.auth;
-  // tables.sql's own words for the drafts a member sends.
-  for (const table of ["lines_drafts", "lines_labels", "lines_races", "lines_kept", "lines_comments", "lines_comments_seen"]) await made.db.query(new RegExp(`create table if not exists "${table}"[^;]*;`).exec(text("apps/workbench/server/tables.sql"))![0]);
+  // Every table as tables.sql makes it, where the plugins have not.
+  await (made.db as unknown as PGlite).exec(text("apps/workbench/server/tables.sql"));
 });
 test.afterAll(() => {
   globalThis.fetch = realFetch;
@@ -137,7 +147,10 @@ test.beforeEach(async () => {
   via = "commit";
   deployed = "old";
   chats = [];
-  for (const t of ["lines_drafts", "lines_labels", "lines_kept", "lines_comments", "lines_comments_seen", "lines_user", "lines_rate_limit"]) await made.db.query(`delete from "${t}"`);
+  rulesOn = ["is-bug", "urgency"];
+  down = false;
+  await made.db.query(`update "lines_asks_since" set "at" = now() - interval '1 day'`);
+  for (const t of ["lines_asks", "lines_api_key", "lines_oauth_consent", "lines_drafts", "lines_labels", "lines_kept", "lines_comments", "lines_comments_seen", "lines_user", "lines_rate_limit"]) await made.db.query(`delete from "${t}"`);
   const files: Record<string, string> = { "rules/lists.json": text("rules/lists.json"), "rules/brief.json": text("rules/brief.json"), "config/owner.json": text("config/owner.json"), "README.md": "not a rule" };
   for (const id of ["area", "has-proof", "priority", "type"]) for (const f of ["rule.json", "labels.json"]) files[`rules/${id}/${f}`] = text(`rules/${id}/${f}`);
   Object.assign(files, await yesesFor(...["area", "has-proof", "priority", "type"].map((id) => text(`rules/${id}/rule.json`))));
@@ -223,6 +236,97 @@ test("a rule someone else accepted is a draft to this owner, and one Convert acc
   expect(JSON.parse(file("rules/yeses.json")).yeses.at(-1)).toMatchObject({ kind: "accept", rule: "type", by: owner });
   // And now it may be raced.
   await expect(row(page, "type").getByRole("button", { name: "Race", exact: true })).toBeVisible();
+});
+
+// The engine saw it on a stranger's copy, Dec 19: with two projects, and a rules repo with no rules/brief.json, Lines cannot know which
+// project a new rule is for. The form says what to pick and where, the row says how to get there, and a choice left out says why.
+test("with two projects and no rules/brief.json, a new rule says what it waits for, where to pick it, and why In the Brief is not there", async ({ page }) => {
+  test.setTimeout(90_000);
+  const files: Record<string, string> = { "rules/lists.json": JSON.stringify({ ...JSON.parse(text("rules/lists.json")), projects: ["eve", "shop"] }), "config/owner.json": text("config/owner.json") };
+  for (const f of ["rule.json", "labels.json"]) files[`rules/type/${f}`] = text(`rules/type/${f}`);
+  Object.assign(files, await yesesFor(text("rules/type/rule.json")));
+  gitHub = standInGitHub(files, { token: TOKEN, owner, repo: "lines" });
+  await signIn(page);
+  await inRules(page);
+  await button(page, "New rule").click();
+  await page.locator('[data-type-card="flag"]').click();
+  const noBrief = "In the Brief is not here to pick, since rules/brief.json does not say what the Brief runs. It comes back once your rules are in this Lines' own repo, with that file beside them.";
+  await expect(page.locator("[data-where]")).toHaveCount(1);
+  await expect(page.locator("[data-no-brief]")).toHaveText(noBrief);
+  await looksAt(page, "1-where-does-it-run", page.locator("[data-new-rule]"));
+  await page.locator('[data-where="asked"]').click();
+  await page.locator("[data-rule-id]").fill("is-question");
+  await page.locator("[data-rule-question]").fill("Is this GitHub issue a question?");
+  await page.locator("[data-rule-draft]").getByLabel("What yes means").fill("It asks how something works.");
+  await page.locator("[data-rule-draft]").getByLabel("What no means").fill("It asks nothing.");
+  const form = page.locator("[data-write]");
+  await expect(form).toContainText("Before it can be converted, pick its project, at the top of this form.");
+  // In the same color as on the row, so it is not taken for one more note beside a button that does nothing.
+  const inkOf = (of: ReturnType<Page["locator"]>) => of.evaluate((e) => getComputedStyle(e).color);
+  const waits = await inkOf(form.locator("[data-convert-waits]"));
+  await expect(form.locator("[data-rule-labels]")).toContainText(noBrief);
+  await expect(button(page, "Convert")).toBeDisabled();
+  await looksAt(page, "2-the-form-waits", form);
+  await button(page, "Back to Rules").first().click();
+  await expect(row(page, "is-question")).toContainText("Before it can be converted, press Keep writing and pick its project.");
+  expect(await inkOf(row(page, "is-question").getByText("Before it can be converted"))).toBe(waits);
+  await expect(row(page, "is-question").getByRole("button", { name: "Convert", exact: true })).toHaveCount(0);
+  await looksAt(page, "3-the-row-waits", row(page, "is-question"));
+  await row(page, "is-question").getByRole("button", { name: "Keep writing" }).click();
+  await form.getByRole("combobox", { name: "Project", exact: true }).selectOption("shop");
+  await expect(form).not.toContainText("Before it can be converted");
+  await looksAt(page, "4-picked", form);
+  await button(page, "Convert").click();
+  await expect(row(page, "is-question")).toContainText("Accepted");
+  expect(JSON.parse(file("rules/is-question/labels.json"))).toMatchObject({ project: "shop", runs: "asked" });
+});
+
+// Rules kept in a repo that is not this Lines' own: it runs none of them, which the built app showed on Dec 19. Each page says so.
+test("rules kept in another repo: Rules, New rule, the form and Applications each say that nothing runs them, and no update is waited for", async ({ page }) => {
+  test.setTimeout(120_000);
+  Object.assign(env, { VERCEL_GIT_REPO_OWNER: owner, VERCEL_GIT_REPO_SLUG: "lines-app" });
+  try {
+    await signIn(page);
+    await inRules(page);
+    const says = page.locator("[data-rules-elsewhere]");
+    await expect(says).toHaveText(`Nothing runs these rules. They are kept in ${owner}/lines, and this Lines runs only the rules in its own repo, ${owner}/lines-app. You can write, race and sign them here, but neither the Brief nor an application uses them. Where ${owner}/lines-app has a rule of the same name, that one answers.`);
+    await looksAt(page, "1-rules", page.locator("[data-ruleset]"));
+    await button(page, "New rule").click();
+    await page.locator('[data-type-card="flag"]').click();
+    await expect(says).toBeVisible();
+    await expect(page.locator('[data-where="asked"]')).toContainText("Nothing runs it by itself, and no application can ask it, while your rules are kept in another repo.");
+    await expect(page.locator('[data-where="brief"]')).toContainText("The Brief does not ask it, while your rules are kept in another repo.");
+    await expect(page.locator("[data-new-rule]")).not.toContainText(/asks it about each new issue|Your coding agent asks it/);
+    await looksAt(page, "2-new-rule", page.locator("[data-ruleset]"));
+    await page.locator('[data-where="asked"]').click();
+    await page.locator("[data-rule-id]").fill("is-question");
+    await page.locator("[data-rule-question]").fill("Is this GitHub issue a question?");
+    await page.locator("[data-rule-draft]").getByLabel("What yes means").fill("It asks how something works.");
+    await page.locator("[data-rule-draft]").getByLabel("What no means").fill("It asks nothing.");
+    await expect(page.locator("[data-rule-insight]")).toContainText("Once you convert it, nothing runs it and no application can ask it, while your rules are kept in another repo.");
+    await expect(page.locator("[data-rule-insight]")).not.toContainText("your coding agent can ask it");
+    await looksAt(page, "3-form", page.locator("[data-ruleset]"));
+    await button(page, "Convert").click();
+    // The lap is over once it is read back: no deploy of this Lines carries it, so none is waited for, and nothing says it is live.
+    await expect(row(page, "is-question")).toContainText("Accepted");
+    await expect(row(page, "is-question").locator("[data-convert-lap]")).toHaveAttribute("data-lap-at", "finished", { timeout: 10_000 });
+    await expect(page.locator("[data-ruleset]")).not.toContainText(/is updating|can ask it now/);
+    await expect(tags(page)).not.toContainText(["Deploying"]);
+    await looksAt(page, "4-converted", page.locator("[data-ruleset]"));
+    await button(page, "Your account").click();
+    await expect(applications(page)).toContainText("Your rules are kept in another repo, and an application can ask only the rules in this Lines' own.");
+    await expect(button(page, "Connect an application")).toBeVisible();
+    await looksAt(page, "5-applications", applications(page));
+    rulesOn = [];
+    await account(page);
+    await expect(applications(page)).toContainText("None of those is signed and on, so there is nothing to ask.");
+    await expect(applications(page)).not.toContainText("Sign one on the Rules page first");
+    await expect(button(page, "Connect an application")).toHaveCount(0);
+    await looksAt(page, "6-applications-none-on", applications(page));
+  } finally {
+    delete env["VERCEL_GIT_REPO_OWNER"];
+    delete env["VERCEL_GIT_REPO_SLUG"];
+  }
 });
 
 test("off and on are commits, and another admin may look and change nothing", async ({ page }) => {
@@ -737,22 +841,22 @@ test("an agent connects: sign in first and come back, Allow, it is listed in You
   await allow.getByRole("button", { name: "Allow", exact: true }).click();
   await expect.poll(() => landed, { timeout: 15_000 }).toContain("code=");
   expect(new URL(landed).searchParams.get("state")).toBe("s1");
-  // Your account lists it, with the Copy command; Disconnect asks once more, then ends it.
+  // Applications lists it; Disconnect asks once more, then ends it.
   await page.goto(`${address}/admin.html?layout=canvas`);
   await expect(bar(page)).toBeVisible();
   await button(page, "Your account").click();
-  const panel = page.locator("[data-agents]");
-  await expect(panel.locator("[data-agent-command]")).toHaveText(`claude mcp add --transport http --scope user lines ${resource}; claude mcp login lines`);
-  await expect(panel.locator(`[data-agent="${AGENT_ID}"]`)).toContainText("Made-up Agent");
+  const panel = page.locator("[data-applications]");
+  await expect(panel.locator(`[data-application="${AGENT_ID}"]`)).toContainText(/Made-up Agent\s*signed in/);
+  await expect(panel.locator(`[data-application="${AGENT_ID}"]`)).toContainText("It has not asked yet.");
   await panel.scrollIntoViewIfNeeded();
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await shot(page, `g2-agents-${scheme}`);
   }
   await page.emulateMedia({ colorScheme: "light" });
-  await panel.getByRole("button", { name: "Disconnect", exact: true }).click();
+  await panel.getByRole("button", { name: "Disconnect Made-up Agent" }).click();
   await panel.getByRole("button", { name: "Disconnect it" }).click();
-  await expect(panel).toContainText("No agent is connected.");
+  await expect(panel).toContainText("Nothing is connected.");
   expect((await made.db.query(`select * from "lines_oauth_consent"`)).rows).toEqual([]);
   await page.context().close();
   // Dec 18, in production: authorize showed {"redirect":true,"url":...} as text, where a request said it was a script's (sec-fetch-mode
@@ -774,6 +878,355 @@ test("an agent connects: sign in first and come back, Allow, it is listed in You
   await oddAllow.getByRole("button", { name: "Allow", exact: true }).click();
   await expect.poll(() => oddLanded, { timeout: 15_000 }).toContain("code=");
   await odd.context().close();
+});
+
+// Applications, Phase J, by Nate's order of Dec 19, items 7 to 9. The page, the server and the key plugin are the real ones; the ask itself
+// is the ask tool's, in agents/brief, so here its three calls are made as it makes them, with no model.
+const applications = (page: Page) => page.locator("[data-applications]");
+/** The step's own Back: the bar at the top of the app has one too. */
+const back = (page: Page) => applications(page).getByRole("button", { name: "Back", exact: true });
+const account = async (page: Page) => {
+  await page.goto(`${address}/admin.html?layout=canvas`);
+  await expect(bar(page)).toBeVisible();
+  await button(page, "Your account").click();
+  await expect(applications(page)).toContainText(/Nothing is connected\.|Disconnect/);
+};
+/** One ask by a key, as the ask tool makes it: who it is, whether it may, and the row kept. Null: let in by no one. */
+const asks = async (key: string, more: Partial<Asked> = {}) => {
+  const outside = { env, auth: () => auth, pool: thePool };
+  const who = await keyCaller(new Request(address + KEY_MCP_PATH, { method: "POST", headers: { authorization: `Bearer ${key}` } }), outside, keyCallerDeps(outside)!);
+  if (!who) return null;
+  const connection = { way: "key", id: who.keyId, userId: who.userId, name: who.name } as const;
+  const { may, firstStop } = await mayAsk(thePool(), connection);
+  if (!may) {
+    if (firstStop) await keepAsk(thePool(), connection, { rule: "is-bug", model: null, outcome: "stopped", costUsd: 0 });
+    return "stopped";
+  }
+  await keepAsk(thePool(), connection, { rule: "is-bug", model: "made/up-1", outcome: "sure", costUsd: 0.000036, ...more });
+  return "answered";
+};
+const keyIn = async (page: Page) => /lines_[A-Za-z]{64}/.exec((await applications(page).locator("[data-block]").textContent()) ?? "")?.[0] ?? "";
+const makesKey = async (page: Page, app = "claude-code") => {
+  await button(page, "Connect an application").click();
+  await applications(page).locator(`[data-pick="${app}"]`).click();
+  await button(page, "Create its key").click();
+  await expect(applications(page).locator("[data-block]")).toBeVisible();
+  return keyIn(page);
+};
+const rowId = async (login: string) => String(((await made.db.query(`select "id" from "lines_user" where "login" = $1`, [login])).rows[0] as { id: string }).id);
+
+test("by keyboard alone: pick Claude Code, name it, copy its one block, and the page says Connected when it first asks; then Disconnect", async ({ browser }) => {
+  const context = await browser.newContext({ permissions: ["clipboard-read", "clipboard-write"] });
+  const page = await context.newPage();
+  const said: string[] = [];
+  page.on("console", (m) => said.push(m.text()));
+  await signIn(page);
+  await account(page);
+  const panel = applications(page);
+  await button(page, "Connect an application").focus();
+  await page.keyboard.press("Enter");
+  // The focus goes with each step, to its heading.
+  await expect(panel.getByRole("heading", { name: "What are you connecting?" })).toBeFocused();
+  await expect(panel.locator("[data-pick]")).toHaveText([/Claude Code\s*a key/, /Codex\s*signs in/, /A script or a server\s*a key/, /Something else\s*not tried here yet/]);
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(panel.locator('[data-pick="claude-code"]')).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(panel.getByRole("heading", { name: "Claude Code a key" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(panel.getByLabel("Name it, so you know it later.")).toBeFocused();
+  await expect(panel.getByLabel("Name it, so you know it later.")).toHaveValue("Claude Code, laptop");
+  await page.keyboard.press("Enter");
+  await expect(panel).toContainText("Claude Code, laptop: its key is in this. It is shown this once.");
+  const key = await keyIn(page);
+  expect(key).not.toBe("");
+  await expect(panel.locator("[data-block]")).toHaveText(`claude mcp add --transport http --scope user lines-key ${address}/eve/v1/mcp-key --header "Authorization: Bearer ${key}"`);
+  await expect(panel).toContainText('Open a new Claude Code session and say: Use lines-key to ask is-bug about this issue: "The export button does nothing."');
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(button(page, "Copy")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(button(page, "Copied")).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await panel.locator("[data-block]").textContent());
+  // What a screen reader hears is one line, there before its words change.
+  const status = panel.getByRole("status");
+  await expect(status).toHaveText("Waiting for its first ask.");
+  const line = await status.elementHandle();
+  expect(await asks(key)).toBe("answered");
+  await expect(status).toHaveText("Connected. It asked is-bug.", { timeout: 10_000 });
+  expect(await line!.evaluate((e) => e.isConnected)).toBe(true);
+  // The key has gone from the page, and the keyboard is on Done.
+  expect(await page.content()).not.toContain(key.slice(10));
+  await expect(button(page, "Done")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(button(page, "Connect an application")).toBeFocused();
+  const mine = panel.locator('[data-way="key"]');
+  await expect(mine).toContainText(/Claude Code, laptop.*lines_/);
+  await expect(mine).toContainText(/Last asked is-bug, .+ 1 ask, \$0\.000036\./);
+  // Nor is it in the address, the log, or anything the browser keeps.
+  const keptHere = await page.evaluate(async () => JSON.stringify([location.href, { ...localStorage }, { ...sessionStorage }, document.cookie, history.state, await indexedDB.databases()]));
+  expect(keptHere + said.join()).not.toContain(key.slice(10));
+  // Disconnect asks once more, with the keyboard on the way back; then the next ask is refused.
+  await mine.getByRole("button", { name: "Disconnect Claude Code, laptop" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(button(page, "Keep it")).toBeFocused();
+  await expect(mine).toContainText("If you disconnect it, its next ask is refused.");
+  await page.keyboard.press("Enter");
+  await expect(mine.getByRole("button", { name: "Disconnect Claude Code, laptop" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Enter");
+  await expect(panel).toContainText("Nothing is connected.");
+  expect(await asks(key)).toBe(null);
+  await context.close();
+});
+
+test("a key that is shown is never lost without a word: Back, Sign in instead, and Your account each ask first, and Stay here keeps the very same key", async ({ page }) => {
+  await signIn(page);
+  await account(page);
+  const panel = applications(page);
+  const key = await makesKey(page);
+  for (const away of ["Back", "Sign in instead", "Your account", "Back to Rules"]) {
+    await (away === "Back" ? back(page) : button(page, away)).click();
+    await expect(panel.locator("[data-leaving]"), away).toContainText("This key is shown only now. If you leave, it stays in your list, but you cannot see it again.");
+    await expect(panel.locator("[data-block]")).toBeHidden();
+    await button(page, "Stay here").click();
+    expect(await keyIn(page), away).toBe(key);
+  }
+  // It connects while it asks: there is nothing left to lose.
+  await back(page).click();
+  await asks(key);
+  await expect(panel.getByRole("status")).toHaveText("Connected. It asked is-bug.", { timeout: 10_000 });
+  await button(page, "Done").click();
+  // Leave goes where it was asked to, and the key stays in the list, unseen.
+  const second = await makesKey(page);
+  await expect(panel).toContainText("Claude Code, laptop 2: its key is in this.");
+  await button(page, "Your account").click();
+  await button(page, "Leave").click();
+  await expect(panel).toHaveCount(0);
+  await button(page, "Your account").click();
+  await expect(panel.locator('[data-way="key"]')).toHaveCount(2);
+  await expect(panel).not.toContainText("You left while");
+  expect(await page.content()).not.toContain(second.slice(10));
+  // Sign in instead is there before a key is made, too, so no one makes one they do not want.
+  await button(page, "Connect an application").click();
+  await panel.locator('[data-pick="claude-code"]').click();
+  await button(page, "Sign in instead").click();
+  await expect(panel.locator("[data-block]")).toHaveText(`claude mcp add --transport http --scope user lines ${address}/eve/v1/mcp; claude mcp login lines`);
+  await expect(panel).toContainText("Claude Code signs in. There is no secret to keep.");
+  await expect(panel).toContainText("Use lines to ask is-bug about this issue");
+  expect((await made.db.query(`select 1 from "lines_api_key"`)).rows).toHaveLength(2);
+  // And it goes on with no question, since there is no key to lose.
+  await back(page).click();
+  await expect(panel.getByRole("heading", { name: "What are you connecting?" })).toBeVisible();
+});
+
+test("one that signs in says Connected at its first ask since the page began to wait, and not at another application's", async ({ page }) => {
+  await signIn(page);
+  await account(page);
+  const panel = applications(page);
+  const me = await rowId(owner);
+  const ask = (id: string, name: string, rule: string | null) => keepAsk(thePool(), { way: "signed-in", id, userId: me, name }, { rule, model: "made/up-1", outcome: rule ? "sure" : "not on", costUsd: 0 });
+  await ask("https://codex.example/c.json", "Codex", "urgency");
+  await page.waitForTimeout(50);
+  await button(page, "Connect an application").click();
+  await panel.locator('[data-pick="codex"]').click();
+  await expect(panel.locator("[data-block]")).toHaveText(`codex mcp add lines --url ${address}/eve/v1/mcp`);
+  await expect(panel).toContainText("If Codex does not open your browser, it may be an older one. Update it and paste this again, or press Use a key instead.");
+  await expect(button(page, "Use a key instead")).toBeVisible();
+  await ask("https://claude.example/c.json", "Claude Code", "type");
+  await page.waitForTimeout(4_000);
+  await expect(panel.getByRole("status")).toHaveText("Waiting for its first ask.");
+  await ask("https://codex.example/c.json", "Codex", null);
+  await expect(panel.getByRole("status")).toHaveText("Connected. It asked for a rule that is not on here, so nothing was decided.", { timeout: 10_000 });
+});
+
+// Every state of .lines/review/applications, the orchestrator's yes of Dec 19, from the built page: light and dark, wide and on a phone.
+test("Applications, every state as a person meets it; nothing past the side, and no control on another", async ({ browser }) => {
+  test.setTimeout(300_000);
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const panel = applications(page);
+  const look = (n: number, name: string) => looksAt(page, `${String(n).padStart(2, "0")}-${name}`, panel);
+  await signIn(page);
+  await account(page);
+  await look(1, "nothing-connected");
+  rulesOn = [];
+  await account(page);
+  await expect(panel).toContainText("Sign one on the Rules page first.");
+  await expect(button(page, "Connect an application")).toHaveCount(0);
+  await look(4, "no-rule-owner");
+  rulesOn = ["is-bug", "urgency"];
+  await account(page);
+  await button(page, "Connect an application").click();
+  await look(6, "step-1");
+  await panel.locator('[data-pick="claude-code"]').click();
+  await look(7, "step-2");
+  // Its padding is there: the base drops a half step with no word.
+  expect((await panel.locator("[data-key-name]").boundingBox())!.height).toBeGreaterThan(30);
+  await panel.getByLabel("Name it, so you know it later.").fill(" ");
+  await expect(button(page, "Create its key")).toBeDisabled();
+  await look(9, "step-2-no-name");
+  await panel.getByLabel("Name it, so you know it later.").fill("Claude Code, laptop");
+  down = true;
+  await button(page, "Create its key").click();
+  await expect(panel).toContainText("This Lines could not reach its database");
+  await look(21, "no-key-made");
+  down = false;
+  let go = () => {};
+  await page.route("**/eve/v1/lines/agents", async (r) => {
+    if (r.request().method() === "POST") await new Promise<void>((on) => (go = on));
+    await r.continue();
+  });
+  await button(page, "Create its key").click();
+  await expect(button(page, "Creating its key…")).toBeDisabled();
+  await look(8, "step-2-creating");
+  go();
+  await expect(panel.locator("[data-block]")).toBeVisible();
+  await page.unroute("**/eve/v1/lines/agents");
+  const claude = await keyIn(page);
+  await look(10, "step-3-claude-key");
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => Promise.reject(new Error("no")) } }));
+  await button(page, "Copy").click();
+  await expect(panel).toContainText("Your browser would not copy it. Select the block and copy it yourself.");
+  await look(20, "not-copied");
+  await back(page).click();
+  await look(18, "leaving");
+  await button(page, "Stay here").click();
+  await asks(claude);
+  await expect(panel.getByRole("status")).toHaveText("Connected. It asked is-bug.", { timeout: 10_000 });
+  await look(16, "connected");
+  await button(page, "Done").click();
+  for (const [app, n, name, words] of [["codex", 12, "step-3-codex-signs-in", "Codex signs in. There is no secret to keep."], ["script", 14, "step-3-script", "Give your script this address"], ["other", 15, "step-3-something-else", "No one has tried it with Lines yet"]] as const) {
+    await button(page, "Connect an application").click();
+    await panel.locator(`[data-pick="${app}"]`).click();
+    if (app !== "codex") await button(page, "Create its key").click();
+    await expect(panel).toContainText(words);
+    await look(n, name);
+    if (app === "codex") {
+      await button(page, "Use a key instead").click();
+      await button(page, "Create its key").click();
+      await expect(panel.locator("[data-block]")).toContainText(`http_headers = { "Authorization" = "Bearer lines_`);
+      await look(13, "step-3-codex-key");
+      await button(page, "Sign in instead").click();
+      await button(page, "Leave").click();
+      await expect(panel).toContainText("Codex signs in.");
+      await back(page).click();
+      await button(page, "Close").click();
+    } else {
+      await asks(await keyIn(page), app === "other" ? { rule: null, outcome: "not on", costUsd: 0 } : {});
+      await expect(panel.getByRole("status")).toContainText("Connected.", { timeout: 10_000 });
+      if (app === "other") await look(17, "connected-rule-not-on");
+      await button(page, "Done").click();
+    }
+  }
+  await button(page, "Connect an application").click();
+  await panel.locator('[data-pick="claude-code"]').click();
+  await button(page, "Sign in instead").click();
+  await expect(panel).toContainText("Claude Code signs in.");
+  await look(11, "step-3-claude-signs-in");
+  await back(page).click();
+  await button(page, "Close").click();
+
+  // The list: one stopped, one that did not say what it cost, one from before counting began, and one that has not asked.
+  const me = await rowId(owner);
+  const id = async (name: string) => String(((await made.db.query(`select "id" from "lines_api_key" where "name" = $1`, [name])).rows[0] as { id: string }).id);
+  await keepAsk(thePool(), { way: "key", id: await id("My script"), userId: me, name: "My script" }, { rule: "urgency", model: "made/up-1", outcome: "sure", costUsd: null });
+  const signed = async (client: string, name: string, whose: string, when: string) => {
+    await made.db.query(`insert into "lines_oauth_client" ("id", "clientId", "name", "redirectUris") values ($1, $1, $2, '["http://localhost:1/back"]') on conflict do nothing`, [client, name]);
+    await made.db.query(`insert into "lines_oauth_consent" ("id", "clientId", "userId", "scopes", "createdAt", "updatedAt") values ($1, $2, $3, '[]', ${when}, now())`, [`${client}-${whose}`, client, whose]);
+  };
+  await signed("https://claude.example/c.json", "Claude Code", me, "now() - interval '2 days'");
+  for (let i = 0; i < 64; i++) await asks(claude);
+  await made.db.query(`delete from "lines_asks" where "id" in (select "id" from "lines_asks" where "connection" = $1 and "outcome" <> 'stopped' limit 40)`, [await id("Claude Code, laptop")]);
+  await account(page);
+  await expect(panel.locator("[data-application]").filter({ hasText: "Claude Code, laptop" })).toContainText(/Stopped at 60 asks a minute, /);
+  await expect(panel.locator("[data-application]").filter({ hasText: "signed in" })).toContainText(/Lines began to count asks on .+\. None since then\./);
+  await expect(panel.locator("[data-application]").filter({ hasText: "My script" })).toContainText("One of them did not say what it cost, so it is not in that sum.");
+  await expect(panel.locator("[data-application]").filter({ hasText: "Codex, laptop" })).toContainText("It has not asked yet.");
+  await look(2, "your-list");
+  await panel.getByRole("button", { name: "Disconnect Claude Code, laptop" }).click();
+  await look(22, "disconnect-your-own");
+  await button(page, "Keep it").click();
+
+  // Another person, a member, with a key of their own; the owner sees it, and ends it.
+  const theirs = await (await browser.newContext()).newPage();
+  signsInAs("dana-made-up", 61);
+  await theirs.goto(`${address}/admin.html`);
+  await button(theirs, "Create an account").click();
+  await expect(theirs.getByRole("heading", { name: "Your account is made" })).toBeVisible();
+  await made.db.query(`update "lines_user" set "role" = 'member' where "login" = 'dana-made-up'`);
+  rulesOn = [];
+  await account(theirs);
+  await expect(applications(theirs)).toContainText("This Lines' owner signs one first.");
+  await looksAt(theirs, "05-no-rule-anyone-else", applications(theirs));
+  rulesOn = ["is-bug", "urgency"];
+  await account(theirs);
+  await expect(applications(theirs)).toContainText("Nothing is connected.");
+  const hers = await makesKey(theirs);
+  await asks(hers);
+  await expect(applications(theirs).getByRole("status")).toContainText("Connected.", { timeout: 10_000 });
+  await signed("https://claude.example/c.json", "Claude Code", await rowId("dana-made-up"), "now()");
+  await account(page);
+  await expect(panel).toContainText("A key. dana-made-up made it");
+  await look(3, "owners-list");
+  const other = panel.locator('[data-way="key"]').filter({ hasText: "dana-made-up" });
+  await other.getByRole("button", { name: /^Disconnect/ }).click();
+  await expect(panel).toContainText("This one is dana-made-up's. If you disconnect it, its next ask is refused. They will see that you disconnected it, and they can connect again unless you take them off this Lines.");
+  await look(23, "owner-ends-anothers");
+  await button(page, "Keep it").click();
+  await other.getByRole("button", { name: /^Disconnect/ }).click();
+  await panel.getByRole("button", { name: "Disconnect it" }).click();
+  await expect(other).toHaveCount(0);
+  expect(await asks(hers)).toBe(null);
+  await account(theirs);
+  await expect(applications(theirs).locator("[data-ended]")).toContainText(/Disconnected by the owner, .+\. It can no longer ask\. To connect it again, press Connect an application and make a new key\./);
+  await expect(applications(theirs).locator("[data-ended]").getByRole("button")).toHaveCount(0);
+  await looksAt(theirs, "25-ended-by-the-owner", applications(theirs));
+  // Left some way the panel cannot ask about first: told when they come back, and never the key.
+  await makesKey(theirs);
+  await theirs.getByRole("button", { name: "Needs you" }).first().click();
+  await expect(applications(theirs)).toHaveCount(0);
+  await theirs.getByRole("button", { name: "Rules" }).first().click();
+  await button(theirs, "Your account").click();
+  await expect(applications(theirs)).toContainText("You left while the key for Claude Code, laptop was shown.");
+  await looksAt(theirs, "26-left-and-came-back", applications(theirs));
+  await theirs.context().close();
+
+  // The wait, after two minutes with no ask.
+  await page.clock.install();
+  await account(page);
+  await makesKey(page, "script");
+  await page.clock.runFor(130_000);
+  await expect(panel).toContainText("Still nothing. Check that it uses this address, and sends the header with each request.");
+  await look(19, "no-ask-after-two-minutes");
+  await context.close();
+
+  // A Lines whose tables are not there yet, and one whose database does not answer.
+  const late = await (await browser.newContext()).newPage();
+  signsInAs(owner, 7);
+  await signIn(late);
+  await made.db.query(`alter table "lines_asks_since" rename to "away"`);
+  try {
+    await account(late);
+    await expect(applications(late)).toContainText("This Lines has not made its tables for applications yet");
+    await expect(applications(late).locator("[data-application]").first()).toContainText("signed it in");
+    await expect(applications(late)).not.toContainText("not asked yet");
+    await looksAt(late, "27-tables-missing", applications(late));
+    await button(late, "Connect an application").click();
+    await expect(applications(late).locator("[data-pick]")).toHaveText([/Claude Code\s*signs in/, /Codex\s*signs in/]);
+  } finally {
+    await made.db.query(`alter table "away" rename to "lines_asks_since"`);
+  }
+  await late.goto(`${address}/admin.html?layout=canvas`);
+  await expect(bar(late)).toBeVisible();
+  down = true;
+  await button(late, "Your account").click();
+  await expect(applications(late)).toContainText("This Lines could not reach its database, so your applications could not be read. What is connected has not changed.");
+  await looksAt(late, "24-list-not-read", applications(late));
+  down = false;
+  await late.context().close();
 });
 
 // Part 0: Needs you tells the truth. A person waiting, and a draft sent to the owner, each wait on the owner as a card, each opening

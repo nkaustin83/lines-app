@@ -87,7 +87,7 @@ test("the ask tool reads one rule's last filings and never every ticket, and a f
   useKeep({ store: oneRuleAtATime(store, read), tries: new FileTries(dir) });
   const { default: ask } = (await import("../agent/tools/ask.ts")) as unknown as { default: { execute(input: unknown, ctx: unknown): Promise<{ band?: string; pick?: string }> } };
   const answer = async () => {
-    const { pick, band: how } = await ask.execute({ rule: "type", title: "eve dev crash on start", body: "" }, { session: { auth: { current: { authenticator: AGENT_AUTHENTICATOR } } } });
+    const { pick, band: how } = await ask.execute({ rule: "type", title: "eve dev crash on start", body: "" }, { session: { auth: { current: { authenticator: AGENT_AUTHENTICATOR, principalId: "u1", attributes: { way: "signed-in", id: "c" } } } } });
     return [pick, how];
   };
   store.put(...history("type", "uua"), ...history("area", "uuu"));

@@ -9,7 +9,7 @@
 // which the page stays open; Slack, and the claim typed in the channel, kept with its answer sent; Convert of one rule; a second
 // person let in from People; their draft, sent and accepted; a Flag and a Rate, from New rule; the redeploy that carries them, which the page
 // says is live; a race of each and the signing of its lines, each a commit naming the owner;
-// and the rules repo held to Lines' own rules for a yes. Once, for the GitHub owner, a Flag goes the pull request way too, LINES_RULES_VIA=pr:
+// and the rules repo held to Lines' own rules for a yes. The owner whose rules are elsewhere keeps two projects, and picks one for each new rule. Once, for the GitHub owner, a Flag goes the pull request way too, LINES_RULES_VIA=pr:
 // Convert, merge, race, Sign, merge, live, with a press that would clash held.
 //
 //   pnpm --dir apps/workbench prove:owner            both
@@ -129,8 +129,8 @@ function buildCopy(label, files) {
 /** A stand-in coding agent: a public client, with no secret, put in the copy's own database. Nothing is fetched for it. */
 const AGENT = { id: "made-up-agent", back: "http://localhost:53123/callback" };
 /** One MCP call, as an agent makes it: stateless Streamable HTTP, a bearer token, and the answer as JSON or as a stream's data line. */
-async function mcp(base, token, method, params = {}) {
-  const res = await fetch(`${base}/eve/v1/mcp`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+async function mcp(base, token, method, params = {}, at = "/eve/v1/mcp") {
+  const res = await fetch(`${base}${at}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
   const text = await res.text();
   const json = text.trimStart().startsWith("{") ? text : (text.split("\n").find((l) => l.startsWith("data:")) ?? "data:{}").slice(5);
   return { status: res.status, body: JSON.parse(json || "{}") };
@@ -167,7 +167,13 @@ for (const kind of KINDS) {
   mkdirSync(dir, { recursive: true });
   // The copy's rules repo, as the public cut leaves it: its rules, accepted by someone else, and no one's yes.
   const seed = { "rules/lists.json": readFileSync(join(root, "rules", "lists.json"), "utf8"), "config/owner.json": `${JSON.stringify({ github: null }, null, 2)}\n` };
-  for (const id of ["area", "has-proof", "priority", "type"]) for (const f of ["rule.json", "labels.json"]) seed[`rules/${id}/${f}`] = readFileSync(join(root, "rules", id, f), "utf8");
+  // The samples a copy came with. Its owner may have deleted any but the one this walks, which it cannot do without.
+  if (!existsSync(join(root, "rules", RULE, "rule.json"))) throw new Error(`This walk converts, races and signs rules/${RULE}, and it is not here.`);
+  for (const id of ["area", "has-proof", "priority", "type"].filter((id) => existsSync(join(root, "rules", id, "rule.json")))) for (const f of ["rule.json", "labels.json"]) seed[`rules/${id}/${f}`] = readFileSync(join(root, "rules", id, f), "utf8");
+  // An owner whose rules are elsewhere keeps two projects, and no rules/brief.json says which a new rule is for, so each waits for a pick.
+  const lists = JSON.parse(seed["rules/lists.json"]);
+  const PROJECT = lists.projects[0];
+  if (kind === "elsewhere") seed["rules/lists.json"] = `${JSON.stringify({ ...lists, projects: [...lists.projects, "second-project"] }, null, 2)}\n`;
   // On the one-button path the rules repo is the copy's own, so it holds the Brief's list too, which every yes writes from then on.
   // So does the Brief's own record of what it runs, rules/brief.json, and its order, as a copy has them.
   if (COPY_OWN(kind) === RULES_REPO) for (const path of [BRIEF_LIST, "rules/brief.json", "rules/order.json"]) seed[path] = readFileSync(join(root, path), "utf8");
@@ -282,6 +288,19 @@ for (const kind of KINDS) {
     await page.locator(`[data-type-card="${type}"]`).click();
     await page.locator(`[data-where="${where}"]`).click();
   };
+  /** Converts the rule in the form. Where Lines cannot know its project, the form must say so over a Convert that waits, and the pick frees it. */
+  const convertFrom = async (page) => {
+    const convert = button(page, "Convert");
+    const project = page.locator("[data-rule-labels]").getByRole("combobox", { name: "Project", exact: true });
+    if (kind === "elsewhere" && (await project.inputValue()) === "") {
+      await page.getByText("Before it can be converted, pick its project, at the top of this form.").waitFor();
+      if (await convert.isEnabled()) throw new Error("Convert did not wait for a project");
+      await project.selectOption(PROJECT);
+      picked++;
+    }
+    await convert.click();
+  };
+  let picked = 0;
   /** A race of a rule on the closed issues, with the made-up model, and the signing of its lines. Gives the lines signed, and the last commit. */
   const raceAndSign = async (page, id, most) => {
     await row(page, id).getByRole("button", { name: "Race", exact: true }).click();
@@ -468,7 +487,7 @@ for (const kind of KINDS) {
       await page.locator("[data-rule-question]").fill("Is this GitHub issue a question?");
       await page.locator("[data-rule-draft]").getByLabel("What yes means").fill("It asks how something works.");
       await page.locator("[data-rule-draft]").getByLabel("What no means").fill("It asks nothing.");
-      await button(page, "Convert").click();
+      await convertFrom(page);
       await row(page, FLAG).filter({ hasText: "Accepted" }).waitFor();
       await newRule(page, "rate", "asked");
       await page.locator("[data-rule-id]").fill(RATE);
@@ -477,11 +496,11 @@ for (const kind of KINDS) {
         await page.locator(`[data-rule-option="${k}"]`).getByRole("textbox").nth(0).fill(level);
         await page.locator(`[data-rule-option="${k}"]`).getByRole("textbox").nth(1).fill(`Made up: it is ${level}.`);
       }
-      await button(page, "Convert").click();
+      await convertFrom(page);
       await row(page, RATE).filter({ hasText: "Accepted" }).waitFor();
       const kept = [FLAG, RATE].map((id) => ({ ...JSON.parse(repo()[`rules/${id}/rule.json`]), runs: JSON.parse(repo()[`rules/${id}/labels.json`]).runs }));
       const sort = JSON.parse(repo()["rules/stale/rule.json"]);
-      return [kept[0].form === "flag" && kept[1].form === "rate" && kept.every((r) => r.acceptedBy === owner && r.runs === "asked") && !("form" in sort), kept.map((r) => `${r.id}: ${r.form}, ${r.runs}`).join("; ")];
+      return [picked === (kind === "elsewhere" ? 2 : 0) && kept[0].form === "flag" && kept[1].form === "rate" && kept.every((r) => r.acceptedBy === owner && r.runs === "asked") && !("form" in sort), kept.map((r) => `${r.id}: ${r.form}, ${r.runs}`).join("; ")];
     });
     // 8c. The deploy that carries those accepts, as Vercel makes it. The page is not reloaded: it says Lines is updating, then that each is live.
     if (COPY_OWN(kind) === RULES_REPO) {
@@ -511,10 +530,25 @@ for (const kind of KINDS) {
       return [signed.length === 1 && signed[0].signedBy === owner && signed[0].evidence.askedAs === "score", signed.map((l) => `${l.call}, ${l.file}, ${l.evidence.cases} cases, asked as a ${l.evidence.askedAs}`).join("; ")];
     });
     // On the copy's own path its accepts are live, so the first race waits for nothing, and each after it for the signing before.
-    check(say("Each race with another rule's change on its way waited, then opened by itself once its three minutes were up"), waited === (COPY_OWN(kind) === RULES_REPO ? 2 : 3), `${waited} waited`);
+    check(say(COPY_OWN(kind) === RULES_REPO ? "Each race with another rule's change on its way waited, then opened by itself once its three minutes were up" : "No race waited for an update, since a commit in another repo starts no deploy of this Lines"), waited === (COPY_OWN(kind) === RULES_REPO ? 2 : 0), `${waited} waited`);
     // G2 redone: the connect, one ask, and a Disconnect, with the sign-then-Off check read through the ask tool's list. Only where the
     // rules repo is the copy's own: elsewhere, the copy's deploy never reads it.
     let offed = false;
+    // Rules kept in another repo: accepted and signed there, and read by nothing here, since this Lines runs the rules it was built with, its
+    // own repo's. The orchestrator asked to see it on the built app, Dec 19.
+    if (COPY_OWN(kind) !== RULES_REPO) {
+      await step(`${FLAG} is accepted and signed in a repo that is not the copy's own, so an ask by key hears that it is not on, and no model is called`, async () => {
+        // The model calls alone: the list of models is read from the same stand-in.
+        const calls = () => lines(join(dir, "gateway.jsonl")).filter((l) => String(l).includes("decision-model")).length;
+        const before = calls();
+        const says = await page.locator("[data-rules-elsewhere]").textContent();
+        const { key = "" } = await page.evaluate(async () => (await fetch("/eve/v1/lines/agents", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ do: "make-key", name: "The walk" }) })).json());
+        const { status, body } = await mcp(base, key, "tools/call", { name: "ask", arguments: { rule: FLAG, title: "Made-up issue", body: "[[yes]]" } }, "/eve/v1/mcp-key");
+        const told = JSON.parse(body.result?.content?.[0]?.text ?? "{}");
+        const state = JSON.parse(repo()[`rules/${FLAG}/lines.json`] ?? repo()["rules/lines.json"] ?? "null");
+        return [key !== "" && status === 200 && told.status === "not on" && calls() === before && (says ?? "").startsWith("Nothing runs these rules."), `${status}: ${JSON.stringify(told).slice(0, 200)}; signed there: ${state ? "yes" : "no file found"}; the page says: ${(says ?? "nothing").slice(0, 60)}`];
+      });
+    }
     if (COPY_OWN(kind) === RULES_REPO) {
       // The copy's next deploy, from its repo as the signature left it.
       stop();
@@ -584,10 +618,10 @@ for (const kind of KINDS) {
       await step("Disconnect, in Your account, ends the agent: its next call is refused, and so is its refresh", async () => {
         await page.goto(`${base}/admin.html?layout=canvas`);
         await button(page, "Your account").click();
-        const panel = page.locator("[data-agents]");
-        await panel.getByRole("button", { name: "Disconnect", exact: true }).click();
+        const panel = page.locator("[data-applications]");
+        await panel.getByRole("button", { name: /^Disconnect / }).click();
         await panel.getByRole("button", { name: "Disconnect it" }).click();
-        await panel.getByText("No agent is connected.").waitFor({ timeout: 15_000 });
+        await panel.getByText("Nothing is connected.").waitFor({ timeout: 15_000 });
         const { status } = await mcp(base, token, "tools/list");
         const again = await (await fetch(`${base}/eve/v1/lines/auth/oauth2/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refresh, client_id: AGENT.id, resource: `${base}/eve/v1/mcp` }) })).json();
         return [status === 401 && !again.access_token, `the next call: ${status}; the refresh: ${again.access_token ? "a new token" : String(again.error ?? "refused")}`];

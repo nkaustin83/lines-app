@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
+import { briefListOf } from "./brief.ts";
 import { GENERATED, OWNER, type Files } from "./files.ts";
 import { isRulesetFile, Moved, onlyRuleset, RepoError, type Repo } from "./repo.ts";
 
@@ -59,4 +60,33 @@ export function diskRepo(root: string): Repo {
       return { at: markOf(readAll(root)) };
     },
   };
+}
+
+/** What the build did to the Brief's list: whether it wrote it, the rules in it, and what the list in git ran, when that can be read. */
+export interface BuildList {
+  readonly wrote: boolean;
+  readonly runs: readonly string[];
+  readonly asked: readonly string[];
+  readonly was: { readonly runs: readonly string[] } | null;
+}
+
+/**
+ * The Brief's list, for the app's build, before anything else in it: written from the rules/ of the copy at `root` when it is not
+ * current, so that no one has to remember it. It throws a RepoError that names the file, with nothing written, when rules/ is not there
+ * or cannot be read: the build must stop then, and what is live stays as it is. It commits nothing.
+ */
+export async function listForBuild(root: string): Promise<BuildList> {
+  const repo = diskRepo(root);
+  const { files, at } = await repo.read();
+  const list = await briefListOf(files);
+  if (!list.ok) throw new RepoError(list.why);
+  const old = /^export const briefRules: readonly string\[\] = (\[.*\]);$/m.exec(files[GENERATED] ?? "")?.[1];
+  let was: BuildList["was"] = null;
+  try {
+    if (old !== undefined) was = { runs: JSON.parse(old) as string[] };
+  } catch {
+    // The list in git holds a conflict. It is written again whole, and what it ran is not known.
+  }
+  if (!list.current) await repo.write({ files: { [GENERATED]: list.source }, message: "The Brief's list of rules" }, at);
+  return { wrote: !list.current, runs: list.runs, asked: list.asked, was };
 }

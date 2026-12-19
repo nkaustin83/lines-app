@@ -133,3 +133,32 @@ create index if not exists "lines_oauth_consent_clientId_idx" on "lines_oauth_co
 create index if not exists "lines_oauth_consent_userId_idx" on "lines_oauth_consent" ("userId");
 
 create unique index if not exists "lines_oauth_client_resource_clientId_resourceId_uidx" on "lines_oauth_client_resource" ("clientId", "resourceId");
+
+-- A key for each application, Phase J, by Nate's order of Dec 19: Better Auth's key plugin's table, under Lines' name, as its own
+-- migration makes it with @better-auth/api-key 1.7.30. "key" is the key's hash, never the key, and "start" its first characters. The
+-- plugin ties a key to no one, so the foreign key is Lines' own: a person's keys go with their account.
+create table if not exists "lines_api_key" ("id" text not null primary key, "configId" text not null, "name" text, "start" text, "referenceId" text not null references "lines_user" ("id") on delete cascade, "prefix" text, "key" text not null, "refillInterval" integer, "refillAmount" integer, "lastRefillAt" timestamptz, "enabled" boolean, "rateLimitEnabled" boolean, "rateLimitTimeWindow" integer, "rateLimitMax" integer, "requestCount" integer, "remaining" integer, "lastRequest" timestamptz, "expiresAt" timestamptz, "createdAt" timestamptz not null, "updatedAt" timestamptz not null, "permissions" text, "metadata" text);
+
+create index if not exists "lines_api_key_configId_idx" on "lines_api_key" ("configId");
+
+create index if not exists "lines_api_key_referenceId_idx" on "lines_api_key" ("referenceId");
+
+create index if not exists "lines_api_key_key_idx" on "lines_api_key" ("key");
+
+-- Who ended a key, and when: its own person, or the owner. One the owner ended stays in its person's list for 30 days, to say so.
+create table if not exists "lines_keys_ended" ("key" text not null primary key references "lines_api_key" ("id") on delete cascade, "by" text not null, "at" timestamptz default CURRENT_TIMESTAMP not null);
+
+-- How many asks each key has made in its newest minute, for the one guard against a loop that runs away.
+create table if not exists "lines_ask_minutes" ("key" text not null primary key references "lines_api_key" ("id") on delete cascade, "minute" timestamptz not null, "n" integer not null);
+
+-- Every ask an application made: when, which application by its name then, whose it is, the rule, the model, how it ended and what it
+-- cost. Never a word of what was asked; a name that is no rule that is on is not kept. These stay when a key is ended or its person is
+-- gone, as races do, so nothing here is tied to their rows.
+create table if not exists "lines_asks" ("id" text not null primary key, "at" timestamptz default CURRENT_TIMESTAMP not null, "way" text not null, "connection" text not null, "userId" text not null, "name" text, "rule" text, "model" text, "outcome" text not null, "costUsd" double precision);
+
+create index if not exists "lines_asks_connection" on "lines_asks" ("connection", "userId", "at");
+
+-- When this Lines began to count asks: the day this table is first made. One that connected before it may have asked already.
+create table if not exists "lines_asks_since" ("id" integer not null primary key, "at" timestamptz default CURRENT_TIMESTAMP not null);
+
+insert into "lines_asks_since" ("id") values (1) on conflict ("id") do nothing;

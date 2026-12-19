@@ -1,13 +1,14 @@
-// The owner's signed rules, asked by a person's own coding agent over eve's MCP channel, at /eve/v1/mcp. One tool, ask, with
-// no model turn. Nate's G2 redo order, Dec 18: the agent signs in through Lines, the person's role is read again on every
+// The owner's signed rules, asked over eve's MCP channel by an application a person connected: one that signed in, at
+// /eve/v1/mcp, or one with a key, at /eve/v1/mcp-key. One tool, ask, with no model turn. Nate's G2 redo order, Dec 18: the agent signs in through Lines, the person's role is read again on every
 // call, and the tool is made from the one list every yes writes, so it can never fall out of step.
 //
-// Who is calling is the workbench's to say, by one function, agentCaller: it checks the access token, that the person has not
-// pressed Disconnect, and that they are still let in. This file holds what comes after: the caller as eve takes one, what a
+// Who is calling is the workbench's to say, by one function for each way in. agentCaller checks an access token, keyCaller a key,
+// and both that the person has not pressed Disconnect, and that they are still let in. This file holds what comes after: the caller as eve takes one, what a
 // rule answers, and what the tool says of itself.
 import { decide, formOf, optionList, type CallLogEntry, type FlagLines, type Job, type Line, type Store } from "@eve-lines/lane";
 import type { Experimental_DecisionModel as DecisionModel } from "ai";
 
+import type { Connection, Outcome } from "../../../../apps/workbench/server/asks.ts";
 import { aboutACall, type Prices } from "./prices";
 
 /** What marks a call that came over MCP, so a tool can tell it from the Brief's own. */
@@ -21,24 +22,37 @@ export interface AgentCaller {
   readonly clientId: string;
 }
 
+/** A key's own person, as the workbench's keyCaller gives it. The key itself is never in it. */
+export interface KeyCaller {
+  readonly userId: string;
+  readonly handle: string;
+  readonly role: string;
+  readonly keyId: string;
+  /** What the person named it. */
+  readonly name: string;
+}
+
 /**
- * eve's AuthFn for the MCP channel, around the workbench's check. No one, for any reason, is null, and eve answers 401 before
- * any tool is listed or run. A check that throws lets no one in.
+ * eve's AuthFn for a channel, around one of the workbench's checks. No one, for any reason, is null, and eve answers 401 before
+ * any tool is listed or run. A check that throws lets no one in. eve does not tell a tool which channel it was called on, so the
+ * way in, and which application it is, go with the caller.
  */
-export function agentAuth(check: (request: Request) => Promise<AgentCaller | null>) {
+function letIn<Caller extends { readonly userId: string; readonly role: string }>(what: string, check: (request: Request) => Promise<Caller | null>, of: (who: Caller) => Readonly<Record<string, string>>) {
   return async (request: Request) => {
-    let who: AgentCaller | null;
+    let who: Caller | null;
     try {
       who = await check(request);
     } catch (error) {
-      // The name alone: a message could quote a token or a query.
-      console.error(`An agent's sign-in could not be checked: ${error instanceof Error ? error.name : "unknown"}`);
+      // The name alone: a message could quote a token, a key or a query.
+      console.error(`${what} could not be checked: ${error instanceof Error ? error.name : "unknown"}`);
       return null;
     }
     if (who === null) return null;
-    return { authenticator: AGENT_AUTHENTICATOR, principalId: who.userId, principalType: "user", attributes: { role: who.role, client: who.clientId } };
+    return { authenticator: AGENT_AUTHENTICATOR, principalId: who.userId, principalType: "user", attributes: { role: who.role, ...of(who) } };
   };
 }
+export const agentAuth = (check: (request: Request) => Promise<AgentCaller | null>) => letIn("An agent's sign-in", check, (who) => ({ way: "signed-in", id: who.clientId }));
+export const keyAuth = (check: (request: Request) => Promise<KeyCaller | null>) => letIn("A key", check, (who) => ({ way: "key", id: who.keyId, name: who.name }));
 
 /**
  * The check, with where a stranger's agent is sent to sign in: eve tells it, in a 401 and at /.well-known/oauth-protected-resource.
@@ -56,16 +70,27 @@ export function whereToSignIn<A>(check: A, at: { readonly issuer: string; readon
   }
 }
 
-/** True when a person's agent is calling, over MCP. */
-export function byAgent(ctx: { readonly session?: { readonly auth?: { readonly current?: { readonly authenticator?: string } | null } } } | undefined): boolean {
+/** A tool's context, as far as it says who is calling. */
+type Calling = { readonly session?: { readonly auth?: { readonly current?: { readonly authenticator?: string; readonly principalId?: string; readonly attributes?: Readonly<Record<string, unknown>> } | null } } } | undefined;
+
+/** True when an application a person connected is calling, over MCP, by either way in. */
+export function byAgent(ctx: Calling): boolean {
   return ctx?.session?.auth?.current?.authenticator === AGENT_AUTHENTICATOR;
+}
+
+/** Which application it is, or null when no connected one is calling. */
+export function askerOf(ctx: Calling): Connection | null {
+  const who = byAgent(ctx) ? ctx?.session?.auth?.current : null;
+  const { way, id, name } = who?.attributes ?? {};
+  if (typeof who?.principalId !== "string" || typeof id !== "string" || (way !== "key" && way !== "signed-in")) return null;
+  return { way, id, userId: who.principalId, ...(typeof name === "string" ? { name } : {}) };
 }
 
 /** Why the Brief's own tools refuse an agent: they keep tickets, spend on the Brief's day, or file labels. eve lists every tool or none. */
 export const NOT_OVER_MCP = "This tool is the Brief's own. Over MCP, use ask.";
 
-/** The ask tool is for a person's agent alone, so the Brief's own chat never spends on it. */
-export const ONLY_OVER_MCP = "ask answers only over MCP, to a signed-in person's agent.";
+/** The ask tool is for a connected application alone, so the Brief's own chat never spends on it. */
+export const ONLY_OVER_MCP = "ask answers only over MCP, to an application a person connected.";
 
 /** What every answer says beside the answer itself. */
 interface Told {
@@ -83,7 +108,14 @@ export type RuleAnswer =
   | (Told & { readonly answer: "yes" | "no"; readonly likelyYes: number })
   /** A Rate: the level, its place counted from 1, the lowest, among how many, and its score. */
   | (Told & { readonly level: string; readonly place: number; readonly of: number; readonly score: number })
-  | { readonly rule: string; readonly status: "approval required" | "not on"; readonly why: string; readonly costUsd: number | null };
+  | { readonly rule: string; readonly status: "approval required" | "not on" | "too many asks"; readonly why: string; readonly costUsd: number | null };
+
+/** How an ask ended, for its row: the model asked, if one was, and what it cost. A null cost was not reported, and is never 0. */
+export interface CallEnded {
+  readonly model: string | null;
+  readonly outcome: Outcome;
+  readonly costUsd: number | null;
+}
 
 /** Why a rule asks a person, in words a caller can show. */
 const ASKS: Readonly<Record<string, string>> = {
@@ -105,20 +137,25 @@ export const notOn = (name: string, ids: readonly string[]): RuleAnswer => ({ ru
 /**
  * Ask one rule about one issue, at its signed lines. Nothing is kept: no ticket, and no line in the Brief's call log, so a
  * call here never counts toward the Brief's day. One log line says the rule, the model, the cost and how it ended, never
- * who asked or a word of the issue.
+ * who asked or a word of the issue. `ended` is told the same, for the ask's own row, whether this answers or throws.
  */
-export async function askRule(job: Job, state: { readonly title: string; readonly body: string }, asking: { readonly model: DecisionModel | null; readonly line: Line | FlagLines | null }, abortSignal?: AbortSignal): Promise<RuleAnswer> {
+export async function askRule(job: Job, state: { readonly title: string; readonly body: string }, asking: { readonly model: DecisionModel | null; readonly line: Line | FlagLines | null }, abortSignal?: AbortSignal, ended: (how: CallEnded) => void = () => {}): Promise<RuleAnswer> {
   if (asking.model === null || asking.line === null) {
     console.log(`MCP: ${job.id}, no model called, approval required.`);
+    ended({ model: null, outcome: "approval required", costUsd: 0 });
     return { rule: job.id, status: "approval required", why: asksBecause(asking.model === null ? "model-off" : "line-closed"), costUsd: 0 };
   }
   const calls: CallLogEntry[] = [];
   const store: Pick<Store, "put" | "logCall"> = { put() {}, logCall: (entry) => void calls.push(entry) };
+  // From here a model may have been paid, whatever is thrown.
+  const asked = typeof asking.model === "string" ? asking.model : asking.model.modelId;
+  ended({ model: asked, outcome: "failed", costUsd: null });
   const { reading, result } = await decide({ job, subject: "a call over MCP", state, model: asking.model, line: asking.line, store, abortSignal });
   const call = calls[0];
   const costUsd = call?.costUsd ?? null;
   const asks = result.band === "unsure" || reading.pick === null || reading.probability === null;
   console.log(`MCP: ${job.id}, ${call?.requestedModel ?? "no model"}, ${costUsd === null ? "cost not reported" : `$${costUsd.toFixed(6)}`}, ${call?.outcome === "answered" ? (asks ? "approval required" : result.band) : (call?.outcome ?? "no call")}.`);
+  ended({ model: call?.answeredModel ?? asked, outcome: call?.outcome === "error" ? "failed" : asks ? "approval required" : result.band === "sure" ? "sure" : "likely", costUsd });
   if (call?.outcome === "error") throw new Error(`The model call failed (${call.error ?? "no label"}). Nothing was decided.`);
   if (asks) return { rule: job.id, status: "approval required", why: asksBecause(result.reason), costUsd };
   const told = { band: result.band === "sure" ? ("sure" as const) : ("likely" as const), model: call?.answeredModel ?? call?.requestedModel ?? asking.line.model, costUsd };

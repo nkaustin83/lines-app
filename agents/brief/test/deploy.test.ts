@@ -59,15 +59,20 @@ test(".env.example names every variable the Brief reads, and holds no value", ()
 
 test("after a deploy, every door is tried as a stranger's page would try it, and one left open fails", async () => {
   const { checkDeploy, DOORS, STRANGER } = await import(here("scripts/check-deploy.mjs").href);
-  type Door = { path: string; method?: string; refuses: number[]; whileOn?: number[]; tells?: (said: any, base: string) => boolean };
+  type Door = { path: string; method?: string; refuses: number[]; whileOn?: number[]; asServer?: boolean; bearer?: string; challenge?: (said: string | null, base: string, signsIn: boolean) => boolean; tells?: (said: any, base: string) => boolean };
   const door = (path: string, method: string) => (DOORS as Door[]).find((d) => d.path.split("?")[0] === path && (d.method ?? "POST") === method)!;
   const site = (open?: Door, how: ResponseInit = { status: 200 }) => async (url: string, init: any) => {
-    const path = new URL(url).pathname;
+    const { pathname: path, search } = new URL(url);
     if (path === "/eve/v1/health") return new Response("{}", { status: 200 });
-    assert.equal(init.headers.origin, STRANGER, path);
-    const tried = door(path, init.method);
+    // The one look ahead of the doors: whether an agent can sign in here.
+    if (init.method === undefined) return new Response(null, { status: 404 });
+    // A door is known by all it sends: the same address is tried by a page, by a server, and with a made-up key.
+    const bearer = init.headers.authorization?.slice("Bearer ".length);
+    const tried = (DOORS as Door[]).find((d) => d.path === path + search && (d.method ?? "POST") === init.method && (d.asServer === true) === (init.headers.origin === undefined) && d.bearer === bearer)!;
+    if (tried.asServer !== true) assert.equal(init.headers.origin, STRANGER, path);
+    else assert.ok(!Object.keys(init.headers).some((name) => /^(origin|sec-fetch)/.test(name)), `${path} is asked as a server asks`);
     const said = path === "/eve/v1/lines/who" ? '{"setUp":true,"ways":{"github":true,"google":false,"email":false},"handle":null}' : path === "/eve/v1/spike/invoke" ? `Cannot find any route matching [${init.method}] ${url}` : null;
-    return tried === open ? new Response(null, how) : new Response(said, { status: tried.refuses[0]! });
+    return tried === open ? new Response(null, how) : new Response(said, { status: tried.refuses[0]!, headers: tried.challenge ? { "www-authenticate": "Bearer" } : {} });
   };
   const passes = async (send: unknown) => (await checkDeploy("https://app.example", send)).every((r: any) => r.ok);
   assert.equal(await passes(site()), true);
@@ -109,16 +114,34 @@ test("after a deploy, every door is tried as a stranger's page would try it, and
   for (const method of ["GET", "POST", "DELETE"]) assert.deepEqual(door("/eve/v1/mcp", method)?.refuses, [401, 403], method);
   for (const method of ["GET", "POST"]) assert.ok(door("/eve/v1/lines/auth/oauth2/authorize", method) && door("/eve/v1/lines/agents", method), method);
   for (const part of ["token", "consent", "revoke"]) assert.ok(!door(`/eve/v1/lines/auth/oauth2/${part}`, "POST").refuses.includes(200), part);
+  // Phase J: the address for a key, by a page and by a server, with none, with a made-up one, and with one in the address.
+  const { KEY_MCP_PATH } = await import("../../../apps/workbench/server/agent-access.ts");
+  const { KEY_ROUTES_OFF, KEY_SHAPE } = await import("../../../apps/workbench/server/agent-plugins.ts");
+  const keyed = (DOORS as Door[]).filter((d) => d.path.split("?")[0] === KEY_MCP_PATH);
+  for (const method of ["GET", "POST", "DELETE"]) for (const asServer of [true, undefined]) assert.ok(keyed.some((d) => d.method === method && d.asServer === asServer), `${method}, ${asServer ? "a server" : "a page"}`);
+  assert.deepEqual(keyed.filter((d) => d.asServer).map((d) => d.refuses), Array(7).fill([401]), "a page's 403 comes before any key is looked for, so a server must get the 401");
+  assert.deepEqual(keyed.flatMap((d) => d.bearer ?? []).map((k) => KEY_SHAPE.test(k)), [false, true], "one is looked for in the database, and one is not");
+  for (const path of KEY_ROUTES_OFF) for (const method of ["GET", "POST"]) assert.deepEqual(door(`/eve/v1/lines/auth${path}`, method)?.refuses, [404], path);
+  for (const name of ["oauth-protected-resource", "oauth-authorization-server", "openid-configuration"]) for (const path of [`/.well-known/${name}`, `/.well-known/${name}${KEY_MCP_PATH}`, `${KEY_MCP_PATH}/.well-known/${name}`]) assert.deepEqual(door(path, "GET")?.refuses, [404], path);
+  // A 401 that offers a sign-in there fails, and so does one at /eve/v1/mcp that sends an agent anywhere but here.
+  const [offer, none] = ["https://app.example", "https://evil.example"].map((at) => `Bearer resource_metadata="${at}/.well-known/oauth-protected-resource/eve/v1/mcp", scope="lines.ask"`);
+  for (const d of (DOORS as Door[]).filter((one) => one.challenge)) {
+    const rules = d.path === "/eve/v1/mcp";
+    assert.equal(await passes(site(d, { status: 401, headers: { "www-authenticate": offer! } })), false, `${d.path}, where no one can sign in`);
+    assert.equal(d.challenge!(d.bearer && rules ? offer!.replace("Bearer ", 'Bearer error="invalid_token", ') : offer!, "https://app.example", true), rules, d.path);
+    assert.equal(d.challenge!(none!, "https://app.example", true), false, d.path);
+    assert.equal(d.challenge!("Bearer", "https://app.example", true), !rules, d.path);
+  }
   // What an agent reads before it can sign in says only what is public, whoever may read it.
   const BASE = "https://app.example";
-  const said = async (path: string, body: unknown) => (await checkDeploy(BASE, async (url: string, init: any) => (new URL(url).pathname === path ? Response.json(body, { headers: { "access-control-allow-origin": "*" } }) : site()(url, init)))).every((r: any) => r.ok);
+  const said = async (path: string, body: unknown) => (await checkDeploy(BASE, async (url: string, init: any) => (new URL(url).pathname === path && init.method !== undefined ? Response.json(body, { headers: { "access-control-allow-origin": "*" } }) : site()(url, init)))).every((r: any) => r.ok);
   const server = { issuer: `${BASE}/eve/v1/lines/auth`, token_endpoint: `${BASE}/eve/v1/lines/auth/oauth2/token`, jwks_uri: `${BASE}/eve/v1/lines/auth/jwks`, client_id_metadata_document_supported: true };
   const key = { kty: "OKP", crv: "Ed25519", x: "made-up", kid: "1" };
   const rulesAt = { resource: `${BASE}/eve/v1/mcp`, authorization_servers: [server.issuer], scopes_supported: ["lines.ask"] };
   for (const [path, good, ...bad] of [
     ["/eve/v1/lines/auth/jwks", { keys: [key] }, { keys: [{ ...key, d: "made-up" }] }, { keys: [{ kty: "oct", k: "made-up" }] }, {}],
     ["/.well-known/oauth-authorization-server/eve/v1/lines/auth", server, { ...server, registration_endpoint: `${BASE}/register` }, { ...server, token_endpoint: "https://evil.example/token" }, {}],
-    ["/.well-known/oauth-protected-resource/eve/v1/mcp", rulesAt, { ...rulesAt, authorization_servers: ["https://evil.example"] }, { ...rulesAt, resource: "https://evil.example/eve/v1/mcp" }, {}],
+    ["/.well-known/oauth-protected-resource/eve/v1/mcp", rulesAt, { ...rulesAt, authorization_servers: ["https://evil.example"] }, { ...rulesAt, resource: "https://evil.example/eve/v1/mcp" }, { ...rulesAt, also: `${BASE}/eve/v1/mcp-key` }, {}],
   ] as const) {
     assert.equal(await said(path, good), true, path);
     for (const one of bad) assert.equal(await said(path, one), false, `${path} ${JSON.stringify(one)}`);

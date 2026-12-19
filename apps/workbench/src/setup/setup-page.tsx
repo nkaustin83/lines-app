@@ -6,6 +6,7 @@ import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useState
 
 import { Alone, Buttons, Words } from "../hosted/alone.tsx";
 import type { CodeDoor } from "../hosted/code-door.ts";
+import { ifKeptElsewhere, installOn } from "../ruleset/elsewhere.ts";
 import { clockOf, ended } from "./claim-time.ts";
 import { type Full, isFull, postManifest, type SetupDoor, type SetupState } from "./setup-door.ts";
 
@@ -187,11 +188,16 @@ function ReposStep({ s, door, again }: { s: Full; door: SetupDoor; again: () => 
   const look = async () => {
     const got = await door.repos();
     if (!got.ok) return setWhy(got.why);
-    setRepos(got.body.repos);
-    setRules(got.body.repos[0]?.name ?? "");
-    setBrief(got.body.repos[0]?.name ?? "");
+    const all = got.body.repos;
+    const there = (name: string | null | undefined) => all.find((r) => r.name.toLowerCase() === (name ?? "").toLowerCase())?.name ?? null;
+    setRepos(all);
+    // What was kept before, else this Lines' own, whose rules are the ones it runs. Never just the first in the list.
+    setRules(there(s.repos.rules) ?? there(own) ?? "");
+    setBrief(there(s.repos.brief) ?? (all.length === 1 ? (all[0]?.name ?? "") : ""));
   };
   const done = Boolean(s.repos.rules);
+  const own = s.repos.own ?? null;
+  const isOwn = (name: string) => own !== null && name.toLowerCase() === own.toLowerCase();
   return (
     <Step n={4} title="The repos" done={done}>
       {done ? (
@@ -199,9 +205,10 @@ function ReposStep({ s, door, again }: { s: Full; door: SetupDoor; again: () => 
           Rules are kept in <Tag>{s.repos.rules ?? ""}</Tag> and the Brief reads <Tag>{s.repos.brief ?? s.repos.rules ?? ""}</Tag>
         </Line>
       ) : null}
+      {!repos && own && s.repos.rules && !isOwn(s.repos.rules) ? <Notice kind="warning">{ifKeptElsewhere({ kept: s.repos.rules, own })}</Notice> : null}
       {!done ? (
         <>
-          <Words>Install the App on the repo whose issues the Brief reads, and on the one your rules are in. They can be the same repo. Then list them here, and pick. Keeping them writes config/owner.json into the rules repo, naming you, in one commit by Lines&apos; App, as lines init does: only your yes counts there.</Words>
+          <Words>{installOn(own)} Then list them here, and pick. Keeping them writes config/owner.json where your rules are kept, naming you, in one commit by Lines&apos; App, as lines init does: only your yes counts there.</Words>
           {s.app?.installUrl ? (
             <div>
               <a className="text-sm underline" href={s.app.installUrl}>
@@ -213,11 +220,20 @@ function ReposStep({ s, door, again }: { s: Full; door: SetupDoor; again: () => 
       ) : null}
       {repos ? (
         <form className="grid gap-2" onSubmit={(e) => (e.preventDefault(), void run({ do: "repo", rules, brief }, () => (setRepos(null), again())))}>
-          <Field label="Where your rules are kept">{(id) => <select id={id} className={FIELD} value={rules} onChange={(e) => setRules(e.target.value)}>{repos.map((r) => <option key={r.name}>{r.name}</option>)}</select>}</Field>
-          <Field label="Whose issues the Brief reads">{(id) => <select id={id} className={FIELD} value={brief} onChange={(e) => setBrief(e.target.value)}>{repos.map((r) => <option key={r.name}>{r.name}</option>)}</select>}</Field>
-          <div>
-            <Button type="submit" tone="primary" disabled={busy || !rules}>
+          <Field label="Where your rules are kept">{(id) => <select id={id} className={FIELD} value={rules} onChange={(e) => setRules(e.target.value)}>{rules ? null : <option value="">Pick a repo</option>}{repos.map((r) => <option key={r.name} value={r.name}>{isOwn(r.name) ? `${r.name}, this Lines' own` : r.name}</option>)}</select>}</Field>
+          {own && !repos.some((r) => isOwn(r.name)) ? (
+            <Notice kind="warning">
+              The App is not installed on {own}, this Lines&apos; own repo, and Lines runs only the rules kept there. {s.app?.installUrl ? <a className="underline" href={s.app.installUrl}>Install it there on GitHub</a> : "Install it there on GitHub"}, then list the repos again.
+            </Notice>
+          ) : null}
+          {own && rules && !isOwn(rules) ? <Notice kind="warning">{ifKeptElsewhere({ kept: rules, own })}</Notice> : null}
+          <Field label="Whose issues the Brief reads">{(id) => <select id={id} className={FIELD} value={brief} onChange={(e) => setBrief(e.target.value)}>{brief ? null : <option value="">Pick a repo</option>}{repos.map((r) => <option key={r.name}>{r.name}</option>)}</select>}</Field>
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" tone="primary" disabled={busy || !rules || !brief}>
               Keep these
+            </Button>
+            <Button disabled={busy} onClick={() => void look()}>
+              List them again
             </Button>
           </div>
         </form>

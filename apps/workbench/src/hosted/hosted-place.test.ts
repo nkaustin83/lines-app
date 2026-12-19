@@ -20,7 +20,7 @@ const labels = { project: "shop", workflow: "orders", type: "flag", tags: [] };
 const pressed = { id: "stale", state: "accepted", words: `sha256:${"a".repeat(64)}`, rule } as const;
 const URL_ = "https://github.com/ana/lines/commit/new";
 const tags = (host: Host) => host.line(null).bar?.map((t) => t.words);
-const setUp = (how: { at?: string; runs?: string; via?: "commit" | "pr"; status?: number; body?: unknown; running?: () => string; breaks?: boolean; out?: number; timing?: string } = {}) => {
+const setUp = (how: { at?: string; runs?: string; via?: "commit" | "pr"; status?: number; body?: unknown; running?: () => string; breaks?: boolean; out?: number; timing?: string; elsewhere?: { kept: string; own: string } } = {}) => {
   const asked: { path: string; method: string; body: unknown }[] = [];
   const went: string[] = [];
   const waits: ((v: void) => void)[] = [];
@@ -34,7 +34,7 @@ const setUp = (how: { at?: string; runs?: string; via?: "commit" | "pr"; status?
     if (how.status) return Response.json(how.body ?? {}, { status: how.status });
     // Each press is a commit of its own: new, then new-2.
     if (init.method === "POST") posts++;
-    return Response.json(init.method === "POST" ? { at: posts > 1 ? `new-${posts}` : "new", url: URL_, via: how.via ?? "commit" } : { files: { "rules/a.json": "{}" }, at: how.at ?? "x", repo: "ana/lines", branch: "main", via: how.via ?? "commit" }, how.timing && init.method === "POST" ? { headers: { "server-timing": how.timing } } : {});
+    return Response.json(init.method === "POST" ? { at: posts > 1 ? `new-${posts}` : "new", url: URL_, via: how.via ?? "commit" } : { files: { "rules/a.json": "{}" }, at: how.at ?? "x", repo: "ana/lines", branch: "main", via: how.via ?? "commit", ...(how.elsewhere ? { elsewhere: how.elsewhere } : {}) }, how.timing && init.method === "POST" ? { headers: { "server-timing": how.timing } } : {});
   }) as typeof fetch;
   const host = hostedPlace({ handle: "ana", fetch: get, go: (to) => went.push(to), running: how.runs ?? null, wait: (ms) => new Promise((r) => (waited.push(ms), waits.push(r))) });
   let heard = 0;
@@ -57,6 +57,15 @@ test("it reads the rules from the server, and says who is signed in and where a 
   const live = setUp({ at: "old", runs: "old" });
   await live.host.place.read();
   assert.deepEqual(tags(live.host), ["ana", "ana/lines", "main", "Live"]);
+});
+
+test("a commit in a repo that is not this Lines' own starts no deploy of it, so none is looked for and the bar says nothing of one", async () => {
+  const elsewhere = { kept: "ana/rules", own: "ana/lines" };
+  const { host, waited } = setUp({ elsewhere });
+  assert.deepEqual((await host.place.read()).elsewhere, elsewhere);
+  await host.place.convert({ rule, labels }, "now");
+  assert.deepEqual([waited, tags(host)], [[], ["ana", "ana/lines", "main"]]);
+  assert.equal(host.deploy?.("new"), "unknown");
 });
 
 test("each press asks for what it is, and names no one and no time", async () => {

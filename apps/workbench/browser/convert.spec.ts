@@ -198,7 +198,7 @@ test("the drafts saved before are in Rules, and a ready one converts from its ro
   const rule = { kind: "lines-rule", version: 1, id: "stale-issues", question: "Pick whether it is stale.", options: [{ id: "stale", sentence: "Old." }, { id: "not-stale", sentence: "New." }], wayOut: null, floor: "ask", undo: true, outsideEffect: false, askOnly: [], draftedBy: "eve, a model, in the workbench", acceptedBy: null, acceptedAt: null };
   await page.addInitScript(([key, value]) => localStorage.setItem(key as string, value as string), [`wx.lines.rule-drafts.${owner.github}`, JSON.stringify([{ rule, savedAt: "2026-12-09T18:51:39Z" }])]);
   await open(page);
-  await expect(page.locator('[data-rules-section=""]').locator('[data-rule-row="stale-issues"]')).toContainText("Before it can be converted, say where it runs.");
+  await expect(page.locator('[data-rules-section=""]').locator('[data-rule-row="stale-issues"]')).toContainText("Before it can be converted, press Keep writing and say where it runs.");
   await row(page, "stale-issues").getByRole("button", { name: "Keep writing" }).click();
   const labels = page.locator("[data-rule-labels]");
   // Where it runs brings the Brief's own project and workflow with it.

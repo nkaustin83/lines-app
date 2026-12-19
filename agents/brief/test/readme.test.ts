@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { claudeCommand } from "../../../apps/workbench/src/hosted/agent-words.ts";
+import { APPS } from "../../../apps/workbench/src/hosted/application-words.ts";
 
 const root = new URL("../../../", import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, root), "utf8");
@@ -20,13 +20,15 @@ test("every command it gives is there to run", () => {
   const said = [...readme.matchAll(/pnpm lines ([a-z]+)/g)].map((m) => m[1]!);
   assert.ok(said.length > 8);
   for (const word of said) assert.match(cli, new RegExp(word === "help" ? 'command === "help"' : `case "${word}":[\\s\\S]*^ {2}lines [^\\n]*\\b${word}\\b|^ {2}lines [^\\n]*\\b${word}\\b[\\s\\S]*case "${word}":`, "m"), word);
-  // And each flag is its own, but for pnpm's, Vercel's and Claude Code's.
-  for (const [, flag] of readme.replace(/^claude mcp .*$/gm, "").matchAll(/[ `]--([a-z-]+)/g)) if (!["dir", "cwd"].includes(flag!)) assert.match(cli, new RegExp(`^ {2}"?${flag}"?: \\{ type: `, "m"), flag);
+  // And each flag is its own, but for pnpm's and Vercel's.
+  for (const [, flag] of readme.matchAll(/[ `]--([a-z-]+)/g)) if (!["dir", "cwd"].includes(flag!)) assert.match(cli, new RegExp(`^ {2}"?${flag}"?: \\{ type: `, "m"), flag);
   for (const [, path] of readme.matchAll(/`node ([\w./-]+\.mjs)/g)) assert.ok(existsSync(new URL(path!, root)), path);
 });
 
-test("the coding agent's one command is the one the account page copies, and is written once", () => {
-  assert.deepEqual(readme.match(/^claude mcp .*$/gm), [claudeCommand("https://<your app's address>")]);
+test("it leaves each application's block to the page that gives it, and names each one the page has a button for", () => {
+  // The page gives each application its block, with the address and the key in it. Written here too, one of the two would go stale.
+  assert.equal(/\b(claude|codex) mcp\b/.exec(readme), null);
+  for (const name of APPS.filter((app) => app.session).map((app) => app.name)) assert.ok(readme.includes(name), name);
 });
 
 test("every file it links to is there", () => {

@@ -17,7 +17,7 @@ import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 
 import config from "../../../../config/owner.json" with { type: "json" };
 
 import { appJwt, appKeyOf, installationToken, seal, unseal } from "../app-token.ts";
-import { answer, bodyOf, no, type Route, type Rules } from "../hosted.ts";
+import { answer, bodyOf, no, ownRepoOf, type Route, type Rules } from "../hosted.ts";
 import { forgetSetting, loadSettings, saveFirst, savedSetting, saveSetting, type Saved, secretIsMade, type SettingsPool } from "../settings.ts";
 import { account, addressOf, AT, atHome, codeCounted, type Env, fromAnother, fromHere, kept, keeps, type Outside, sameSigner, waysOn } from "../sign-in.ts";
 import { hostedAppName, manifestFor } from "./manifest.ts";
@@ -170,7 +170,7 @@ export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
       secretMade: secretIsMade(base),
       email: Boolean(e["RESEND_API_KEY"] && e["LINES_EMAIL_FROM"]),
       app: app ?? (e["LINES_GITHUB_CLIENT_ID"] ? { slug: null, installUrl: null } : null),
-      repos: { rules: e["LINES_RULES_REPO"] ?? null, brief: e["LINES_REPO"] ?? null },
+      repos: { rules: e["LINES_RULES_REPO"] ?? null, brief: e["LINES_REPO"] ?? null, own: ownRepoOf(e) },
       slack: { link: linkFor(address), token: Boolean(e["SLACK_BOT_TOKEN"]), secret: Boolean(e["SLACK_SIGNING_SECRET"]), channel: channelIdOf(e["LINES_BRIEF_CHANNEL"]) },
       slackOwner: Boolean(e["LINES_OWNER"]),
       // The morning Brief, and the time zone its 8 o'clock is in: a Vercel variable, since eve fixes a schedule's zone at build.

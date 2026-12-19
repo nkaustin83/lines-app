@@ -1,5 +1,6 @@
 // The workbench's Rules, for its owner: the rules in their Lines folder, read live once they grant it, and the rules as the page
 // was built until then; the drafts kept on this device; and Convert, which writes to that folder. A visitor's is read-only-door.ts.
+import type { Elsewhere } from "./elsewhere.ts";
 import type { Rule, Yes } from "@eve-lines/shapes";
 import type { Actor } from "@wxbase/contracts";
 
@@ -90,8 +91,10 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
   };
   // The yeses that wait in a pull request, as GitHub last said.
   let pulls: readonly OpenPull[] = [];
+  // Set where the rules are in a repo that is not this Lines' own: nothing here runs them, and no deploy carries them.
+  let elsewhere: Elsewhere | null = null;
   let reads = 0;
-  const build = (): Ruleset => ({ items: items(), lists: withAdded(read.lists, added()), problems: read.problems, folder: folderNow(), briefOf: read.briefOf ?? null, updating: live.updating(), merges: place?.waits?.() ?? false, reading: reads > 0 });
+  const build = (): Ruleset => ({ items: items(), lists: withAdded(read.lists, added()), problems: read.problems, folder: folderNow(), briefOf: read.briefOf ?? null, updating: live.updating(), merges: place?.waits?.() ?? false, reading: reads > 0, elsewhere });
   let now = build();
   const changed = () => {
     now = build();
@@ -172,7 +175,8 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
     reads++;
     changed();
     try {
-      const { files, answers, behind, pulls: open } = await from.read();
+      const { files, answers, behind, pulls: open, elsewhere: away } = await from.read();
+      elsewhere = away ?? null;
       read = await readRuleset(files, answers, owners ?? owner);
       pulls = open ?? [];
       live.read(behind, yesAt, from.waits?.() ?? false);
@@ -269,7 +273,7 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
       else {
         lap.end();
         const to = went as Went | null;
-        if (to && host?.deploy) {
+        if (to && host?.deploy && (to.via === "pr" || !elsewhere)) {
           if (to.via === "pr") lap.hold(4, to.url);
           else lap.start(4, { url: to.url });
           laps.set(id, { went: to, lap, seen: false, was: inForce(id) });
@@ -389,7 +393,8 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
       store.setItem(key("ruleset-lists"), JSON.stringify({ ...all, [list]: [...new Set([...all[list], slug])] }));
       changed();
     },
-    lap: { sectors: host?.deploy ? 4 : 3, key: key(`convert-laps.${host ? "repo" : "folder"}`) },
+    // Three where no deploy follows: a folder, the lab, and a commit in a repo that is not this Lines' own. A pull request is held at the fourth.
+    lap: { sectors: host?.deploy ? 4 : 3, now: () => (host?.deploy && (!elsewhere || place?.waits?.()) ? 4 : 3), key: key(`convert-laps.${host ? "repo" : "folder"}`) },
     async convert(k, on) {
       const sent = sentOf(k);
       if (sent) return door.convert(takeIn(sent), on);

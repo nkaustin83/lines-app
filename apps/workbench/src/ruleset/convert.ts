@@ -19,14 +19,21 @@ export type Converted = { outcome: "done"; says: string } | { outcome: "asks"; s
 /** `on` hears the press as it goes: convert-lap.ts. */
 export type Convert = (draft: { rule: Rule; labels: Labels }, who: Actor, on?: LapListener) => Promise<Converted>;
 
+/**
+ * The first pick a draft still lacks at the top of its form, or null. Where there is more than one project and nothing says which, as in a
+ * rules repo with no rules/brief.json, Lines waits for the pick, so the words say what to do.
+ */
+export function pickOf(labels: Labels): string | null {
+  if (!labels.project && !labels.workflow && !labels.runs) return "say where it runs";
+  if (!labels.project) return "pick its project";
+  if (!labels.workflow) return "pick its workflow";
+  return labels.type ? null : "say what it does";
+}
+
 /** What a draft still lacks before it can be converted, the first thing, in plain words, or null. */
 export function needsOf(rule: Rule, labels: Labels): string | null {
   const fit = parseRuleDraft(rule);
-  if ("problem" in fit) return fit.problem;
-  if (!labels.project && !labels.workflow && !labels.runs) return "say where it runs";
-  if (!labels.project) return "it needs a project";
-  if (!labels.workflow) return "it needs a workflow";
-  return labels.type ? null : "say what it does";
+  return "problem" in fit ? fit.problem : pickOf(labels);
 }
 
 /** One press at a time: a press while the last one is still at work, from the press until its write is done, does nothing. */

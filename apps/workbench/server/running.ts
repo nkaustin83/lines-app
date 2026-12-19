@@ -4,7 +4,7 @@
 //
 // Whether the build holds a rule is the engine's buildHolds, in packages/rules. This server answers for itself alone, so a page that
 // asks again after the deploy hears the new one.
-import { answer, type Route, repoDoor, type Rules, type Texts } from "./hosted.ts";
+import { answer, elsewhereOf, type Route, repoDoor, type Rules, type Texts } from "./hosted.ts";
 import type { RaceKit } from "./race.ts";
 import { admin, AT, type Outside } from "./sign-in.ts";
 
@@ -37,6 +37,8 @@ export function runningRoutes(behind: ReturnType<typeof behindOf>, rules: Rules,
   const { at, trouble } = repoDoor(rules, outside.env);
   const look = admin(async (request, a) => {
     const asked = new URL(request.url).searchParams.get("at") ?? "";
+    // Rules kept in another repo never come into a build of this one, so there is nothing to wait for.
+    if (elsewhereOf(outside.env)) return answer(200, { behind: null, at: asked });
     const known = behind.known(asked);
     if (known) return answer(200, { behind: known, at: asked });
     const repo = await at(a);

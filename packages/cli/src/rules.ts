@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 
 import { linesToSign, missedYesesOf, MOCK_MODEL, pickModel, type Answer, type RaceRun } from "@eve-lines/race";
-import { askedRuleIds, briefRuleIds, briefRulesSource, fileLineOf, GENERATED, giveException, giveYes, ownerChange, readRuleset, saveDraft, type Ask, type Files, type Ruleset, type RuleState } from "@eve-lines/rules";
+import { askedRuleIds, briefListOf, briefRuleIds, briefRulesSource, fileLineOf, GENERATED, giveException, giveYes, ownerChange, readRuleset, saveDraft, type Ask, type Files, type Ruleset, type RuleState } from "@eve-lines/rules";
 import { diskRepo } from "@eve-lines/rules/disk";
 import { doesOf, formOf, FORMS, LEVELS, parseOwner, type Form, type SignedLine } from "@eve-lines/shapes";
 
@@ -342,10 +342,10 @@ export async function except(io: Io, flags: Flags, id: string): Promise<number> 
 export async function brief(io: Io, flags: Flags): Promise<number> {
   const repo = diskRepo(io.root);
   const { files, at } = await repo.read();
-  const source = await briefRulesSource(files);
-  const asked = await askedRuleIds(files);
-  const ids = `${(await briefRuleIds(files)).join(", ") || "no rule yet"}${asked.length ? `. Only when asked: ${asked.join(", ")}` : ""}`;
-  if (files[GENERATED]?.replaceAll("\r\n", "\n") === source) {
+  const list = await briefListOf(files);
+  if (!list.ok) throw new Stop(`${list.why} Nothing was written. Mend that file, or put it back as it was, and run lines brief again.`);
+  const ids = `${list.runs.join(", ") || "no rule yet"}${list.asked.length ? `. Only when asked: ${list.asked.join(", ")}` : ""}`;
+  if (list.current) {
     io.say(`The Brief's list is current. It runs: ${ids}.`);
     return 0;
   }
@@ -353,7 +353,7 @@ export async function brief(io: Io, flags: Flags): Promise<number> {
     io.say("The Brief's list is stale. Run lines brief.");
     return 1;
   }
-  await repo.write({ files: { [GENERATED]: source }, message: "The Brief's list of rules" }, at);
+  await repo.write({ files: { [GENERATED]: list.source }, message: "The Brief's list of rules" }, at);
   io.say(`The Brief's list is written. It runs: ${ids}.`);
   return 0;
 }
