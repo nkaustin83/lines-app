@@ -21,15 +21,16 @@ import config from "../../../config/owner.json" with { type: "json" };
 import { addressOf } from "./agent-access.ts";
 import { type AgentKit, agentPlugins, KEY_ROUTES_OFF, keyPlugins } from "./agent-plugins.ts";
 import type { PeoplePool } from "./people.ts";
+import { addedTo, keptBy, type Person, personFrom, type Row } from "./person.ts";
 
 export type Env = Readonly<Record<string, string | undefined>>;
 
 /** Under /eve/v1, where eve passes on an app's own routes wherever it is mounted. */
 export const AT = "/eve/v1/lines";
-export const ROUTES = { in: `${AT}/sign-in`, back: `${AT}/auth/callback/github`, backGoogle: `${AT}/auth/callback/google`, code: `${AT}/sign-in/code`, enter: `${AT}/sign-in/enter`, link: `${AT}/link/github`, unlink: `${AT}/unlink/github`, refused: `${AT}/refused`, out: `${AT}/sign-out`, who: `${AT}/who` } as const;
-const BETTER_AUTH = `${AT}/auth`;
+export const ROUTES = { in: `${AT}/sign-in`, back: `${AT}/auth/callback/github`, backGoogle: `${AT}/auth/callback/google`, code: `${AT}/sign-in/code`, enter: `${AT}/sign-in/enter`, refused: `${AT}/refused`, out: `${AT}/sign-out`, who: `${AT}/who` } as const;
+export const BETTER_AUTH = `${AT}/auth`;
 /** Where an admin's page is. */
-const HOME = "/admin.html";
+export const HOME = "/admin.html";
 /** The setup page, Phase D: a sign-in begun there comes back there, so the first may claim the owner at once. No other page. */
 const SETUP_HOME = "/setup.html";
 /** Where one who has just signed in is put: in Rules, where the bar says who they are. */
@@ -53,6 +54,8 @@ const NO_ACCOUNT = "no_account";
 const TOO_LONG = "state_mismatch";
 /** A way in whose address is already a Lines account's: linking by a matching address stays off, C5. */
 const NOT_LINKED = "account_not_linked";
+/** Google has not checked the address of the account they would add. */
+const NOT_PROVED = "address_not_proved";
 
 /** A GitHub login, whatever its letters' size. */
 const isHandle = (login: unknown): login is string => typeof login === "string" && HANDLE.test(login.toLowerCase());
@@ -95,31 +98,30 @@ const isAccount = (login: unknown, id: unknown): login is string => isHandle(log
 /** GitHub's own address for an account's number, which Lines gives Better Auth for a GitHub account: it reaches no one. */
 const NOREPLY = /@users\.noreply\.github\.com$/;
 /** An address this person proved is theirs, and never the made-up one a GitHub account is given. */
-const provedEmail = ({ email, emailVerified }: Person): string | null => (typeof email === "string" && emailVerified === true && !NOREPLY.test(email) ? email.toLowerCase() : null);
+const provedEmail = ({ email, emailVerified }: Row): string | null => (typeof email === "string" && emailVerified === true && !NOREPLY.test(email) ? email.toLowerCase() : null);
 
-/** A person as Better Auth keeps them, or as their row reads. */
-type Person = Record<string, unknown>;
 /** Made by GitHub: a whole GitHub account, and the made-up address Lines gives one. A row read with no address is taken as one. */
-const cameByGitHub = ({ login, githubId, email }: Person): boolean => isAccount(login, githubId) && (typeof email !== "string" || NOREPLY.test(email));
+export const cameByGitHub = ({ login, githubId, email }: Row): boolean => isAccount(login, githubId) && (typeof email !== "string" || NOREPLY.test(email));
 
 /**
  * Whether the account a GitHub number opens was made by GitHub, read from its row as it is before an update. The hook for an update is
  * given what changes and not whose row it is, so this asks as Better Auth does, by the number. No answer is no: then who they are stays.
  */
 async function githubMade(ctx: unknown, githubId: unknown): Promise<boolean> {
-  type Finds = { context?: { internalAdapter?: { findAccountOwnerByKey?(key: { providerId: string; accountId: string }): Promise<{ user?: Person } | null> } } };
+  type Finds = { context?: { internalAdapter?: { findAccountOwnerByKey?(key: { providerId: string; accountId: string }): Promise<{ user?: Row } | null> } } };
   const found = await (ctx as Finds | null | undefined)?.context?.internalAdapter?.findAccountOwnerByKey?.({ providerId: "github", accountId: String(githubId) });
   return found?.user ? cameByGitHub(found.user) : false;
 }
 
-function isAdmin(env: Env, person: Person): boolean {
+/** LINES_ADMINS names them: by their GitHub login, or by an address they proved, the one they came by or one of a way they added. */
+function isAdmin(env: Env, person: Row & { readonly ways?: Person["ways"] }): boolean {
   const { login, githubId } = person;
   if (typeof login === "string" && login) {
     const want = adminsOf(env).get(login.toLowerCase());
     if (want === null || (want !== undefined && want === String(githubId))) return true;
   }
-  const email = provedEmail(person);
-  return email !== null && adminEmailsOf(env).has(email);
+  const named = adminEmailsOf(env);
+  return [provedEmail(person), ...(person.ways ?? []).map((w) => w.address?.toLowerCase() ?? null)].some((email) => email !== null && named.has(email));
 }
 
 /** A Lines account's id, as Better Auth makes it. */
@@ -130,7 +132,7 @@ const LINES_ID = /^[A-Za-z0-9]{1,64}$/;
  * packages/shapes' linesSigner cleans it, held the same by sign-in-ways.test.ts: control characters and "@" become spaces, runs
  * of spaces fold, and it is cut to 80 characters. The one writer: everything calls it.
  */
-export function signerOf(person: Person): string | null {
+export function signerOf(person: Row): string | null {
   const { login, githubId, id, name } = person;
   // One who came by GitHub is their login, as before. One who came another way stays their Lines account after they link
   // GitHub, so a link never changes how what they did is kept.
@@ -159,6 +161,16 @@ export { addressOf };
  * made with, so someone taken off the list could ask for the day they were on it. With it on, no one signs in.
  */
 const skewed = (env: Env): boolean => env["VERCEL_SKEW_PROTECTION_ENABLED"] === "1";
+
+/** The address in an ID token that Better Auth has checked, where Google says it proved it. */
+function provedIn(token: unknown): string | null {
+  try {
+    const said = JSON.parse(Buffer.from(String(token).split(".")[1] ?? "", "base64url").toString("utf8")) as Row;
+    return provedEmail({ email: said["email"], emailVerified: said["email_verified"] === true });
+  } catch {
+    return null;
+  }
+}
 
 /** What the email way is handed, as Better Auth's emailOTP plugin takes it, by the names 1.7.30 gives them (plugins/email-otp/types). */
 export type CodeOptions = {
@@ -195,12 +207,21 @@ export const codeEmail = (code: string) => ({
   text: `Your Lines code is ${code}.\n\nIf you did not ask for it, you can leave this email be.\n`,
 });
 
+/**
+ * And the one that carries a code for an address someone adds to their account. A stranger may type any address, so it says who asked and
+ * what typing it does, and no one is talked into reading it out.
+ */
+export const addedCodeEmail = (code: string) => ({
+  subject: "Your Lines code",
+  text: `Your Lines code is ${code}.\n\nSomeone who is signed in to Lines asked to add this address to their account. If that was you, type the code on the page where you asked for it, and this address opens your Lines account.\n\nIf it was not you, you need do nothing. Give the code to no one.\n`,
+});
+
 /** Sends one email with Resend, by its own API: POST https://api.resend.com/emails, with RESEND_API_KEY, the one variable its integration sets. */
-async function sendByResend(env: Env, to: string, code: string): Promise<void> {
+export async function sendByResend(env: Env, to: string, email: { subject: string; text: string }): Promise<void> {
   const r = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { authorization: `Bearer ${env["RESEND_API_KEY"] ?? ""}`, "content-type": "application/json" },
-    body: JSON.stringify({ from: env["LINES_EMAIL_FROM"], to: [to], ...codeEmail(code) }),
+    body: JSON.stringify({ from: env["LINES_EMAIL_FROM"], to: [to], ...email }),
   });
   // Nothing of it reaches the person: the answer has gone, and says the same whatever happens here.
   if (!r.ok) throw new Error(`Resend answered ${r.status}`);
@@ -229,7 +250,15 @@ export function signInOptions<D, P = never>(env: Env, database: D, kit: SignInKi
   if (skewed(env)) return null;
   // A short secret could be guessed from one cookie, so anything under 32 characters is no secret.
   if (!address || !secret || secret.length < 32 || !(ways.github || ways.google || ways.email)) return null;
-  const sends = (email: string, code: string) => sendByResend(env, email, code);
+  const db = database as unknown as PeoplePool;
+  // A code for an added address is asked for under the address its account is kept by, which reaches no one. It goes to the added one.
+  const sends = async (email: string, code: string) => {
+    const to = NOREPLY.test(email) ? await addedTo(db, email) : email;
+    if (to) await sendByResend(env, to, codeEmail(code));
+  };
+  /** The links by Google under way, so the address Google proved is kept for a way that was added, and for no other. */
+  const adding = new WeakSet<object>();
+  const hashed = { hash: async (identifier: string) => createHmac("sha256", secret).update(`lines verification:${identifier}`).digest("base64url") };
   return {
     appName: "Lines",
     baseURL: address,
@@ -274,7 +303,7 @@ export function signInOptions<D, P = never>(env: Env, database: D, kit: SignInKi
       additionalFields: { login: { type: "string" as const, required: false }, githubId: { type: "string" as const, required: false }, role: { type: "string" as const, required: false, input: false } },
       // Better Auth asks this before it keeps a row of anyone, new or known, with what the way in says of them now. What it
       // refuses is not kept, and gets no session. A new one is kept only when it is an admin's, or they pressed Create an account.
-      validateUserInfo({ user, source }: { user?: Record<string, unknown> | undefined; source: { method?: string | undefined; action?: string | undefined; oauth?: { providerId?: string | undefined; profile?: Record<string, unknown> | undefined } | undefined } }, ctx?: { headers?: Headers | undefined } | null) {
+      async validateUserInfo({ user, source }: { user?: Record<string, unknown> | undefined; source: { method?: string | undefined; action?: string | undefined; oauth?: { providerId?: string | undefined; profile?: Record<string, unknown> | undefined } | undefined } }, ctx?: { headers?: Headers | undefined; request?: Request | undefined } | null) {
         const creating = source.action === "create-user" && kept(ctx?.headers, CREATING) === "1";
         const may = source.action === "sign-in" || creating;
         const profile = source.oauth?.profile ?? {};
@@ -289,6 +318,14 @@ export function signInOptions<D, P = never>(env: Env, database: D, kit: SignInKi
         if (source.method === "oauth" && source.oauth?.providerId === "google") {
           // Google says whether it checked the address. One it did not is no one here.
           const proved = { email: profile["email"], emailVerified: profile["email_verified"] === true };
+          // A link, by a signed-in person's own press: any Google account that is no one else's here, with an address it checked.
+          if (source.action === "link-account") {
+            if (!proved.emailVerified) return { error: NOT_PROVED, errorDescription: "" };
+            if (ctx?.request) adding.add(ctx.request);
+            return undefined;
+          }
+          // An address that was added to an account opens that one, by a code. A second account is never made beside it.
+          if (source.action === "create-user" && proved.emailVerified && (await keptBy(db, String(proved.email).toLowerCase()))) return { error: NOT_LINKED, errorDescription: "" };
           if (proved.emailVerified && (isAdmin(env, proved) || may)) return undefined;
           return { error: NO_ACCOUNT, errorDescription: "" };
         }
@@ -310,13 +347,21 @@ export function signInOptions<D, P = never>(env: Env, database: D, kit: SignInKi
       // 1.7.30 keeps it as Google sent it, unsealed (oauth2/link-account.mjs), so it is never kept: every account row is written
       // with none. 1.7.30 lays what a hook gives over the row it writes (db/with-hooks.mjs).
       account: {
-        create: { before: async (row: Record<string, unknown>) => ({ data: { ...row, idToken: null } }) },
+        // For a Google that is being added, the address it proved is read from that token first and kept, by the orchestrator's call of
+        // Dec 19: the page says which Google it is, and the settings may name it.
+        create: { before: async (row: Record<string, unknown>, ctx?: unknown) => {
+          const request = (ctx as { request?: object } | null | undefined)?.request;
+          const address = row["providerId"] === "google" && request && adding.has(request) ? provedIn(row["idToken"]) : null;
+          return { data: { ...row, idToken: null, ...(address ? { address } : {}) } };
+        } },
         update: { before: async (row: Record<string, unknown>) => ("idToken" in row ? { data: { ...row, idToken: null } } : undefined) },
       },
       user: {
         update: {
           before: async (data: Record<string, unknown>, ctx?: unknown) => {
-            if (!("githubId" in data) || (await githubMade(ctx, data["githubId"]))) return undefined;
+            // Google says no number here, and Better Auth writes what it says of a person only at a link: so its name is not taken either.
+            if (!("githubId" in data)) return "name" in data ? { data: { ...data, name: undefined, image: undefined } } : undefined;
+            if (await githubMade(ctx, data["githubId"])) return undefined;
             // 1.7.30 lays what this gives over the update, so a field is left as it was by giving it as undefined.
             return { data: { ...data, name: undefined, image: undefined, email: undefined, emailVerified: undefined } };
           },
@@ -326,12 +371,14 @@ export function signInOptions<D, P = never>(env: Env, database: D, kit: SignInKi
     session: { modelName: "lines_session", expiresIn: HOURS_12, disableSessionRefresh: true },
     account: {
       modelName: "lines_account",
+      // The address Google proved, for a Google that was added. No request sets it.
+      additionalFields: { address: { type: "string" as const, required: false, input: false } },
       // The GitHub tokens are kept sealed with the secret, so the database alone gives none away.
       encryptOAuthTokens: true,
-      // One GitHub account is one person: nothing in common ever makes two of them one. Linking by a matching address stays off,
-      // C5: a way in whose address is already an account's is refused (disableImplicitLinking, oauth2/link-account.mjs). A signed-in
-      // person may link GitHub by their own press, and unlink it (linkGitHub, unlinkGitHub): GitHub's address here is its own
-      // made-up one, so it never matches theirs. A link writes their GitHub login and number on their row.
+      // One GitHub account is one person: nothing in common ever makes two of them one. Linking by a matching address stays off, C5: a way in
+      // whose address is already an account's is refused (disableImplicitLinking, oauth2/link-account.mjs). A signed-in person may add GitHub or
+      // Google by their own press, and take it off: ways.ts. Their addresses need not match. A GitHub that is added writes its login and number on
+      // their row, and nothing else: the hook above.
       accountLinking: { enabled: true, disableImplicitLinking: true, allowDifferentEmails: true, updateUserInfoOnLink: true, allowUnlinkingAll: true },
     },
     verification: {
@@ -339,8 +386,8 @@ export function signInOptions<D, P = never>(env: Env, database: D, kit: SignInKi
       // A waiting code's row is named "sign-in-otp-<address>" (plugins/email-otp/utils.mjs), kept plain unless told. So it is kept
       // as a keyed hash: no address is kept while a code waits, nor after. Keyed with the secret, as the code count is, since an
       // unkeyed hash of an address can be matched against a list of addresses. 1.7.30's own option, verification.storeIdentifier,
-      // for that prefix alone: the other rows, a sign-in's state among them, are as they were.
-      storeIdentifier: { default: "plain" as const, overrides: { "sign-in-otp-": { hash: async (identifier: string) => createHmac("sha256", secret).update(`lines verification:${identifier}`).digest("base64url") } } },
+      // for that prefix, and for the one an added address waits under, alone: the other rows, a sign-in's state among them, are as they were.
+      storeIdentifier: { default: "plain" as const, overrides: { "sign-in-otp-": hashed, "change-email-otp-": hashed } },
     },
     // Ten tries a minute from one place, counted in the database, so every copy of the server counts the same. A code is asked
     // for at most 3 times in 10 minutes from one network, by the plugin's own rule (CODES above), and checked at most 10 times a
@@ -365,6 +412,8 @@ export function signInOptions<D, P = never>(env: Env, database: D, kit: SignInKi
 /** The little of Better Auth this uses: what betterAuth() gives, made with signInOptions. */
 export type Auth = {
   handler(request: Request): Promise<Response>;
+  /** Its own store, for a person's ways in. */
+  readonly $context?: Promise<{ internalAdapter?: { findAccounts?(userId: string): Promise<Row[]> } }> | undefined;
   /** What it was made with: here, only which plugins are on. */
   options?: { plugins?: readonly { id?: string }[] | undefined } | undefined;
   api: {
@@ -447,24 +496,38 @@ export function roleOf({ env, owner = config.github, ownerLines = OWNER_LINES }:
 /** Their own LINES_ADMINS says so, and not a row, so it is not for a press to change. */
 export const isNamed = ({ env }: Outside, person: Person): boolean => isAdmin(env, person);
 
-/** Who is signed in, let in or still waiting, or null. Read each time, so a person taken off is out at once. */
-export async function account(request: Request, outside: Outside): Promise<Account | null> {
+/** The way an account was made, and what it is known by there: it stays, whatever is added. */
+export function cameBy(p: Person): { way: "github" | "google" | "email"; as: string | null } {
+  if (cameByGitHub(p)) return { way: "github", as: String(p["login"]) };
+  const google = p.ways.find((w) => w.way === "google");
+  // A Google that was added keeps its address in its own row. One the person came by has none there: ways.ts.
+  return { way: google && google.address === null ? "google" : "email", as: typeof p["email"] === "string" ? p["email"] : null };
+}
+
+/** The person behind a request, as the one reader makes them, or null. */
+async function personHere(request: Request, outside: Outside): Promise<Person | null> {
   const address = addressOf(outside.env);
   const auth = authOf(outside);
   if (!auth || !address || !atHome(request, address)) return null;
   try {
     const got = await auth.api.getSession({ headers: request.headers });
-    const user = got?.user ?? {};
-    const handle = signerOf(user);
-    if (!handle) return null;
-    const { login, githubId, id, name } = user;
-    const github = isAccount(login, githubId) ? login : null;
-    return { handle, id: cameByGitHub(user) ? String(githubId) : String(id), name: typeof name === "string" && name ? name : (github ?? "Lines account"), github, role: roleOf(outside, user) };
+    if (!got) return null;
+    // Each way in comes from Better Auth's own store, since not every route that asks who is here is handed the database.
+    return personFrom(got.user, (await (await auth.$context)?.internalAdapter?.findAccounts?.(String(got.user["id"]))) ?? []);
   } catch {
     // No answer from the database is no one signed in.
     return null;
   }
 }
+function accountOf(user: Person | null, outside: Outside): Account | null {
+  const handle = user && signerOf(user);
+  if (!user || !handle) return null;
+  const { login, githubId, id, name } = user;
+  const github = isAccount(login, githubId) ? login : null;
+  return { handle, id: cameByGitHub(user) ? String(githubId) : String(id), name: typeof name === "string" && name ? name : (github ?? "Lines account"), github, role: roleOf(outside, user) };
+}
+/** Who is signed in, let in or still waiting, or null. Read each time, so a person taken off is out at once. */
+export const account = async (request: Request, outside: Outside): Promise<Account | null> => accountOf(await personHere(request, outside), outside);
 /** Who is signed in and let in, or null. */
 export async function session(request: Request, outside: Outside): Promise<Session | null> {
   const a = await account(request, outside);
@@ -549,8 +612,16 @@ const go = (to: string): Response => new Response(null, { status: 302, headers: 
 
 const NOT_SET_UP = "Sign-in is not set up for this Lines yet. Its owner sets it up from their own machine, with lines setup.";
 const WAY_OFF = "That way of signing in is not on for this Lines. Go back, and use another.";
-const WAITS = "Your account waits for the owner's yes.";
-const TAKEN = "That GitHub account is already another Lines account's here, so it was not linked to yours. Nothing changed.";
+export const WAITS = "Your account waits for the owner's yes.";
+/** A way that is another account's here: what is so, the way out, and that nothing changed. The owner is told that they can do it. */
+export const TAKEN = {
+  said: (what: string, byOwner: boolean) => `${what} ${byOwner ? "You" : "The owner"} can remove that account in Settings, People. Then add it here. Nothing changed.`,
+  github: "That GitHub account is already another Lines account's here, so it was not added to yours.",
+  google: "That Google account already has its own Lines account here.",
+  email: "That address already has its own Lines account here.",
+} as const;
+const UNPROVED = "Google has not checked that account's email address, so it was not added. Nothing changed.";
+const NOT_ADDED = "That did not finish, so nothing was added. Go back to Lines, and try again.";
 const ALREADY = "That address already has a Lines account, made another way. Go back, and sign in with a code sent to it. Once in, you may add this way from your own page.";
 const AGAIN = "That sign-in did not finish. Go back to Lines and sign in again.";
 const TOO_MANY = "That is too many tries. Wait a minute, and sign in again.";
@@ -559,7 +630,7 @@ const notSetUp = (env: Env) => (skewed(env) ? page(404, "Sign-in is off", SKEWED
 const again = () => page(502, "Sign in again", AGAIN);
 
 /** A request to Better Auth, at its own address, with what the browser sent that it needs. */
-function toBetterAuth(request: Request, address: string, path: string, body?: unknown): Request {
+export function toBetterAuth(request: Request, address: string, path: string, body?: unknown): Request {
   const headers = new Headers({ origin: address });
   for (const name of ["cookie", "user-agent", ...IP_FROM]) {
     const v = request.headers.get(name);
@@ -570,7 +641,7 @@ function toBetterAuth(request: Request, address: string, path: string, body?: un
   return new Request(address + path, { method: "POST", headers, body: JSON.stringify(body) });
 }
 /** What Better Auth set on the browser, and nothing else of its answer. */
-function withCookies(response: Response, from: Response): Response {
+export function withCookies(response: Response, from: Response): Response {
   for (const c of from.headers.getSetCookie()) response.headers.append("set-cookie", c);
   return response;
 }
@@ -632,7 +703,10 @@ export async function callback(request: Request, outside: Outside): Promise<Resp
     if (got.status !== 302 || to.origin !== address) return withCookies(again(), got);
     const why = to.searchParams.get("error") ?? "";
     if (to.pathname !== HOME && to.pathname !== SETUP_HOME && why === NOT_LINKED) return withCookies(page(409, "Sign in another way", ALREADY), got);
-    if (to.pathname !== HOME && to.pathname !== SETUP_HOME && why === "account_already_linked_to_different_user") return withCookies(page(409, "Not linked", TAKEN), got);
+    if (to.pathname !== HOME && to.pathname !== SETUP_HOME && why === "account_already_linked_to_different_user") return withCookies(page(409, "Not added", TAKEN.said(TAKEN[back === ROUTES.backGoogle ? "google" : "github"], (await account(request, outside))?.role === "owner")), got);
+    if (to.pathname !== HOME && why === NOT_PROVED) return withCookies(page(409, "Not added", UNPROVED), got);
+    // Any other end of an adding: they are signed in as they were, so they are sent to no sign-in.
+    if (to.pathname === ROUTES.refused && to.searchParams.has("added")) return withCookies(page(409, "Not added", NOT_ADDED), got);
     if (to.pathname !== HOME && to.pathname !== SETUP_HOME && why === NO_ACCOUNT) {
       const as = to.searchParams.get("error_description");
       const turned = go(TURNED_AWAY);
@@ -646,7 +720,8 @@ export async function callback(request: Request, outside: Outside): Promise<Resp
       over.headers.append("set-cookie", keeps(OVER, "1", 60, address));
       return withCookies(over, got);
     }
-    const done = go(to.pathname === HOME ? IN : to.pathname === SETUP_HOME ? SETUP_HOME : ROUTES.refused);
+    const added = to.searchParams.get("added");
+    const done = go(to.pathname === HOME ? (added === "github" || added === "google" ? `${IN}&added=${added}` : IN) : to.pathname === SETUP_HOME ? SETUP_HOME : ROUTES.refused);
     if (kept(request.headers, CREATING) !== null) done.headers.append("set-cookie", keeps(CREATING, "", 0, address));
     return withCookies(done, got);
   } catch {
@@ -655,7 +730,7 @@ export async function callback(request: Request, outside: Outside): Promise<Resp
   }
 }
 
-const CODE_WORDS = {
+export const CODE_WORDS = {
   notAnAddress: "That is not an email address. Check it, and try again.",
   addressFull: "That address has had 3 codes in 10 minutes. Wait a while, and ask for one again.",
   networkFull: "This network has asked for 3 codes in 10 minutes. Wait a while, and ask for one again.",
@@ -668,7 +743,7 @@ const CODE_WORDS = {
 } as const;
 
 /** One address, as a person typed it: trimmed, and big and small letters as one. Null when it is not one. */
-const addressGiven = (email: unknown): string | null => {
+export const addressGiven = (email: unknown): string | null => {
   const e = typeof email === "string" ? email.trim().toLowerCase() : "";
   return e.length <= 254 && EMAIL.test(e) && !NOREPLY.test(e) ? e : null;
 };
@@ -716,7 +791,7 @@ export async function sendCode(request: Request, outside: Outside): Promise<Resp
   if (!outside.pool) return say(503, { why: CODE_WORDS.noDatabase });
   try {
     if (!(await codeCounted(outside.pool, outside.env["BETTER_AUTH_SECRET"] ?? "", email))) return say(429, { why: CODE_WORDS.addressFull });
-    const got = await auth.handler(toBetterAuth(request, address, `${BETTER_AUTH}/email-otp/send-verification-otp`, { email, type: "sign-in" }));
+    const got = await auth.handler(toBetterAuth(request, address, `${BETTER_AUTH}/email-otp/send-verification-otp`, { email: (await keptBy(outside.pool(), email)) ?? email, type: "sign-in" }));
     if (got.status === 429) return say(429, { why: CODE_WORDS.networkFull });
     if (!got.ok) return say(502, { why: CODE_WORDS.notSent });
     const sent = withCookies(say(200, { sent: true }), got);
@@ -742,7 +817,7 @@ export async function enterCode(request: Request, outside: Outside): Promise<Res
   // eslint-disable-next-line no-control-regex
   const name = typeof b?.["name"] === "string" ? b["name"].replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim().slice(0, 80) : "";
   try {
-    const got = await auth.handler(toBetterAuth(request, address, `${BETTER_AUTH}/sign-in/email-otp`, { email, otp: code, ...(name ? { name } : {}) }));
+    const got = await auth.handler(toBetterAuth(request, address, `${BETTER_AUTH}/sign-in/email-otp`, { email: (outside.pool && (await keptBy(outside.pool(), email))) || email, otp: code, ...(name ? { name } : {}) }));
     if (got.status === 429) return say(429, { why: TOO_MANY });
     if (got.ok) {
       const done = withCookies(say(200, { in: true, to: IN }), got);
@@ -757,59 +832,6 @@ export async function enterCode(request: Request, outside: Outside): Promise<Res
     return say(502, { why: AGAIN });
   } catch {
     return say(502, { why: AGAIN });
-  }
-}
-
-/**
- * Links GitHub to the signed-in person's account, by their own press on this Lines' own page, C5. It answers where to send the
- * browser: GitHub's own page, and back. Better Auth's state ties the way back to this session.
- */
-export async function linkGitHub(request: Request, outside: Outside): Promise<Response> {
-  const address = addressOf(outside.env);
-  const auth = authOf(outside);
-  if (fromAnother(request) || !fromHere(request, outside.env)) return say(403, { why: "That did not come from this page." });
-  if (!auth || !address || !atHome(request, address)) return say(404, { why: NOT_SET_UP });
-  const a = await account(request, outside);
-  if (!a) return say(401, { why: "Sign in first." });
-  // One who waits is let in to nothing, this too, by the orchestrator's word, Dec 16.
-  if (a.role === "waiting") return say(403, { why: WAITS });
-  if (!waysOn(outside).github) return say(404, { why: WAY_OFF });
-  if (a.github) return say(409, { why: `GitHub is linked already, as ${a.github}.` });
-  try {
-    const got = await auth.handler(toBetterAuth(request, address, `${BETTER_AUTH}/link-social`, { provider: "github", callbackURL: HOME, errorCallbackURL: ROUTES.refused }));
-    if (got.status === 429) return say(429, { why: TOO_MANY });
-    const { url } = (await got.json()) as { url?: unknown };
-    if (!got.ok || typeof url !== "string" || !url.startsWith(AUTHORIZE.github)) return say(502, { why: AGAIN });
-    return withCookies(say(200, { to: url }), got);
-  } catch {
-    return say(502, { why: AGAIN });
-  }
-}
-
-/**
- * Unlinks GitHub from the signed-in person's account, by their own press, C5. Not for one who came by GitHub: it is their one way
- * in. Their GitHub login and number go from their row, and its token with it.
- */
-export async function unlinkGitHub(request: Request, outside: Outside): Promise<Response> {
-  const address = addressOf(outside.env);
-  const auth = authOf(outside);
-  if (fromAnother(request) || !fromHere(request, outside.env)) return say(403, { why: "That did not come from this page." });
-  if (!auth || !address || !atHome(request, address)) return say(404, { why: NOT_SET_UP });
-  if (!outside.pool) return say(503, { why: CODE_WORDS.noDatabase });
-  try {
-    const got = await auth.api.getSession({ headers: request.headers });
-    const user = got?.user;
-    if (!user || !signerOf(user)) return say(401, { why: "Sign in first." });
-    if (roleOf(outside, user) === "waiting") return say(403, { why: WAITS });
-    if (cameByGitHub(user)) return say(409, { why: "You came in by GitHub, so it is your way in here, and it stays." });
-    const linked = (await auth.api.listUserAccounts({ headers: request.headers })).find((x) => x.providerId === "github");
-    if (!linked) return say(409, { why: "GitHub is not linked. Nothing changed." });
-    const gone = await auth.handler(toBetterAuth(request, address, `${BETTER_AUTH}/unlink-account`, { accountId: linked.id }));
-    if (!gone.ok) return say(502, { why: "GitHub may still be linked. Look again before you press again." });
-    await outside.pool().query(`update "lines_user" set "login" = null, "githubId" = null, "updatedAt" = now() where "id" = $1`, [user["id"]]);
-    return say(200, { unlinked: true });
-  } catch {
-    return say(502, { why: "GitHub may still be linked. Look again before you press again." });
   }
 }
 
@@ -833,10 +855,11 @@ export async function signOut(request: Request, outside: Outside): Promise<Respo
 
 /** For the page: whether sign-in is set up, who is signed in, and what they may do. It says nothing of who could be. */
 export async function who(request: Request, outside: Outside): Promise<Response> {
-  const a = await account(request, outside);
+  const person = await personHere(request, outside);
+  const a = accountOf(person, outside);
   const as = a ? null : kept(request.headers, CAME_AS);
   // Which commit is running, so an admin's page can tell when their own change is.
   const running = a && a.role !== "waiting" ? { running: outside.env["VERCEL_GIT_COMMIT_SHA"] ?? null } : {};
   const setUp = authOf(outside) !== null && addressOf(outside.env) !== null;
-  return say(200, { setUp, ways: setUp ? waysOn(outside) : { github: false, google: false, email: false }, handle: a?.handle ?? null, ...(a ? { name: a.name, github: a.github, role: a.role } : {}), ...(isHandle(as) ? { cameAs: as } : {}), ...running });
+  return say(200, { setUp, ways: setUp ? waysOn(outside) : { github: false, google: false, email: false }, handle: a?.handle ?? null, ...(a && person ? { name: a.name, github: a.github, role: a.role, by: cameBy(person) } : {}), ...(isHandle(as) ? { cameAs: as } : {}), ...running });
 }

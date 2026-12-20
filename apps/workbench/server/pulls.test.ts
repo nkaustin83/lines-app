@@ -70,7 +70,7 @@ const setUp = async (via: "pr" | "commit" = "pr") => {
   const store = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) };
   /** The page, opened: again, for a reload. */
   const open = async () => {
-    const host = hostedPlace({ handle: "ana", fetch: get, go: () => {}, races: true, wait: () => new Promise(() => {}) });
+    const host = hostedPlace({ fetch: get, go: () => {}, races: true, wait: () => new Promise(() => {}) });
     const door = rulesDoor({ built: await readForPage({}, null, "ana"), me: { kind: "person", id: "ana", name: "Ana" }, owner: "ana", store: store as never, host, drafter: "A test", wait: () => new Promise(() => {}) });
     await door.refresh();
     return { door, row: (id: string) => door.now().items.find((i) => i.rule.id === id), start: (id: string) => door.start(draft(id).rule as never, draft(id).labels as never) };

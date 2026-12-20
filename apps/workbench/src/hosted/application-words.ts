@@ -1,4 +1,4 @@
-// What Your account says of applications, Phase J, by Nate's order of Dec 19, items 7 to 9: each application it can connect, with the one
+// What Settings, Integrations says of applications, Phase J, by Nate's order of Dec 19, items 7 to 9: each application it can connect, with the one
 // block for each way in, and the words of the list. Kept apart from the panel, so a test reads them as the page shows them. The words
 // are planning's, from the order, but for the ones the workbench lane added: .lines/review/applications.
 import type { Application } from "../../server/agent-routes.ts";

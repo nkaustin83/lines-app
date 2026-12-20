@@ -18,22 +18,38 @@ const get = <T>(reader: GitHubReader, path: string): Promise<T> => ask<T>(reader
 /** What GitHub did not answer in time, or could not just then: worth one more try, where a refusal is not. */
 class NotNow extends IssuesError {}
 
+/** Someone with no sign-in has asked GitHub as much as it allows from one address. Its searches and its other reads are counted apart. */
+class Spent extends IssuesError {
+  readonly minutes: number;
+  constructor(minutes: number) {
+    super(`GitHub lets someone who is not signed in to it read only so much at a time, and that is spent. Try again in about ${minutes === 1 ? "a minute" : `${minutes} minutes`}, or sign in with GitHub.`);
+    this.minutes = minutes;
+  }
+}
+/** When GitHub says it opens again, in whole minutes from now: by its own wait, or by the time its count starts over. */
+function minutesLeft(headers: Headers): number {
+  const wait = Number(headers.get("retry-after") ?? NaN);
+  const until = Number(headers.get("x-ratelimit-reset") ?? NaN) - Date.now() / 1000;
+  const seconds = Number.isFinite(wait) ? wait : until;
+  return Number.isFinite(seconds) ? Math.min(60, Math.max(1, Math.ceil(seconds / 60))) : 60;
+}
+
 /** One call, at most `ms` of it, its body too. The clock is kept here, since what sends may not pass a signal on. */
-async function ask<T>(reader: GitHubReader, path: string, how: { readonly method?: "POST"; readonly body?: string }, ms?: number): Promise<T> {
-  if (ms === undefined) return answered<T>(reader, path, how);
+async function ask<T>(reader: GitHubReader, path: string, how: { readonly method?: "POST"; readonly body?: string }, ms?: number, heard?: (headers: Headers) => void): Promise<T> {
+  if (ms === undefined) return answered<T>(reader, path, how, heard);
   const stop = new AbortController();
   let clock: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, no) => {
     clock = setTimeout(() => (no(new NotNow("GitHub did not answer in time.")), stop.abort()), Math.max(0, ms));
   });
   try {
-    return await Promise.race([answered<T>(reader, path, { ...how, signal: stop.signal }), late]);
+    return await Promise.race([answered<T>(reader, path, { ...how, signal: stop.signal }, heard), late]);
   } finally {
     clearTimeout(clock);
   }
 }
 
-async function answered<T>(reader: GitHubReader, path: string, how: { readonly method?: "POST"; readonly body?: string; readonly signal?: AbortSignal }): Promise<T> {
+async function answered<T>(reader: GitHubReader, path: string, how: { readonly method?: "POST"; readonly body?: string; readonly signal?: AbortSignal }, heard?: (headers: Headers) => void): Promise<T> {
   let response: Response;
   try {
     response = await (reader.send ?? fetch)(`${reader.api ?? "https://api.github.com"}${path}`, {
@@ -46,8 +62,11 @@ async function answered<T>(reader: GitHubReader, path: string, how: { readonly m
   }
   if (response.status === 404) throw new IssuesError("GitHub has no such repo or issue, or this sign-in may not see it.");
   if (response.status === 401) throw new IssuesError("GitHub did not take the sign-in.");
+  const spent = response.status === 429 || (response.status === 403 && (response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after")));
+  if (spent && !reader.token) throw new Spent(minutesLeft(response.headers));
   if (response.status === 403 || response.status === 429) throw new IssuesError("GitHub said it has been asked too much for now, or this sign-in may not read it.");
   if (!response.ok) throw new NotNow(`GitHub could not do that just now (${response.status}).`);
+  heard?.(response.headers);
   try {
     return (await response.json()) as T;
   } catch {
@@ -64,21 +83,172 @@ interface Issue {
   readonly pull_request?: unknown;
 }
 
-/** A repo's closed issues and their labels, newest first, at most `most`. */
-export async function closedIssues(repo: string, reader: GitHubReader = {}, most = 1000): Promise<CaseFile> {
+/**
+ * How much of a repo's closed issues was read: how many, the newest; how many there are, where GitHub said; and whether some were, or may
+ * have been, left unread. A race on less than there is says so: Nate's order of Dec 19, Phase K, item 24.
+ */
+export interface HowMuchRead {
+  readonly issues: number;
+  readonly of: number | null;
+  readonly more: boolean;
+  /** There only where GitHub's searches for the minute ran out, so that fewer were read: in about how many minutes more may be had. */
+  readonly again?: number;
+}
+
+/** That, as a person is told it, on the web and at the command line. */
+export function readWords({ issues, of, more, again }: HowMuchRead): string {
+  const n = (x: number) => x.toLocaleString("en-US");
+  if (issues === 0 && !more) return "It has no closed issue.";
+  if (!more) return issues === 1 ? "Read its one closed issue." : `Read all ${n(issues)} closed issues.`;
+  const read = of === null ? `Read the newest ${n(issues)} closed issues. There may be more.` : `Read the newest ${n(issues)} of ${n(of)} closed issues.`;
+  // So a person can choose: race on these, or wait.
+  return again === undefined ? read : `${read} GitHub lets someone who is not signed in to it search only so much in a minute. In about ${again === 1 ? "a minute" : `${again} minutes`} it may read more.`;
+}
+
+/** A repo's closed issues as cases, and how much of them was read. `read` is no part of a cases file: take it off before one is kept. */
+export type ClosedIssues = CaseFile & { readonly read: HowMuchRead };
+
+type Found = { readonly from: CaseFile["from"]; readonly cases: CaseFile["cases"]; readonly read: HowMuchRead };
+const caseOf = (repo: string, i: Issue): CaseFile["cases"][number] => ({ id: `${repo}#${i.number}`, title: i.title, body: i.body ?? "", labels: i.labels.map((l) => (typeof l === "string" ? l : l.name)) });
+
+/** A repo's closed issues and their labels, newest first by the day each was made, at most `most`. */
+export async function closedIssues(repo: string, reader: GitHubReader = {}, most = 1000): Promise<ClosedIssues> {
   if (!REPO.test(repo) || repo.includes("..")) throw new IssuesError(`${repo} is not a repo. Say it as owner/name.`);
+  const { from, cases, read } = await (reader.token ? bySignIn(repo, reader, most) : unsigned(repo, reader, most));
+  return { kind: "lines-cases", from, about: `The closed issues of ${repo}.`, cases, read };
+}
+
+/** Takes rows of the list as they come, pull requests left out, until there are `most`. True once one more issue than that was seen. */
+function taking(repo: string, most: number, cases: CaseFile["cases"]): (rows: readonly Issue[]) => boolean {
+  const seen = new Set<number>();
+  return (rows) => {
+    for (const i of rows) {
+      // GitHub lists a pull request as an issue. A list that moved while it was read gives one twice.
+      if (i.pull_request !== undefined || seen.has(i.number)) continue;
+      if (cases.length >= most) return true;
+      seen.add(i.number);
+      cases.push(caseOf(repo, i));
+    }
+    return false;
+  };
+}
+
+/** With a sign-in: the list, by its pages, as long as it goes. When there are enough, one page more is read at most, to see if there are others. */
+async function bySignIn(repo: string, reader: GitHubReader, most: number): Promise<Found> {
   const { private: hidden } = await get<{ private: boolean }>(reader, `/repos/${repo}`);
   const cases: CaseFile["cases"] = [];
-  for (let page = 1; cases.length < most; page++) {
-    const issues = await get<Issue[]>(reader, `/repos/${repo}/issues?state=closed&per_page=100&page=${page}`);
-    for (const i of issues) {
-      // GitHub lists a pull request as an issue.
-      if (i.pull_request !== undefined || cases.length >= most) continue;
-      cases.push({ id: `${repo}#${i.number}`, title: i.title, body: i.body ?? "", labels: i.labels.map((l) => (typeof l === "string" ? l : l.name)) });
-    }
-    if (issues.length < 100) break;
+  const take = taking(repo, most, cases);
+  let more = false;
+  for (let page = 1; ; page++) {
+    const enough = cases.length >= most;
+    const rows = await get<Issue[]>(reader, `/repos/${repo}/issues?state=closed&per_page=100&page=${page}`);
+    more = take(rows) || (enough && rows.length === AT_ONCE);
+    if (more || rows.length < AT_ONCE) break;
   }
-  return { kind: "lines-cases", from: hidden === false ? "public" : "private", about: `The closed issues of ${repo}.`, cases };
+  return { from: hidden === false ? "public" : "private", cases, read: { issues: cases.length, of: more ? null : cases.length, more } };
+}
+
+/**
+ * With no sign-in, for a repo that is not the person's own: GitHub's search first, and its list where search refuses, by the
+ * orchestrator's call of Dec 19. The list names pull requests too, so on a busy repo twenty pages of it hold a few hundred issues, where
+ * ten pages of search hold a thousand. Both give the newest first by the day made: the same issues in the same order, tried on 300.
+ * One that breaks off for any other reason is refused whole. But ten pages are all the searches GitHub allows from one address in a
+ * minute, and an address may be shared: where they are spent on the way, what was read is the newest there is, up to a number that is
+ * said, so it is kept, or the list's if that holds more.
+ */
+async function unsigned(repo: string, reader: GitHubReader, most: number): Promise<Found> {
+  let refused: IssuesError;
+  let some: Found | null = null;
+  try {
+    const { found, short } = await bySearch(repo, reader, most);
+    if (!short) return found;
+    some = waited(found, short);
+    if (found.cases.length * 2 >= Math.min(most, SEARCHED.most)) return some;
+    refused = short;
+  } catch (error) {
+    if (!(error instanceof IssuesError)) throw error;
+    refused = error;
+  }
+  try {
+    const list = waited(await byCursor(repo, reader, most), refused);
+    return some !== null && some.cases.length > list.cases.length ? some : list;
+  } catch (error) {
+    if (some !== null && error instanceof IssuesError) return some;
+    // Both are spent: the one that opens sooner is the one to wait for.
+    if (error instanceof Spent && refused instanceof Spent) throw new Spent(Math.min(error.minutes, refused.minutes));
+    throw error;
+  }
+}
+
+/** What was read, with when more may be had, where there is more and the minute's searches are why it was not. */
+const waited = (found: Found, why: IssuesError): Found => (found.read.more && why instanceof Spent ? { ...found, read: { ...found.read, again: why.minutes } } : found);
+
+/** GitHub's search stops at this many, and at this many pages. */
+const SEARCHED = { most: 1000, pages: 10 };
+
+/**
+ * The newest closed issues by GitHub's search, which names this one repo and nothing else: REPO lets no space and no colon into it.
+ * Someone with no sign-in finds public repos alone, so what it gives is public. An answer GitHub says it gave up on early is no answer.
+ * `short` is why it stopped before it had enough, when what GitHub allows was spent after at least one page.
+ */
+async function bySearch(repo: string, reader: GitHubReader, most: number): Promise<{ readonly found: Found; readonly short: Spent | null }> {
+  const end = Date.now() + LIMITS.questions;
+  const q = encodeURIComponent(`repo:${repo} is:issue is:closed`);
+  const cases: CaseFile["cases"] = [];
+  const want = Math.min(most, SEARCHED.most);
+  const take = taking(repo, want, cases);
+  const here = `/repos/${repo}`.toLowerCase();
+  let of = 0;
+  let short: Spent | null = null;
+  for (let page = 1; page <= SEARCHED.pages && cases.length < want; page++) {
+    type Row = Issue & { readonly state?: string; readonly repository_url?: string };
+    let answer: { total_count?: number; incomplete_results?: boolean; items?: readonly Row[] };
+    try {
+      answer = await ask(reader, `/search/issues?q=${q}&sort=created&order=desc&per_page=100&page=${page}`, {}, Math.min(LIMITS.page, end - Date.now()));
+    } catch (error) {
+      if (!(error instanceof Spent) || cases.length === 0) throw error;
+      short = error;
+      break;
+    }
+    const { total_count: total, items } = answer;
+    const whole = answer.incomplete_results === false && Number.isInteger(total) && Array.isArray(items) && items.every((i) => i.state === "closed" && i.repository_url?.toLowerCase().endsWith(here) === true);
+    if (!whole) throw new NotNow("GitHub's answer could not be read.");
+    of = total as number;
+    take(items as readonly Row[]);
+    if ((items as readonly Row[]).length < AT_ONCE) break;
+  }
+  return { found: { from: "public", cases, read: { issues: cases.length, of: Math.max(of, cases.length), more: of > cases.length } }, short };
+}
+
+/** Pages of the list read with no sign-in: Nate's order, Phase K, item 24. GitHub takes a page by its number up to the tenth, and by its cursor past it. */
+const PAGES = 20;
+
+async function byCursor(repo: string, reader: GitHubReader, most: number): Promise<Found> {
+  const end = Date.now() + LIMITS.list;
+  const read = <T>(path: string, heard?: (headers: Headers) => void) => ask<T>(reader, path, {}, Math.min(LIMITS.page, end - Date.now()), heard);
+  const { private: hidden } = await read<{ private: boolean }>(`/repos/${repo}`);
+  const cases: CaseFile["cases"] = [];
+  const take = taking(repo, most, cases);
+  let at = "page=1";
+  let more = false;
+  for (let n = 1; n <= PAGES; n++) {
+    let next: string | null = null;
+    const rows = await read<Issue[]>(`/repos/${repo}/issues?state=closed&per_page=100&${at}`, (headers) => (next = cursorOf(headers)));
+    if (!Array.isArray(rows)) throw new NotNow("GitHub's answer could not be read.");
+    // Enough, or as far as it goes, with a full page last: there may be others.
+    const stops = cases.length >= most || n === PAGES || (next === null && n >= 10);
+    more = take(rows) || (stops && rows.length === AT_ONCE);
+    if (more || rows.length < AT_ONCE) break;
+    at = next === null ? `page=${n + 1}` : `after=${encodeURIComponent(next)}`;
+  }
+  return { from: hidden === false ? "public" : "private", cases, read: { issues: cases.length, of: more ? null : cases.length, more } };
+}
+
+/** The cursor in GitHub's own next link, or null. The cursor alone is taken, and never the address, so where we ask is always ours. */
+function cursorOf(headers: Headers): string | null {
+  const next = /<([^>]+)>;\s*rel="next"/.exec(headers.get("link") ?? "")?.[1];
+  const after = next === undefined ? null : (URL.parse(next)?.searchParams.get("after") ?? null);
+  return after !== null && /^[\w+/=:.-]{1,400}$/.test(after) ? after : null;
 }
 
 /** One issue's words, by owner/repo#12. Null when it is gone. */

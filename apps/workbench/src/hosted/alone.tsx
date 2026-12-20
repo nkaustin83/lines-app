@@ -25,7 +25,7 @@ export function Alone({ title, children }: { title: string; children: ReactNode 
 export const Words = ({ children }: { children: ReactNode }) => <p className="m-0 max-w-[46ch] text-text-2">{children}</p>;
 export const Buttons = ({ children }: { children: ReactNode }) => <div className="mt-4 flex flex-wrap justify-center gap-2">{children}</div>;
 
-const FIELD = "w-full rounded-sm border border-border-2 bg-bg px-2 py-1.5 text-sm text-text";
+const FIELD = "w-full rounded-sm border border-border-2 bg-bg px-2 py-[6px] text-sm text-text";
 
 /** The email box: an address, a code sent to it, and the code given back. With create, a name too. Nate's order of Dec 16, C9. */
 function ByCode({ codes, create, done }: { codes: CodeDoor; create: boolean; done: (to: string) => void }) {
@@ -76,7 +76,7 @@ function ByCode({ codes, create, done }: { codes: CodeDoor; create: boolean; don
         </form>
       ) : (
         <form className="grid gap-2" onSubmit={enter}>
-          <p className="m-0 text-sm text-text-2">
+          <p className="m-0 flex flex-wrap items-center gap-1 text-sm text-text-2">
             A code is on its way to <Tag>{email.trim()}</Tag> It works for 5 minutes.
           </p>
           <label className="grid gap-1 text-sm text-text-2" htmlFor={`${id}-code`}>
@@ -104,6 +104,9 @@ function ByCode({ codes, create, done }: { codes: CodeDoor; create: boolean; don
     </div>
   );
 }
+
+/** One line, the same to everyone, so it tells nobody who has an account here: Nate's order of Dec 19, Phase K, item 12. */
+const OTHER_WAYS = "Have an account already? Sign in the way you made it, then add other ways in Settings, Integrations.";
 
 type SignInGo = { in: () => void; google: () => void; create: () => void; createGoogle: () => void; home: () => void; done: (to: string) => void };
 
@@ -147,6 +150,7 @@ export function SignIn({ setUp, ways, codes, creating = false, go }: { setUp: bo
           <ByCode key={create ? "create" : "in"} codes={codes} create={create} done={go.done} />
         </>
       ) : null}
+      {onlyGitHub || create ? null : <p className="m-0 mt-4 max-w-[46ch] text-sm text-text-2">{OTHER_WAYS}</p>}
       {onlyGitHub ? null : (
         <Buttons>
           <Button onClick={() => setCreate(!create)}>{create ? "I have an account: sign in" : "Create an account"}</Button>
@@ -157,10 +161,11 @@ export function SignIn({ setUp, ways, codes, creating = false, go }: { setUp: bo
 }
 
 /** Turned away. It names the account they came as, and never an admin or the owner. */
-export function TurnedAway({ cameAs, go }: { cameAs: string | null; go: { create: () => void; another: () => void; home: () => void } }) {
+export function TurnedAway({ cameAs, more = false, go }: { cameAs: string | null; /** More than one way in is on here. */ more?: boolean; go: { create: () => void; another: () => void; home: () => void } }) {
   return (
     <Alone title="Ask the owner">
       <Words>You have no account here yet. Create one, and this Lines&apos; owner says yes or no.</Words>
+      {more ? <p className="m-0 mt-2 max-w-[46ch] text-sm text-text-2">{OTHER_WAYS}</p> : null}
       {cameAs ? (
         <p className="m-0 mt-2 flex flex-wrap items-center justify-center gap-2 text-sm text-text-2">
           You came from GitHub as <Tag>{cameAs}</Tag>

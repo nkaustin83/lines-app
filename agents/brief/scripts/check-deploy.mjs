@@ -65,9 +65,12 @@ export const DOORS = [
   // A code by email, asked for and entered by a page on another site: refused before an address is read.
   { name: "A code asked for, from a page on another site", path: "/eve/v1/lines/sign-in/code", body: { email: "made-up@example.com" }, refuses: [403] },
   { name: "A code entered, from a page on another site", path: "/eve/v1/lines/sign-in/enter", body: { email: "made-up@example.com", code: "000000" }, refuses: [403] },
-  // GitHub linked to an account, and unlinked, by its own person's press alone: C5. Refused from another site's page.
-  { name: "Linking GitHub, from a page on another site", path: "/eve/v1/lines/link/github", body: {}, refuses: [403] },
-  { name: "Unlinking GitHub, from a page on another site", path: "/eve/v1/lines/unlink/github", body: {}, refuses: [403] },
+  // A person's own ways in, Phase K: which they have, and one added or removed by their own press alone. Refused from another
+  // site's page before anything is read, so it never says who has an account. The two routes it took the place of are gone.
+  { name: "A person's ways in, with no sign-in", path: "/eve/v1/lines/ways", method: "GET", refuses: [401] },
+  { name: "A way in added, from a page on another site", path: "/eve/v1/lines/ways", body: { do: "code", email: "made-up@example.com" }, refuses: [403] },
+  { name: "A person's ways in, by a method they do not have", path: "/eve/v1/lines/ways", method: "DELETE", refuses: gone },
+  ...["link", "unlink"].map((act) => ({ name: `The old way to ${act} GitHub`, path: `/eve/v1/lines/${act}/github`, body: {}, refuses: gone })),
   // Lines' own GitHub App's key, C6: the owner's alone, and never given back.
   { name: "The App's key, with no sign-in", path: "/eve/v1/lines/app-key", method: "GET", refuses: shut },
   { name: "A key pressed in, from a page on another site", path: "/eve/v1/lines/app-key", body: { do: "own-tokens-only", on: true }, refuses: shut },

@@ -217,6 +217,7 @@ function Cost({ plan, updating, onGo, onBack }: { plan: RacePlan; updating: Upda
       <p data-race-cost="" className="m-0 text-sm">
         {plan.cases} cases, {plan.models.length === 1 ? "one model" : `${plan.models.length} models`}: {plan.calls} calls, for about <strong>{money(plan.estimateUsd)}</strong>. Nothing has been called yet.
       </p>
+      {plan.read ? <p data-race-read="" className="m-0 max-w-[60ch] text-sm">{plan.read}</p> : null}
       <p className="m-0 text-sm text-text-2">{(plan.options ?? Object.keys(plan.byOption)).map((o) => `${o} ${plan.byOption[o] ?? 0}`).join(", ")}{plan.form === "rate" ? ", lowest first" : ""}</p>
       {plan.leftOut ? <p data-left-out-cases="" className="m-0 text-sm">{plan.leftOut} {plan.leftOut === 1 ? "case of that race is" : "cases of that race are"} left out: the issue is gone, moved, or could not be read.</p> : null}
       <Left left={plan.dropped} />

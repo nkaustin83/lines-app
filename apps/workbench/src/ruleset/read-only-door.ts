@@ -7,7 +7,7 @@ import type { RulesDoor } from "./rules-door.ts";
 
 const ONLY_READS: Converted = { outcome: "refused", why: "This page only reads. Nothing changed." };
 
-type Given = { built: Read; owner: string; store: Pick<Storage, "getItem" | "setItem">; person: string; /** Where an admin signs in, for a page on the web. */ signIn?: () => void };
+type Given = { built: Read; owner: string; store: Pick<Storage, "getItem" | "setItem">; person: string; /** Where an admin signs in, for a page on the web. It is here and at the rail's foot, which a phone and a hidden rail put out of sight. */ signIn?: () => void };
 export function readOnlyDoor({ built, owner, store, person, signIn }: Given): RulesDoor {
   // A rule no one has accepted is Nate's own business, so a visitor is not shown one.
   const items = rulesOf(built, owner).filter((i) => i.state !== "draft" && i.state !== "gone");

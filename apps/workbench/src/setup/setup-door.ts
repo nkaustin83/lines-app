@@ -15,7 +15,7 @@ export type SetupState =
       secretMade: boolean;
       email: boolean;
       app: { slug: string | null; installUrl: string | null } | null;
-      repos: { rules: string | null; brief: string | null; /** This Lines' own, whose rules are the ones it runs. Null where Vercel does not say. */ own?: string | null };
+      repos: { rules: string | null; brief: string | null; /** This Lines' own, whose rules are the ones it runs. Null where Vercel does not say. */ own?: string | null; /** The branch that goes live, where Vercel says it. */ branch?: string | null };
       slack: { link: string | null; token: boolean; secret: boolean; channel: string | null };
       slackOwner: boolean;
       morning: { on: boolean; zone: string };

@@ -31,6 +31,12 @@ create table if not exists "lines_rate_limit" ("id" text not null primary key, "
 create index if not exists "lines_session_userId_idx" on "lines_session" ("userId");
 
 create index if not exists "lines_account_userId_idx" on "lines_account" ("userId");
+-- Ways in, Phase K. The address Google proved, for a Google that was added to an account. And an address that was added: a row whose
+-- "providerId" is "email" and whose "accountId" is the address: one for each address, and one for each account. Both indexes are for
+-- those rows alone.
+alter table "lines_account" add column if not exists "address" text;
+create unique index if not exists "lines_account_email" on "lines_account" ("accountId") where "providerId" = 'email';
+create unique index if not exists "lines_account_one_email" on "lines_account" ("userId") where "providerId" = 'email';
 
 create index if not exists "lines_verification_identifier_idx" on "lines_verification" ("identifier");
 

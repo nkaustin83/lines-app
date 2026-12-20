@@ -6,14 +6,11 @@ import type { Elsewhere } from "../ruleset/elsewhere.ts";
 import { asLabels, askOf, type BarTag, type DeployAt, DID, type Host, type OpenPull, type Place, Refused, type Went } from "../ruleset/place.ts";
 
 /** server/hosted.ts and server/sign-in.ts hold the same two. hosted-place.test.ts holds them together. */
-export const AT = { rules: "/eve/v1/lines/rules", race: "/eve/v1/lines/race", missed: "/eve/v1/lines/race/missed", running: "/eve/v1/lines/running", who: "/eve/v1/lines/who", in: "/eve/v1/lines/sign-in", another: "/eve/v1/lines/sign-in?another", create: "/eve/v1/lines/sign-in?create", google: "/eve/v1/lines/sign-in?with=google", createGoogle: "/eve/v1/lines/sign-in?with=google&create", code: "/eve/v1/lines/sign-in/code", enter: "/eve/v1/lines/sign-in/enter", link: "/eve/v1/lines/link/github", unlink: "/eve/v1/lines/unlink/github", drafts: "/eve/v1/lines/drafts", labels: "/eve/v1/lines/labels", kept: "/eve/v1/lines/kept", comments: "/eve/v1/lines/comments", agents: "/eve/v1/lines/agents", out: "/eve/v1/lines/sign-out" };
+export const AT = { rules: "/eve/v1/lines/rules", race: "/eve/v1/lines/race", missed: "/eve/v1/lines/race/missed", running: "/eve/v1/lines/running", who: "/eve/v1/lines/who", in: "/eve/v1/lines/sign-in", another: "/eve/v1/lines/sign-in?another", create: "/eve/v1/lines/sign-in?create", google: "/eve/v1/lines/sign-in?with=google", createGoogle: "/eve/v1/lines/sign-in?with=google&create", code: "/eve/v1/lines/sign-in/code", enter: "/eve/v1/lines/sign-in/enter", ways: "/eve/v1/lines/ways", drafts: "/eve/v1/lines/drafts", labels: "/eve/v1/lines/labels", kept: "/eve/v1/lines/kept", comments: "/eve/v1/lines/comments", agents: "/eve/v1/lines/agents", out: "/eve/v1/lines/sign-out" };
 
 type Got = { files: Record<string, string>; /** Set where the rules are kept in a repo that is not this Lines' own. */ elsewhere?: Elsewhere; /** Each rule the running build does not hold yet, where the server knows. */ behind?: readonly string[] | null; pulls?: readonly OpenPull[]; at?: string; repo: string; branch: string; via: "commit" | "pr" };
 type Saved = { at: string; url: string | null; via: "commit" | "pr" };
 type Given = {
-  handle: string;
-  /** What to show for them, when it is not their handle. */
-  name?: string | undefined;
   fetch: typeof fetch;
   /** Leaves this page for another of this Lines' own. */
   go(to: string): void;
@@ -36,6 +33,12 @@ const NO_ANSWER = "This Lines did not answer. Check that you are online, and try
 const SOON = { every: 3_000, until: 2 * 60_000 };
 const LATER = { every: 15_000, until: 10 * 60_000 };
 
+/** The way an account was made, and what it is known by there. */
+export type CameBy = { readonly way: "github" | "google" | "email"; readonly as: string | null };
+const cameBy = (v: unknown): CameBy | null => {
+  const { way, as } = (v && typeof v === "object" ? v : {}) as { way?: unknown; as?: unknown };
+  return way === "github" || way === "google" || way === "email" ? { way, as: typeof as === "string" ? as : null } : null;
+};
 export type Role = "owner" | "admin" | "member" | "waiting";
 const ROLES: readonly unknown[] = ["owner", "admin", "member", "waiting"] satisfies Role[];
 /** Who is signed in, what they may do, and whether anyone could be. No answer reads as no sign-in here. */
@@ -48,17 +51,31 @@ const waysIn = (w: unknown, setUp: boolean): Ways => (w && typeof w === "object"
  * Who is signed in, what they may do, and whether anyone could be. No answer reads as no sign-in here. `handle` is how they are
  * written where Lines keeps who did something; `name` is what to show: with no GitHub, the handle is their Lines account's.
  */
-export async function whoIsIn(get: typeof fetch): Promise<{ setUp: boolean; ways: Ways; handle: string | null; name?: string; github?: string | null; role?: Role; running?: string; cameAs?: string }> {
+export async function whoIsIn(get: typeof fetch): Promise<{ setUp: boolean; ways: Ways; handle: string | null; name?: string; github?: string | null; role?: Role; by?: CameBy; running?: string; cameAs?: string }> {
   try {
     const res = await get(AT.who, { headers: { accept: "application/json" } });
-    const b = (await res.json()) as { setUp?: unknown; ways?: unknown; handle?: unknown; name?: unknown; github?: unknown; role?: unknown; running?: unknown; cameAs?: unknown };
-    return res.ok ? { setUp: b.setUp === true, ways: waysIn(b.ways, b.setUp === true), handle: typeof b.handle === "string" ? b.handle : null, ...(typeof b.name === "string" ? { name: b.name } : {}), ...(typeof b.github === "string" || b.github === null ? { github: b.github } : {}), ...(ROLES.includes(b.role) ? { role: b.role as Role } : {}), ...(typeof b.running === "string" ? { running: b.running } : {}), ...(typeof b.cameAs === "string" ? { cameAs: b.cameAs } : {}) } : { setUp: false, ways: NO_WAYS, handle: null };
+    const b = (await res.json()) as { setUp?: unknown; ways?: unknown; handle?: unknown; name?: unknown; github?: unknown; role?: unknown; by?: unknown; running?: unknown; cameAs?: unknown };
+    return res.ok ? { setUp: b.setUp === true, ways: waysIn(b.ways, b.setUp === true), handle: typeof b.handle === "string" ? b.handle : null, ...(typeof b.name === "string" ? { name: b.name } : {}), ...(cameBy(b.by) ? { by: cameBy(b.by)! } : {}), ...(typeof b.github === "string" || b.github === null ? { github: b.github } : {}), ...(ROLES.includes(b.role) ? { role: b.role as Role } : {}), ...(typeof b.running === "string" ? { running: b.running } : {}), ...(typeof b.cameAs === "string" ? { cameAs: b.cameAs } : {}) } : { setUp: false, ways: NO_WAYS, handle: null };
   } catch {
     return { setUp: false, ways: NO_WAYS, handle: null };
   }
 }
 
-export function hostedPlace({ handle, name, fetch: get, go, running = null, races = false, built, more, ran, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }: Given): Host {
+/** Signs out, and goes to the page anyone may read. Null when it is done, or why not: never shown as signed out when it was not. */
+export const signsOut = (get: typeof fetch, go: (to: string) => void) => async (): Promise<string | null> => {
+  const res = await get(AT.out, { method: "POST" }).catch(() => null);
+  if (!res?.ok) return "You may still be signed in. Try again.";
+  go("/");
+  return null;
+};
+const BY = { github: "GitHub", google: "Google", email: "a code by email" } as const;
+/**
+ * The way an account was made, as the menu says it under the person's name. It says made, since a session does not keep which way began it, and
+ * one who signs in with Google to an account GitHub made would wonder whose it is. The orchestrator's call, Dec 19.
+ */
+export const madeBy = (by: CameBy | undefined): string => (by ? `Account made with ${BY[by.way]}${by.as ? `: ${by.as}` : ""}` : "Signed in");
+
+export function hostedPlace({ fetch: get, go, running = null, races = false, built, more, ran, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }: Given): Host {
   let now: Got | null = null;
   let ended = false;
   let deploy: "waits" | "live" | "slow" | null = null;
@@ -186,20 +203,16 @@ export function hostedPlace({ handle, name, fetch: get, go, running = null, race
   return {
     place,
     line(trouble) {
-      const bar: BarTag[] = [{ about: "Signed in as", words: name ?? handle }];
-      bar.push(...(more?.() ?? []));
+      // Who is signed in, and Sign out, are at the rail's foot: Nate's word of Dec 19, that sign out is the app's and not Rules'.
+      const bar: BarTag[] = [...(more?.() ?? [])];
       if (ended) return { says: "Your GitHub sign-in has ended. Sign in again to read and change your rules.", press: "Sign in", bar };
       if (now) bar.push({ about: "A change is saved in", words: now.repo }, { about: "On the branch", words: now.branch });
       if (now?.via === "pr") bar.push({ about: "A change waits for you to merge it", words: "by pull request" });
       else if (deploy) bar.push(DEPLOY[deploy]);
-      return { says: trouble ?? "", press: "Sign out", bar };
+      return { says: trouble ?? "", press: null, bar };
     },
     async pressed() {
-      if (ended) return go(AT.in);
-      const res = await get(AT.out, { method: "POST" }).catch(() => null);
-      // Never shown as signed out when it was not.
-      if (!res?.ok) throw new Error("You may still be signed in. Try again.");
-      go("/");
+      if (ended) go(AT.in);
     },
     listen: (h) => void (heard = h),
     deploy: deployOf,

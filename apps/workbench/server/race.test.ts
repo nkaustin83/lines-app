@@ -16,7 +16,7 @@ import { atMostEvery, capOf, LABELS, leftOf, RACE, type RaceKit } from "./race.t
 import type { Auth, Env } from "./sign-in.ts";
 
 // The engine's own code, checked by its own type check, which is not this one's.
-const { casesFor, closedIssues, lineToSign, mockAsk, parseRaceRun, planRace, runRace } = (await import(new URL("../../../packages/race/src/index.ts", import.meta.url).href)) as Record<string, (...a: any[]) => any>;
+const { casesFor, closedIssues, lineToSign, mockAsk, parseRaceRun, planRace, readWords, runRace } = (await import(new URL("../../../packages/race/src/index.ts", import.meta.url).href)) as Record<string, (...a: any[]) => any>;
 
 const ADDRESS = "https://lines.example";
 const NOW = "2026-12-11T06:00:00.000Z";
@@ -66,6 +66,7 @@ const setUp = (how: How = {}) => {
   const kit: RaceKit = {
     listModels: async () => MODELS,
     closedIssues: (repo, { token }) => closedIssues!(repo, { token, send: issues }),
+    readWords: readWords!,
     casesFor: casesFor as unknown as RaceKit["casesFor"],
     planRace: planRace as unknown as RaceKit["planRace"],
     runRace: runRace as unknown as RaceKit["runRace"],
@@ -588,11 +589,15 @@ test("a model whose first call fails is out of the race, and a failed call is ba
 // that read, once more with no token, GET only, and only for a public repo that is not the rules repo.
 
 /** A GitHub that refuses the App's token for one repo, and answers anyone with no token, and what it was asked, with or without one. */
-const casesGitHub = (repo: string, { hidden = false, refuseToken = true } = {}) => {
+const casesGitHub = (repo: string, { hidden = false, refuseToken = true, spent = false } = {}) => {
   const asked: string[] = [];
   const send = (async (url: string, init?: RequestInit) => {
     const auth = new Headers(init?.headers).has("authorization");
     asked.push(`${init?.method ?? "GET"} ${auth ? "token" : "none"} ${url.replace("https://api.github.com", "")}`);
+    // Anyone may search a public repo's closed issues: with no token that is how they are read, the engine's way of Dec 19.
+    const page = Number(/&page=(\d+)/.exec(url)?.[1] ?? "1");
+    if (!auth && spent) return Response.json({ message: "API rate limit exceeded" }, { status: 403, headers: { "x-ratelimit-remaining": "0" } });
+    if (!auth && !hidden && url.includes(`/search/issues?q=repo%3A${encodeURIComponent(repo)}%20`)) return Response.json({ total_count: ISSUES.length, incomplete_results: false, items: ISSUES.slice((page - 1) * 100, page * 100) });
     if (!url.includes(`/repos/${repo}`)) return Response.json({}, { status: 404 });
     if (auth && refuseToken) return Response.json({ message: "Resource not accessible by integration" }, { status: 403 });
     if (url.endsWith(`/repos/${repo}`)) return Response.json({ private: hidden });
@@ -612,8 +617,17 @@ test("one with no GitHub races a public repo the App's token may not read: GitHu
   const { status, body } = await ask("POST", { ...WANT, do: "plan" });
   assert.equal(status, 200, JSON.stringify(body));
   // The App's token first, refused; then GET with no token, of that repo alone.
-  assert.deepEqual(asked.slice(0, 2), ["GET token /repos/public-org/history", "GET none /repos/public-org/history"]);
-  assert.ok(asked.slice(1).every((a) => a.startsWith("GET none /repos/public-org/history")));
+  assert.equal(asked[0], "GET token /repos/public-org/history");
+  assert.ok(asked.length > 1 && asked.slice(1).every((a) => a.startsWith("GET none /repos/public-org/history") || a.startsWith("GET none /search/issues?q=repo%3Apublic-org%2Fhistory%20is%3Aissue%20is%3Aclosed&")), asked.join("\n"));
+  // How much was read is said beside the cost, before anything is asked of a model, in the words the command line says too.
+  assert.match(String(body["read"]), /^Read (all [\d,]+|the newest [\d,]+( of [\d,]+)?) closed issues\./);
+});
+
+test("where GitHub's reads with no sign-in are spent, the person is told so, and when to try again, and not the App's own refusal", async () => {
+  const { ask } = noGitHub("public-org/history", { spent: true });
+  const { status, body } = await ask("POST", { ...WANT, do: "plan" });
+  assert.notEqual(status, 200);
+  assert.match(JSON.stringify(body), /read only so much at a time, and that is spent\. Try again in /);
 });
 
 test("the retry is never for the rules repo, never for a private repo, and never when the token's read worked", async () => {

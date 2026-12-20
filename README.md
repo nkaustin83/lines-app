@@ -124,9 +124,17 @@ Anyone can make an account: at `<your app's address>/admin`, they press **Create
 | A code by email | `RESEND_API_KEY`, which Resend sets when you add it from the Vercel Marketplace, and `LINES_EMAIL_FROM`, the address it sends from. A code is 6 digits, lasts 5 minutes, and takes 3 wrong tries |
 | Google | `LINES_GOOGLE_CLIENT_ID` and `LINES_GOOGLE_CLIENT_SECRET`, from an OAuth client in your Google Cloud account. Its redirect address is `<your app's address>/eve/v1/lines/auth/callback/google` |
 
-The account then waits. In **People**, you give it a yes, as an admin or a member, or a no, which deletes it. **Remove** ends someone's sessions and deletes them. Anyone `LINES_ADMINS` names is in already: a GitHub handle and its number, as ana:1234, or an email address, once they prove it by a code or by Google. Lines never joins two accounts because their addresses match.
+The account then waits. Press your name at the foot of the rail, then the gear. That is **Settings**. On a phone the rail is closed, so open it first, with the square button at the bottom left. In **Settings, People**, you give it a yes, as an admin or a member, or a no, which deletes it. **Remove** ends someone's sessions and deletes them. Anyone `LINES_ADMINS` names is in already: a GitHub handle and its number, as ana:1234, or an email address, once they prove it by a code or by Google.
 
-**Someone with no GitHub can still give a yes.** A yes is a commit in this Lines' own repo, where your rules are kept. One who has GitHub linked makes it with their own GitHub key, as before. One with none makes it through your GitHub App, the one people sign in with: in **People**, under **Lines' GitHub App key**, paste the private key GitHub gives you once, and press **Keep this key**. Lines keeps it sealed in your database and never shows it again, to anyone. The commit names the person by their Lines account. With **Own tokens only** on, no one writes without their own GitHub.
+**One account, more ways in.** In **Settings, Integrations**, under **Ways in**, a person adds another way to sign in, from those that are on: GitHub, Google, or an email address. Each one opens the same account, with the same role, pins and keys.
+
+- **To add one,** press **Add GitHub** or **Add Google**, and you go there and back. Or press **Add an email address**, and type the 6 digit code Lines sends to it. An account has one email address, so only one that began with GitHub can add one.
+- **To take one off,** press **Remove**, then **Remove it**. You are signed out everywhere else, and your keys and applications stay. The way you first came in by stays.
+- **A way that already opens another account here is refused,** and nothing changes. Lines never joins two accounts, and never because their addresses match. The owner can remove one in **Settings, People**, and then you add that way to the other. Removing an account deletes its pins, notes, keys, connected applications and ways in. That cannot be undone. What that person said in comments, and the drafts they sent, stay.
+- **How Lines writes who did something never changes.** One who began with GitHub stays their GitHub handle.
+- Someone whose account still waits can add nothing.
+
+**Someone with no GitHub can still give a yes.** A yes is a commit in this Lines' own repo, where your rules are kept. One who began with GitHub, or has added it, makes it with their own GitHub key. One with none makes it through your GitHub App, the one people sign in with: in **Settings, People**, under **Lines' GitHub App key**, paste the private key GitHub gives you once, and press **Keep this key**. Lines keeps it sealed in your database and never shows it again, to anyone. The commit names the person by their Lines account. With **Own tokens only** on, no one writes without their own GitHub.
 
 **An email address never goes in git.** Where Lines writes who did something, it writes a GitHub handle, or a Lines account's id and name. A check refuses a commit with an address in a rule's folder or in `rules/yeses.json`.
 
@@ -182,7 +190,7 @@ Commit, push, and let Vercel deploy. Then, in your channel, mention Lines with t
 
 ### 7. Use your rules in your coding agent, or a script
 
-Your signed rules can answer your coding agent, or a script of your own: those in the Brief and those that run only when asked. In your account, at `<your app's address>/admin`, press **Connect an application**. Pick what it is, and copy the one block the page shows. Your address is in it already. Open a new session in your agent, since one that was open may not see it, and ask. The page then says **Connected**.
+Your signed rules can answer your coding agent, or a script of your own: those in the Brief and those that run only when asked. Sign in at `<your app's address>/admin`, and in **Settings, Integrations**, press **Connect an application**. Pick what it is, and copy the one block the page shows. Your address is in it already. Open a new session in your agent, since one that was open may not see it, and ask. The page then says **Connected**.
 
 There are two ways in, and the page shows first the one that fits:
 
@@ -246,6 +254,7 @@ Your agent gets one tool. A person gets the question, and your function gets the
 | The workbench, on the web: a Flag and a Rate | Proven live, on closed issues of vercel/eve: each accepted, raced, and signed by the owner. The Flag's model was right on 713 of 750. The Rate's picked the exact level on 514 of 720, and its signed lines answer about one issue in three. The rest go to a person |
 | The workbench, on the web: a yes becomes a commit | Proven live on a real repo: an owner signed in by email accepts, and a member's draft the owner accepted, each a commit naming the owner. A pull request in its place is tested on stand-ins only |
 | The workbench, on the web: sign-in by email | Proven live: sign-up by a code, a wrong or spent code refused, the limit on codes, and an unknown address answered like a known one |
+| One account, more ways in | Seen live on Dec 19, 2026: the owner, who came in by GitHub, added a real Google and signed in by it to the same account, and added a real email address by the code that came to its inbox. Not yet tried live: signing in by that address, and removing a way. On the built app, with a made-up GitHub, Google, and mail: GitHub then Google, GitHub then an email address, a code then Google, a code then GitHub, and Google then GitHub. Each was added, signed in by, and removed |
 | Your rules in your coding agent | Works on a live Lines: Claude Code, on Windows, signed in and asked three signed rules, once each. The Sort and the Flag answered. The Rate's score was below its call line, so it said a person decides. A Rate that answers with a level is tested on stand-ins only. Not yet tried on a Mac, on Linux, or on a new copy |
 | Connect an application: a key, or a sign-in | Seen live once, on Dec 19, 2026: Claude Code with a key asked a Sort, a real model answered for $0.000016, and after Disconnect its next call was refused. On the built app, with a stand-in for the model: Claude Code and Codex both ways, and a script with a key |
 | Deploy it, on a new copy | Proven live: by the button and the setup page, in about 19 minutes |

@@ -45,7 +45,7 @@ const deps: CallerDeps = {
   verify: { verifyAccessTokenRequest, requestToResourceInput } as never,
   jwks: async () => ({ keys: [{ ...server.jwk, kid: "made-up", alg: "ES256", use: "sig" }] }),
   allowed: async (userId, clientId) => userId === "u1" && clientId === CLIENT,
-  pool: () => ({ query: async () => ({ rows: [{ id: "u1", login: "made-up-member", githubId: "7", name: "Someone", email: null, role: "member" }] }) }) as never,
+  pool: () => ({ query: async () => ({ rows: [{ id: "u1", login: "made-up-member", githubId: "7", name: "Someone", email: null, role: "member", accounts: [] }] }) }) as never,
 };
 /** Each request as the check was handed it. */
 const handed: Request[] = [];

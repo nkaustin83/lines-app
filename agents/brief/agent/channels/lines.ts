@@ -32,9 +32,11 @@ import { whyNotReal } from "../lib/where";
 
 // `saveDraft` moves a rule in or out of the Brief: a label, not a word, so it stays accepted and signed.
 const rules = { buildHolds, convert, giveYes, ownerChange, saveDraft, githubRepo: (place: Parameters<typeof githubRepo>[0]) => githubRepo({ ...place, send: door }) };
-const { casesFor, casesOfRace, linesToSign, lineToSign, listModels, missedYesesOf, parseRaceRun, planRace, raceCases, runRace } = race;
+const { casesFor, casesOfRace, linesToSign, lineToSign, listModels, missedYesesOf, parseRaceRun, planRace, raceCases, readWords, runRace } = race;
+// Every piece a race takes is named here, so one left out fails the type check, though what is handed over is cast. The owner's taps
+// alone are not: the Brief gives none.
 const kit = {
-  casesFor, casesOfRace, linesToSign, lineToSign, missedYesesOf, raceCases, listModels, parseRaceRun, planRace, runRace, readRuleset, pool: thePool,
+  casesFor, casesOfRace, linesToSign, lineToSign, missedYesesOf, raceCases, listModels, parseRaceRun, planRace, readWords, runRace, readRuleset, pool: thePool,
   // `most` is how many closed issues to read, at most: a page that needs few asks for few.
   closedIssues: (repo: string, reader: { token: string }, most?: number) => race.closedIssues(repo, { ...reader, send: door }, most),
   // The words of the issues another race used, read again by number, with the person's own sign-in: the door lets that one question through.
@@ -45,7 +47,7 @@ const kit = {
   // A race asks models in production alone, for an admin who is signed in: its cost first, then a cap, and a typed yes
   // to go over it. Every race route is made with the workbench's one guard, so a visitor starts nothing.
   ask: whyNotReal(process.env) === null ? race.gatewayAsk() : null,
-};
+} satisfies Record<Exclude<keyof RaceKit, "taps">, unknown>;
 
 // `slackLink` is the Slack app's link, for the setup page. `rulesOn` is the list the ask tool answers from, for Applications.
 const hosted = () => hostedRoutes(rules as unknown as Rules, { ...outside, race: kit as unknown as RaceKit, base, slackLink: createLink, briefToday, rulesOn: () => askRules.map((r) => r.job.id) });

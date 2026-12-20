@@ -11,7 +11,12 @@ import { emailOTP } from "better-auth/plugins";
 import { LINES_ACCOUNT, linesSigner } from "@eve-lines/shapes";
 
 import { CLIENT_SECRET, madeUpAuth, madeUpGitHub, TOKEN } from "./made-up-auth.mjs";
-import { account, admin, type Admin, type Auth, callback, type CodePool, codeEmail, type Env, enterCode, linkGitHub, member, type Outside, ROUTES, roleOf, sendCode, signerOf, signIn, signInOptions, unlinkGitHub, waysOf, who } from "./sign-in.ts";
+import { account, admin, type Admin, type Auth, callback, type CodePool, codeEmail, type Env, enterCode, member, type Outside, ROUTES, roleOf, sendCode, signerOf, signIn, signInOptions, TAKEN, waysOf, who } from "./sign-in.ts";
+import { commentRoutes, COMMENTS } from "./comments.ts";
+import { keyCaller } from "./agent-key.ts";
+import { PEOPLE, peopleRoutes } from "./people.ts";
+import { personFrom, personOf, type Row, type WayName } from "./person.ts";
+import { WAY_WORDS, waysIn, WAYS, wayRoutes } from "./ways.ts";
 
 const ADDRESS = "https://lines.example";
 const SECRET = "a made-up Secret 4 the tests, long enough";
@@ -43,6 +48,7 @@ before(async () => {
   const { readFileSync } = await import("node:fs");
   const sql = readFileSync(new URL("./tables.sql", import.meta.url), "utf8");
   await made.db.query(sql.slice(sql.indexOf(`create table if not exists "lines_codes"`)).split(";")[0] ?? "");
+  for (const start of [`create table if not exists "lines_kept"`, `create table if not exists "lines_comments"`, `create table if not exists "lines_comments_seen"`, `create unique index if not exists "lines_account_email"`, `create unique index if not exists "lines_account_one_email"`]) await made.db.query(sql.slice(sql.indexOf(start)).split(";")[0] ?? "");
 });
 after(async () => {
   globalThis.fetch = realFetch;
@@ -110,23 +116,37 @@ const browser = (outside: Outside = outsideOf()) => {
     },
     account: () => account(ask("/"), outside),
     who: async () => (await who(ask(ROUTES.who), outside)).json() as Promise<Record<string, unknown>>,
-    /** Link GitHub, by the press, through GitHub, and back. */
-    link: async () => {
-      const r = take(await linkGitHub(post(ROUTES.link, {}), outside));
+    /** A press on the ways in. */
+    way: async (body: Record<string, unknown>, headers: Record<string, string> = {}, fromPage = true) => {
+      const handler = wayRoutes(() => made.pool as never, outside).find((x) => x.method === "POST")!.handler;
+      const r = take(await handler(ask(WAYS, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json", ...headers } }, fromPage)));
+      return { r, body: (await r.json()) as { to?: string; why?: string; spent?: boolean } };
+    },
+    ways: async () => (await wayRoutes(() => made.pool as never, outside).find((x) => x.method === "GET")!.handler(ask(WAYS))).json() as Promise<{ ways: { way: string; as: string | null; came: boolean; also?: boolean; at: string }[]; on: unknown }>,
+    /** Add GitHub, or Google, by the press, there, and back. */
+    link: async (way: "github" | "google" = "github") => {
+      const r = take(await wayRoutes(() => made.pool as never, outside).find((x) => x.method === "POST")!.handler(post(WAYS, { do: "add", way })));
       const body = (await r.json()) as { to?: string; why?: string };
       if (!body.to) return { r, body, back: null };
       const to = new URL(body.to);
       gitHub.challenge = to.searchParams.get("code_challenge") ?? "";
-      const back = take(await callback(ask(`${ROUTES.back}?code=good&state=${to.searchParams.get("state")}`, {}, false), outside));
+      const back = take(await callback(ask(`${way === "google" ? ROUTES.backGoogle : ROUTES.back}?code=good&state=${to.searchParams.get("state")}`, {}, false), outside));
       return { r, body, back };
     },
-    unlink: async () => {
-      const r = take(await unlinkGitHub(post(ROUTES.unlink, {}), outside));
+    /** A code for an address to add, and the code, if one was sent. */
+    addCode: async (email: string) => {
+      const before = sent.length;
+      const r = take(await wayRoutes(() => made.pool as never, outside).find((x) => x.method === "POST")!.handler(post(WAYS, { do: "code", email })));
+      const mail = sent.length > before ? sent.at(-1) : undefined;
+      return { r, body: (await r.json()) as { why?: string }, code: /\b(\d{6})\b/.exec(mail?.text ?? "")?.[1] ?? null, mail };
+    },
+    unlink: async (way: WayName = "github") => {
+      const r = take(await wayRoutes(() => made.pool as never, outside).find((x) => x.method === "POST")!.handler(post(WAYS, { do: "remove", way })));
       return { r, body: (await r.json()) as Record<string, unknown> };
     },
     /** GitHub, from the press to the way back. */
-    github: async () => {
-      const r = take(await signIn(ask(ROUTES.in), outside));
+    github: async (create = false) => {
+      const r = take(await signIn(ask(`${ROUTES.in}${create ? "?create" : ""}`, create ? { headers: { "sec-fetch-site": "same-origin" } } : {}), outside));
       const to = new URL(r.headers.get("location") ?? ADDRESS);
       gitHub.challenge = to.searchParams.get("code_challenge") ?? "";
       return take(await callback(ask(`${ROUTES.back}?code=good&state=${to.searchParams.get("state")}`, {}, false), outside));
@@ -200,8 +220,8 @@ test("an address LINES_ADMINS names is an admin by a code sent to it, big and sm
   // An address is not a login, and a login is not an address.
   assert.equal(waysOf(ENV).email, false);
   const [row] = await rows("lines_user");
-  assert.equal(roleOf(outsideOf(), { ...row, emailVerified: false }), "waiting");
-  assert.equal(roleOf(outsideOf(), { login: "dana@example.com", githubId: "5" }), "waiting");
+  assert.equal(roleOf(outsideOf(), personFrom({ ...row, emailVerified: false }, [])), "waiting");
+  assert.equal(roleOf(outsideOf(), personFrom({ login: "dana@example.com", githubId: "5" }, [])), "waiting");
 });
 
 test("a wrong code, a code tried 3 times wrong, a used code, and an old one each sign no one in, and say which", async (t) => {
@@ -368,11 +388,11 @@ test("the owner is whoever matches either: their GitHub login, or their Lines ac
   const id = "Xk3v9QmT2pLr8sWb1nYc4dHf6gJa0eZu";
   const o: Outside = { ...outsideOf(), owner: "nkaustin83", ownerLines: `lines:${id} Nate` };
   const dana = { id, email: "dana@example.com", emailVerified: true };
-  assert.equal(roleOf(o, dana), "owner");
-  assert.equal(roleOf({ ...o, ownerLines: null }, dana), "admin");
-  assert.equal(roleOf(o, { ...dana, id: "someoneElse1" }), "admin");
+  assert.equal(roleOf(o, personFrom(dana, [])), "owner");
+  assert.equal(roleOf({ ...o, ownerLines: null }, personFrom(dana, [])), "admin");
+  assert.equal(roleOf(o, personFrom({ ...dana, id: "someoneElse1" }, [])), "admin");
   // Not named in LINES_ADMINS: no one, whatever owner.json says.
-  assert.equal(roleOf(o, { ...dana, email: "other@example.com" }), "waiting");
+  assert.equal(roleOf(o, personFrom({ ...dana, email: "other@example.com" }, [])), "waiting");
 });
 
 // Linking GitHub, C5: "A signed-in person may link GitHub from their own page, by a press, and unlink it."
@@ -391,7 +411,7 @@ test("one who came by a code links GitHub by a press: they are written as before
   const { r, body, back } = await b.link();
   assert.equal(r.status, 200);
   assert.ok(body.to?.startsWith("https://github.com/login/oauth/authorize?"));
-  assert.deepEqual([back?.status, back?.headers.get("location")], [302, "/admin.html?layout=canvas"]);
+  assert.deepEqual([back?.status, back?.headers.get("location")], [302, "/admin.html?layout=canvas&added=github"]);
   const after = await b.account();
   // How they are written stays: a link never changes how what they did is kept.
   assert.equal(after?.handle, before?.handle);
@@ -513,15 +533,6 @@ test("unlinking takes GitHub off their account, and they are who they were; one 
   await c.github();
   const no = await c.unlink();
   assert.deepEqual([no.r.status, (await c.account())?.github], [409, "ana"]);
-});
-
-test("a link or an unlink is pressed only on this Lines' own page, by one signed in", async () => {
-  const b = await byCode();
-  const other = await linkGitHub(b.ask(ROUTES.link, { method: "POST", headers: { "sec-fetch-site": "cross-site" } }), outsideOf());
-  const none = await linkGitHub(b.ask(ROUTES.link, { method: "POST" }, false), outsideOf());
-  const stranger = await linkGitHub(browser().ask(ROUTES.link, { method: "POST" }), outsideOf());
-  assert.deepEqual([other.status, none.status, stranger.status], [403, 403, 401]);
-  assert.equal((await unlinkGitHub(b.ask(ROUTES.unlink, { method: "POST" }, false), outsideOf())).status, 403);
 });
 
 // Writes, C6: "token() never falls back to another person's token."
@@ -650,4 +661,352 @@ test("while a code waits, its row names no address: only a keyed hash, and the c
   const { createHash } = await import("node:crypto");
   assert.notEqual(waiting[0]!["identifier"], createHash("sha256").update("sign-in-otp-dana@example.com").digest("base64url"));
   assert.equal((await b.enter("dana@example.com", code!)).r.status, 200);
+});
+
+// Ways in, Nate's order of Dec 19, Phase K: "one person is one account. They sign in by any way they have added and land in the same
+// account: the same role, the same name in git, the same pins, notes, keys and applications."
+
+type B = ReturnType<typeof browser>;
+const MINE = "mine@home.example";
+const admins = (more: string): Env => ({ ...ENV, LINES_ADMINS: more });
+const idOf = async (b: B) => String((await made.auth.api.getSession({ headers: b.ask("/").headers }))?.user.id ?? "no one");
+/** Who this browser is, whole: their row, how they are written, what they may do, and what is kept for them. */
+const whole = async (b: B) => {
+  const id = await idOf(b);
+  const row = (await rows("lines_user")).find((r) => r["id"] === id);
+  const pins = (await rows("lines_kept")).filter((r) => r["userId"] === id).length;
+  return { id, email: row?.["email"], proved: row?.["emailVerified"], name: row?.["name"], signer: (await b.account())?.handle, role: (await b.account())?.role, pins };
+};
+/** Comes in for the first time by a way, is let in as a member, and keeps a pin. */
+const comes = async (way: WayName, b = browser()): Promise<B> => {
+  if (way === "github") {
+    gitHub.says = { ...gitHub.says, login: "Mine-gh", id: 4242, name: "Mine at GitHub" };
+    await b.github(true);
+  } else if (way === "google") await b.google(true);
+  else await b.enter("dana.k@example.com", (await b.code("dana.k@example.com", { create: true })).code!, { name: "Dana K" });
+  const id = await idOf(b);
+  await made.db.query(`update "lines_user" set "role" = 'member' where "id" = $1`, [id]);
+  await made.db.query(`insert into "lines_kept" ("userId", "what", "value") values ($1, 'pins', '[]')`, [id]);
+  return b;
+};
+const adds = async (b: B, way: WayName, email = MINE) => {
+  if (way === "email") {
+    const { code } = await b.addCode(email);
+    return (await b.way({ do: "enter", email, code })).r.status;
+  }
+  if (way === "github") gitHub.says = { ...gitHub.says, login: "Mine-gh", id: 4242, name: "Mine at GitHub" };
+  return (await b.link(way)).back?.status;
+};
+const signsIn = async (way: WayName, email = MINE): Promise<B> => {
+  const b = browser();
+  if (way === "github") await b.github();
+  else if (way === "google") await b.google();
+  else await b.enter(email, (await b.code(email)).code ?? "000000");
+  return b;
+};
+
+const ROADS: [WayName, WayName[]][] = [
+  ["github", ["google"]], ["github", ["email"]], ["email", ["google"]], ["email", ["github"]], ["google", ["github"]],
+  ["github", ["google", "email"]], ["github", ["email", "google"]], ["email", ["google", "github"]], ["email", ["github", "google"]],
+];
+for (const [first, more] of ROADS)
+  test(`came by ${first === "email" ? "a code" : first}, adds ${more.join(" then ")}: the same account by each, the same person before and after, and once removed it opens nothing`, async () => {
+    const b = await comes(first);
+    const before = await whole(b);
+    for (const way of more) {
+      assert.equal(await adds(b, way), way === "email" ? 200 : 302);
+      assert.deepEqual(await whole(b), before);
+      assert.deepEqual(await whole(await signsIn(way)), before);
+    }
+    // By the way they came too, once the rest are added.
+    assert.deepEqual(await whole(await signsIn(first, "dana.k@example.com")), before);
+    assert.deepEqual((await b.ways()).ways.filter((w) => !w.also).map((w) => [w.way, w.came]), [[first, true], ...more.map((w) => [w, false])]);
+    for (const way of more) {
+      const there = await signsIn(way);
+      assert.equal((await b.unlink(way)).r.status, 200);
+      assert.deepEqual(await whole(b), before);
+      // Every other session ended with it, and this one stays.
+      assert.equal(await there.account(), null);
+      assert.equal(await (await signsIn(way)).account(), null);
+    }
+    assert.equal((await rows("lines_user")).length, 1);
+  });
+
+test("the way they came by stays, and so does a code to the address Google gave", async () => {
+  for (const way of ["github", "google", "email"] as const) {
+    const b = await comes(way);
+    const { r, body } = await b.unlink(way);
+    assert.deepEqual([r.status, body["why"]], [409, WAY_WORDS.stays(way)]);
+    if (way === "google") assert.equal((await b.unlink("email")).r.status, 409);
+    assert.notEqual(await b.account(), null);
+    for (const t of TABLES) await made.db.query(`delete from "${t}"`);
+  }
+});
+
+test("only an account that came by GitHub may add an address: the others have theirs", async () => {
+  for (const way of ["google", "email"] as const) {
+    const b = await comes(way);
+    const { r, body, mail } = await b.addCode(MINE);
+    assert.deepEqual([r.status, body.why, mail], [409, WAY_WORDS.hasAddress, undefined]);
+  }
+  const g = await comes("github");
+  assert.equal(await adds(g, "email"), 200);
+  assert.equal((await g.addCode("second@home.example")).r.status, 409);
+});
+
+test("what Google proved is kept for a Google that was added, for the page, and for no other; its token never is", async () => {
+  const b = await comes("github");
+  await adds(b, "google");
+  assert.deepEqual((await b.ways()).ways.map((w) => [w.way, w.as, w.came]), [["github", "Mine-gh", true], ["google", "gale@example.com", false]]);
+  const [row] = (await rows("lines_account")).filter((a) => a["providerId"] === "google");
+  assert.deepEqual([row!["address"], row!["idToken"]], ["gale@example.com", null]);
+  // It is not an address that a code opens.
+  const c = browser();
+  await c.enter("gale@example.com", (await c.code("gale@example.com")).code ?? "000000");
+  assert.equal(await c.account(), null);
+  for (const t of TABLES) await made.db.query(`delete from "${t}"`);
+  await comes("google");
+  assert.equal((await rows("lines_account"))[0]!["address"], null);
+});
+
+test("a Google whose address Google did not check is not added, and the person stays signed in", async () => {
+  const b = await comes("github");
+  google = { ...google, email_verified: false };
+  const { back } = await b.link("google");
+  assert.equal(back?.status, 409);
+  assert.match((await back?.text()) ?? "", /Google has not checked/);
+  assert.deepEqual([(await rows("lines_account")).length, (await b.account())?.role], [1, "member"]);
+});
+
+test("a way that is another account's is refused, says what to do, and changes nothing", async () => {
+  const theirs = browser();
+  await theirs.google(true);
+  const coder = browser();
+  await coder.enter("taken@home.example", (await coder.code("taken@home.example", { create: true })).code!, { name: "Coder" });
+  const other = browser();
+  gitHub.says = { ...gitHub.says, login: "other", id: 99 };
+  await other.github(true);
+  await made.db.query(`update "lines_user" set "role" = 'member' where "githubId" = '99'`);
+  await adds(other, "email", "added@home.example");
+  const b = await comes("github");
+  const was = JSON.stringify([await rows("lines_user"), await rows("lines_account")]);
+  const { back } = await b.link("google");
+  assert.equal(back?.status, 409);
+  assert.match((await back?.text()) ?? "", /That Google account already has its own Lines account here\. The owner can remove that account in Settings, People\. Then add it here\./);
+  for (const email of ["taken@home.example", "added@home.example"]) {
+    const { code } = await b.addCode(email);
+    const got = await b.way({ do: "enter", email, code });
+    assert.deepEqual([got.r.status, got.body.why], [409, TAKEN.said(TAKEN.email, false)]);
+  }
+  assert.equal(JSON.stringify([await rows("lines_user"), await rows("lines_account")]), was);
+});
+
+// The orchestrator's points of Dec 19, a to h, each by its letter.
+
+test("a. a code is for the address it was sent to, and for the account that asked", async () => {
+  const b = await comes("github");
+  const { code } = await b.addCode(MINE);
+  const other = browser();
+  gitHub.says = { ...gitHub.says, login: "other", id: 99 };
+  await other.github(true);
+  await made.db.query(`update "lines_user" set "role" = 'member'`);
+  // Another address, another account's session, and the sign-in page: none takes it.
+  for (const got of [await b.way({ do: "enter", email: "someone@else.example", code }), await other.way({ do: "enter", email: MINE, code })]) assert.deepEqual([got.r.status, got.body.why], [400, "That code is not right, or it has been used. Check it, or ask for a new one."]);
+  assert.equal((await browser().enter(MINE, code!, { name: "X" })).r.status, 400);
+  assert.equal((await rows("lines_account")).filter((a) => a["providerId"] === "email").length, 0);
+  // And a sign-in's code adds nothing.
+  const { code: signing } = await browser().code(MINE);
+  assert.equal((await b.way({ do: "enter", email: MINE, code: signing })).r.status, 400);
+  assert.equal((await b.way({ do: "enter", email: MINE, code })).r.status, 200);
+  assert.equal((await other.way({ do: "enter", email: MINE, code })).r.status, 400);
+});
+
+test("b. while a code waits, no row names the address or holds the code", async () => {
+  const b = await comes("github");
+  const { code, mail } = await b.addCode(MINE);
+  const kept = JSON.stringify([await rows("lines_verification"), await rows("lines_codes"), await rows("lines_rate_limit")]);
+  assert.ok(!kept.includes(MINE) && !kept.includes("home.example") && !kept.includes(code!));
+  assert.deepEqual(mail?.to, [MINE]);
+  assert.match(mail?.text ?? "", /Someone who is signed in to Lines asked to add this address to their account\..*this address opens your Lines account.*If it was not you, you need do nothing/s);
+  assert.doesNotMatch(JSON.stringify(mail), /https?:/);
+});
+
+test("c. 3 codes in 10 minutes for one address, whichever page asked, and 3 wrong tries", async () => {
+  const b = await comes("github");
+  assert.equal((await browser().code(MINE)).r.status, 200);
+  assert.equal((await b.addCode(MINE)).r.status, 200);
+  const { code } = await b.addCode(MINE);
+  const fourth = await b.addCode(MINE);
+  assert.equal(fourth.r.status, 429);
+  assert.equal((await browser().code(MINE)).r.status, 429);
+  const wrong = code === "111111" ? "222222" : "111111";
+  for (let i = 0; i < 3; i++) assert.equal((await b.way({ do: "enter", email: MINE, code: wrong })).r.status, 400);
+  const spent = await b.way({ do: "enter", email: MINE, code });
+  assert.deepEqual([spent.r.status, spent.body.spent], [400, true]);
+  assert.equal((await b.ways()).ways.length, 1);
+});
+
+test("d. asking for a code says the same for an address that is free, one that is taken, and one Google gave them", async () => {
+  const coder = browser();
+  await coder.enter("taken@home.example", (await coder.code("taken@home.example", { create: true })).code!, { name: "Coder" });
+  const b = await comes("github");
+  await adds(b, "google");
+  const said = [];
+  for (const email of ["free@home.example", "taken@home.example", "gale@example.com"]) {
+    const { r, body, code, mail } = await b.addCode(email);
+    said.push(JSON.stringify([r.status, body, [...r.headers].filter(([k]) => k !== "date"), typeof code, mail?.subject]));
+  }
+  assert.equal(new Set(said).size, 1);
+  // A wrong code for the taken one says only that it is wrong.
+  assert.equal((await b.way({ do: "enter", email: "taken@home.example", code: "000000" })).body.why, "That code is not right, or it has been used. Check it, or ask for a new one.");
+});
+
+test("e. the owner removes an account the settings name, and never their own, however it is named", async () => {
+  const env = admins("Mine-gh, gale@example.com, dana.k@example.com");
+  const o: Outside = { ...outsideOf(env), owner: "Mine-gh" };
+  const b = await comes("github", browser(o));
+  assert.equal((await b.account())?.role, "owner");
+  const press = async (id: string, what = "remove") => {
+    const r = await peopleRoutes(() => made.pool as never, o).find((x) => x.method === "POST")!.handler(b.ask(PEOPLE, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ do: what, id }) }));
+    return [r.status, ((await r.json()) as { why?: string }).why ?? null] as const;
+  };
+  const me = await idOf(b);
+  assert.deepEqual([(await press(me))[0], (await rows("lines_user")).length], [409, 1]);
+  const second = browser(o);
+  await second.google(true);
+  // Told to the owner, that account is theirs to remove.
+  const { back } = await b.link("google");
+  assert.match((await back?.text()) ?? "", /its own Lines account here\. You can remove that account in Settings, People\. Then add it here\. Nothing changed\./);
+  assert.equal((await second.account())?.role, "admin");
+  const theirs = await idOf(second);
+  // What they may do is still the settings' to say.
+  assert.deepEqual([(await press(theirs, "member"))[0], await press(theirs)], [409, [200, null]]);
+  assert.equal(await second.account(), null);
+  // Then the way that had its own account may be added: item 9's way out.
+  assert.equal(await adds(b, "google"), 302);
+  // An owner the setup page named, by their Lines account, who the settings do not name.
+  for (const t of TABLES) await made.db.query(`delete from "${t}"`);
+  const first = await comes("email");
+  const signer = (await first.account())?.handle ?? "";
+  const p: Outside = outsideOf({ ...admins(""), LINES_OWNER_ACCOUNT: signer });
+  const r = await peopleRoutes(() => made.pool as never, p).find((x) => x.method === "POST")!.handler(first.ask(PEOPLE, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ do: "remove", id: await idOf(first) }) }));
+  assert.deepEqual([r.status, (await rows("lines_user")).length], [409, 1]);
+});
+
+test("f. two people who add one address at the same moment: one gets it", async () => {
+  const a = await comes("github");
+  const b = browser();
+  gitHub.says = { ...gitHub.says, login: "other", id: 99 };
+  await b.github(true);
+  await made.db.query(`update "lines_user" set "role" = 'member'`);
+  const [ca, cb] = [(await a.addCode(MINE)).code, (await b.addCode(MINE)).code];
+  const got = await Promise.all([a.way({ do: "enter", email: MINE, code: ca }), b.way({ do: "enter", email: MINE, code: cb })]);
+  assert.deepEqual(got.map((x) => x.r.status).sort(), [200, 409]);
+  assert.equal((await rows("lines_account")).filter((x) => x["providerId"] === "email").length, 1);
+  // The database itself holds it, and only for rows of this kind.
+  await assert.rejects(made.db.query(`insert into "lines_account" ("id", "accountId", "providerId", "userId", "updatedAt") select 'x', $1, 'email', "id", now() from "lines_user" limit 1`, [MINE]));
+  for (const id of ["y", "z"]) await made.db.query(`insert into "lines_account" ("id", "accountId", "providerId", "userId", "updatedAt") select $1, 'the same', 'github', "id", now() from "lines_user" limit 1`, [id]);
+});
+
+test("f. one account that adds two addresses at the same moment, each with its own right code: it gets one, and hears that it has one", async () => {
+  const b = await comes("github");
+  const [one, two] = [(await b.addCode(MINE)).code, (await b.addCode("second@home.example")).code];
+  const got = await Promise.all([b.way({ do: "enter", email: MINE, code: one }), b.way({ do: "enter", email: "second@home.example", code: two })]);
+  assert.deepEqual(got.map((x) => x.r.status).sort(), [200, 409]);
+  assert.equal(got.find((x) => x.r.status === 409)?.body.why, WAY_WORDS.hasAddress);
+  assert.equal((await rows("lines_account")).filter((x) => x["providerId"] === "email").length, 1);
+  // The database itself holds it: a second row of this kind for the same account is refused, whatever the address.
+  await assert.rejects(made.db.query(`insert into "lines_account" ("id", "accountId", "providerId", "userId", "updatedAt") values ('x', 'third@home.example', 'email', $1, now())`, [await idOf(b)]));
+});
+
+test("what adding an address stands on in Better Auth: it checks the code before it looks for an account, so only a right code is ever USER_NOT_FOUND", async () => {
+  type Api = { createVerificationOTP(a: { body: object }): Promise<string>; checkVerificationOTP(a: { body: object }): Promise<unknown> };
+  const api = (made.auth as unknown as { api: Api }).api;
+  const email = "no-account-has-this.name@home.example";
+  const says = (otp: string) => api.checkVerificationOTP({ body: { email, type: "change-email", otp } }).then(() => "let through", (e: { body?: { code?: string } }) => e.body?.code);
+  // With no code asked for, and with a wrong one, while no account has the name.
+  assert.equal(await says("123456"), "INVALID_OTP");
+  const right = await api.createVerificationOTP({ body: { email, type: "change-email" } });
+  const wrong = right === "111111" ? "222222" : "111111";
+  assert.equal(await says(wrong), "INVALID_OTP");
+  assert.equal(await says(right), "USER_NOT_FOUND");
+  // Three wrong tries use it up, so then the right one is not that either.
+  const next = await api.createVerificationOTP({ body: { email, type: "change-email" } });
+  for (let i = 0; i < 3; i++) assert.equal(await says(next === "111111" ? "222222" : "111111"), "INVALID_OTP");
+  assert.equal(await says(next), "TOO_MANY_ATTEMPTS");
+});
+
+test("g. the settings may name an address that was added, by a code or by Google: every door gives the same role, and it goes with the way", async () => {
+  for (const [way, address] of [["email", MINE], ["google", "gale@example.com"]] as const) {
+    const o = outsideOf(admins(address));
+    const b = await comes("github", browser(o));
+    const id = await idOf(b);
+    const byKey = async () => (await keyCaller(new Request(`${ADDRESS}/x`, { headers: { authorization: `Bearer lines_${"a".repeat(64)}` } }), o, { pool: () => made.pool as never, check: async () => ({ valid: true, key: { id: "k", referenceId: id } }) }))?.role;
+    const byName = async () => ((await (await commentRoutes(() => made.pool as never, o).find((x) => x.method === "GET" && x.path === COMMENTS)!.handler(b.ask(`${COMMENTS}?people`))).json()) as { people?: { id: string }[] }).people?.map((p) => p.id);
+    const doors = async () => [(await b.account())?.role, await byKey(), roleOf(o, (await personOf(made.pool as never, id))!)];
+    assert.deepEqual(await doors(), ["member", "member", "member"]);
+    assert.equal(await adds(b, way), way === "email" ? 200 : 302);
+    assert.deepEqual(await doors(), ["admin", "admin", "admin"]);
+    // With no yes of the owner's on their row, the settings alone let them in, by every door, and others may name them.
+    await made.db.query(`update "lines_user" set "role" = null`);
+    assert.deepEqual(await doors(), ["admin", "admin", "admin"]);
+    assert.deepEqual(await byName(), ["Mine-gh"]);
+    assert.equal((await b.unlink(way)).r.status, 200);
+    assert.equal((await b.account())?.role, "waiting");
+    assert.equal(await byKey(), undefined);
+    for (const t of TABLES) await made.db.query(`delete from "${t}"`);
+  }
+});
+
+test("h. a press from another site, from no page, or by one who is not let in, adds and removes nothing", async () => {
+  const b = await comes("github");
+  for (const body of [{ do: "add", way: "google" }, { do: "code", email: MINE }, { do: "enter", email: MINE, code: "123456" }, { do: "remove", way: "github" }]) {
+    assert.deepEqual([(await b.way(body, { "sec-fetch-site": "cross-site" })).r.status, (await b.way(body, {}, false)).r.status, (await browser().way(body)).r.status], [403, 403, 401]);
+    await made.db.query(`update "lines_user" set "role" = null`);
+    assert.equal((await b.way(body)).r.status, 403);
+    await made.db.query(`update "lines_user" set "role" = 'member'`);
+  }
+  assert.deepEqual([sent.length, (await rows("lines_account")).length], [0, 1]);
+});
+
+test("after Google is refused for an address that has an account, the page's promise is true: a code, then add Google, then Google", async () => {
+  const first = browser();
+  await first.enter("gale@example.com", (await first.code("gale@example.com", { create: true })).code!, { name: "Gale" });
+  await made.db.query(`update "lines_user" set "role" = 'member'`);
+  const { back } = await browser().google(true);
+  assert.equal(back.status, 409);
+  assert.match(await back.text(), /Once in, you may add this way from your own page\./);
+  const b = await signsIn("email", "gale@example.com");
+  const before = await whole(b);
+  assert.equal(await adds(b, "google"), 302);
+  assert.deepEqual(await whole(await signsIn("google")), before);
+});
+
+test("a Google account no one has, on an address that was added, makes no second account", async () => {
+  const b = await comes("github");
+  await adds(b, "email", "gale@example.com");
+  const { back } = await browser().google(true);
+  assert.equal(back.status, 409);
+  assert.equal((await rows("lines_user")).length, 1);
+});
+
+test("a person's ways are read the same from Better Auth and from the database, and only their own", async () => {
+  const b = await comes("github");
+  await adds(b, "google");
+  await adds(b, "email");
+  const id = await idOf(b);
+  const fromStore = personFrom((await rows("lines_user"))[0]!, await ((await made.auth.$context)!.internalAdapter!.findAccounts!(id) as unknown as Promise<Row[]>));
+  assert.deepEqual(waysIn(fromStore), waysIn((await personOf(made.pool as never, id))!));
+  assert.equal((await wayRoutes(() => made.pool as never, outsideOf()).find((x) => x.method === "GET")!.handler(browser().ask(WAYS))).status, 401);
+});
+
+test("the menu is told the way an account was made, which stays whatever is added to it, and no one else is told", async () => {
+  for (const [way, as, more] of [["github", "Mine-gh", "google"], ["google", "gale@example.com", "github"], ["email", "dana.k@example.com", "google"]] as const) {
+    const b = await comes(way);
+    assert.deepEqual((await b.who())["by"], { way, as });
+    await adds(b, more);
+    assert.deepEqual((await b.who())["by"], { way, as });
+    assert.equal("by" in (await browser().who()), false);
+    for (const t of TABLES) await made.db.query(`delete from "${t}"`);
+  }
 });

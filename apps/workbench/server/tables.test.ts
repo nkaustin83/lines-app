@@ -46,6 +46,10 @@ async function shapeOf(db: PGlite, table: string) {
   return { columns, indexes, links };
 }
 /** What tables.sql has beside the plugins', each on purpose. */
+/** Lines' own: an address that was added is one row, one for each address and one for each account, for rows of that kind alone, so any old rows let it be made. Phase K. */
+const MORE_INDEXES: Readonly<Record<string, readonly string[]>> = {
+  lines_account: [`CREATE UNIQUE INDEX ON public.lines_account USING btree ("accountId") WHERE ("providerId" = 'email'::text)`, `CREATE UNIQUE INDEX ON public.lines_account USING btree ("userId") WHERE ("providerId" = 'email'::text)`],
+};
 const MORE: Readonly<Record<string, readonly string[]>> = {
   // The plugin ties a key to no one, so a person taken off would leave theirs: Phase J.
   lines_api_key: [`FOREIGN KEY ("referenceId") REFERENCES lines_user(id) ON DELETE CASCADE`],
@@ -62,7 +66,7 @@ test("each has the plugins' own columns, types, not null, defaults, unique colum
   for (const table of await tablesOf(theirs)) {
     const [want, have] = [await shapeOf(theirs, table), await shapeOf(ours, table)];
     assert.deepEqual(have.columns, want.columns, `${table}: columns`);
-    assert.deepEqual(have.indexes, want.indexes, `${table}: indexes`);
+    assert.deepEqual(have.indexes, [...want.indexes, ...(MORE_INDEXES[table] ?? [])].sort(), `${table}: indexes`);
     assert.deepEqual(have.links, [...want.links, ...(MORE[table] ?? [])].sort(), `${table}: foreign keys`);
   }
 });

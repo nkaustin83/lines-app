@@ -1,6 +1,6 @@
 export { caseLabelOf, caseFileOf, casesFor, CaseFileSchema, fromTaps, type Case, type CaseFile } from "./cases.ts";
 export { ANSWERS, missedYeses, missesOf, moreCases, sideOf, type Answer, type Misses, type SideCounts } from "./forms.ts";
-export { closedIssues, gitHubIssue, issuesByNumber, IssuesError, type GitHubReader } from "./github.ts";
+export { closedIssues, gitHubIssue, issuesByNumber, IssuesError, readWords, type ClosedIssues, type GitHubReader, type HowMuchRead } from "./github.ts";
 export { gatewayAsk, MOCK_MODEL, mockAsk } from "./asking.ts";
 export { budget, FIRST_RESERVE, runPool } from "./money.ts";
 export { ANSWERS_ONLY, listModels, mayRace, trains, wayFor, type RaceModel } from "./models.ts";

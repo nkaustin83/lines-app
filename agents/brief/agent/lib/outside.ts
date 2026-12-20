@@ -298,9 +298,28 @@ async function wordsAsked(request: Request, repo: string | null): Promise<string
   return JSON.stringify({ query, variables: { owner, name } });
 }
 
+/** GitHub's own place in a list, as it gives it: base64, with what a query may not hold written as its code. */
+const CURSOR = /^(?:[A-Za-z0-9_-]|%2B|%2F|%3D){1,200}$/;
+
+/**
+ * The two questions asked for one with no GitHub, who races on a public repo that Lines' App is not on: the cases repo's closed
+ * issues, newest first, by GitHub's search, whose ten pages hold the newest thousand; and, past those, the list by GitHub's own
+ * cursor. Phase K, item 24. Search takes any words at one address, so the whole of it is built again here from the repo's name,
+ * and must be the very same: no other repo and no other word goes out by it. Neither carries a sign-in, since one who has one
+ * reads the list by its pages. So a key is never sent by these, and they show only what anyone may read.
+ */
+function asksUnsigned({ method, url, headers }: Request, repo: string | null): boolean {
+  if (repo === null || !/^[\w.-]+\/[\w.-]+$/.test(repo) || method !== "GET" || headers.has("authorization")) return false;
+  const search = `https://api.github.com/search/issues?q=${encodeURIComponent(`repo:${repo} is:issue is:closed`)}&sort=created&order=desc&per_page=100&page=`;
+  if (url.startsWith(search)) return /^(?:[1-9]|10)$/.test(url.slice(search.length));
+  const after = `https://api.github.com/repos/${repo}/issues?state=closed&per_page=100&after=`;
+  return url.startsWith(after) && CURSOR.test(url.slice(after.length));
+}
+
 /**
  * The fetch the workbench's rules and races go through. Each call carries a signed-in admin's own GitHub key, so it may
  * reach the one repo the rules are in, and read the issues of the cases repo, by GET or by wordsAsked, in production, and nothing else.
+ * One with no GitHub sends no key, and reads that repo's issues by asksUnsigned.
  * For one with no GitHub, Lines' own App asks which installation it has on that repo, and for that installation's token.
  * The setup page makes the App, finds the repos it was given, and checks Slack's bot token, by APP_CALLS alone.
  */
@@ -313,6 +332,8 @@ export function rulesFetch(place: () => RulesPlace | null, issues: () => string 
     const words = await wordsAsked(request, issues());
     // Its stop goes with it, so a question its asker has given up on does not stay open.
     if (words !== null) return send(url, { method, redirect: "error", headers: request.headers, body: words, signal: request.signal });
+    // Never on to where GitHub may send it: a repo that moved is not the one that was named.
+    if (asksUnsigned(request, issues())) return send(url, { method, redirect: "error", headers: request.headers, signal: request.signal });
     const read = `https://api.github.com/repos/${issues()}`;
     const appCall = APP_CALLS.some(([m, may]) => m === method && may.test(url));
     if (!appCall && (issues() === null || method !== "GET" || !(url === read || (url.startsWith(`${read}/issues?`) && /\/issues\?state=closed&per_page=100&page=\d+$/.test(url))))) {

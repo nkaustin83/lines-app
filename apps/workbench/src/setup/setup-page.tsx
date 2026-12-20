@@ -10,7 +10,7 @@ import { ifKeptElsewhere, installOn } from "../ruleset/elsewhere.ts";
 import { clockOf, ended } from "./claim-time.ts";
 import { type Full, isFull, postManifest, type SetupDoor, type SetupState } from "./setup-door.ts";
 
-const FIELD = "w-full rounded-sm border border-border-2 bg-bg px-2 py-1.5 text-sm text-text";
+const FIELD = "w-full rounded-sm border border-border-2 bg-bg px-2 py-[6px] text-sm text-text";
 const SECRET_WORDS =
   "Lines made its own secret, and keeps it beside your data. A database that leaks only in part is safer with one of your own: in Vercel, your project, Settings, Environment Variables, add BETTER_AUTH_SECRET, 32 or more random characters, and redeploy. Do it before you paste a key here, or after, paste the keys again: what was kept under one secret cannot be read under another.";
 
@@ -191,13 +191,15 @@ function ReposStep({ s, door, again }: { s: Full; door: SetupDoor; again: () => 
     const all = got.body.repos;
     const there = (name: string | null | undefined) => all.find((r) => r.name.toLowerCase() === (name ?? "").toLowerCase())?.name ?? null;
     setRepos(all);
-    // What was kept before, else this Lines' own, whose rules are the ones it runs. Never just the first in the list.
-    setRules(there(s.repos.rules) ?? there(own) ?? "");
+    // This Lines' own, whose rules are the ones it runs, and no other: planning's answer in Nate's order of Dec 19, item 21. Rules that are
+    // kept elsewhere already stay there. Where Vercel does not say which is its own, the owner does.
+    setRules((elsewhere ? there(s.repos.rules) : own ? there(own) : there(s.repos.rules)) ?? "");
     setBrief(there(s.repos.brief) ?? (all.length === 1 ? (all[0]?.name ?? "") : ""));
   };
   const done = Boolean(s.repos.rules);
   const own = s.repos.own ?? null;
   const isOwn = (name: string) => own !== null && name.toLowerCase() === own.toLowerCase();
+  const elsewhere = own && s.repos.rules && !isOwn(s.repos.rules) ? { kept: s.repos.rules, own } : null;
   return (
     <Step n={4} title="The repos" done={done}>
       {done ? (
@@ -205,7 +207,7 @@ function ReposStep({ s, door, again }: { s: Full; door: SetupDoor; again: () => 
           Rules are kept in <Tag>{s.repos.rules ?? ""}</Tag> and the Brief reads <Tag>{s.repos.brief ?? s.repos.rules ?? ""}</Tag>
         </Line>
       ) : null}
-      {!repos && own && s.repos.rules && !isOwn(s.repos.rules) ? <Notice kind="warning">{ifKeptElsewhere({ kept: s.repos.rules, own })}</Notice> : null}
+      {elsewhere ? <Notice kind="warning">{ifKeptElsewhere(elsewhere)}</Notice> : null}
       {!done ? (
         <>
           <Words>{installOn(own)} Then list them here, and pick. Keeping them writes config/owner.json where your rules are kept, naming you, in one commit by Lines&apos; App, as lines init does: only your yes counts there.</Words>
@@ -220,13 +222,28 @@ function ReposStep({ s, door, again }: { s: Full; door: SetupDoor; again: () => 
       ) : null}
       {repos ? (
         <form className="grid gap-2" onSubmit={(e) => (e.preventDefault(), void run({ do: "repo", rules, brief }, () => (setRepos(null), again())))}>
-          <Field label="Where your rules are kept">{(id) => <select id={id} className={FIELD} value={rules} onChange={(e) => setRules(e.target.value)}>{rules ? null : <option value="">Pick a repo</option>}{repos.map((r) => <option key={r.name} value={r.name}>{isOwn(r.name) ? `${r.name}, this Lines' own` : r.name}</option>)}</select>}</Field>
-          {own && !repos.some((r) => isOwn(r.name)) ? (
+          {elsewhere ? null : own ? (
+            rules ? (
+              <p data-rules-at="" className="m-0 flex flex-wrap items-center gap-1 text-sm">
+                Your rules are kept in <Tag>{rules}</Tag>
+                {s.repos.branch ? (
+                  <>
+                    {" "}
+                    on <Tag>{s.repos.branch}</Tag> It is this Lines&apos; own repo, and the branch that goes live.
+                  </>
+                ) : (
+                  " It is this Lines' own repo."
+                )}
+              </p>
+            ) : null
+          ) : (
+            <Field label="Where your rules are kept">{(id) => <select id={id} className={FIELD} value={rules} onChange={(e) => setRules(e.target.value)}>{rules ? null : <option value="">Pick a repo</option>}{repos.map((r) => <option key={r.name}>{r.name}</option>)}</select>}</Field>
+          )}
+          {own && !elsewhere && !rules ? (
             <Notice kind="warning">
               The App is not installed on {own}, this Lines&apos; own repo, and Lines runs only the rules kept there. {s.app?.installUrl ? <a className="underline" href={s.app.installUrl}>Install it there on GitHub</a> : "Install it there on GitHub"}, then list the repos again.
             </Notice>
           ) : null}
-          {own && rules && !isOwn(rules) ? <Notice kind="warning">{ifKeptElsewhere({ kept: rules, own })}</Notice> : null}
           <Field label="Whose issues the Brief reads">{(id) => <select id={id} className={FIELD} value={brief} onChange={(e) => setBrief(e.target.value)}>{brief ? null : <option value="">Pick a repo</option>}{repos.map((r) => <option key={r.name}>{r.name}</option>)}</select>}</Field>
           <div className="flex flex-wrap gap-2">
             <Button type="submit" tone="primary" disabled={busy || !rules || !brief}>

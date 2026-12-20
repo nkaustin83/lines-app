@@ -65,7 +65,7 @@ export function AllowPage({ get, search, go, who }: { get: typeof fetch; search:
           ) : (
             <p className="m-0 text-sm text-text-2">Allow sends access to this computer, to the agent that opened this page.</p>
           )}
-          <p className="m-0 text-sm text-text-2">Every rule it asks spends the owner's AI Gateway, and each answer says what it cost. You can disconnect it in Your account.</p>
+          <p className="m-0 text-sm text-text-2">Every rule it asks spends the owner's AI Gateway, and each answer says what it cost. You can disconnect it in Settings, Integrations.</p>
           <div className="flex flex-wrap justify-center gap-2">
             <Button tone="primary" disabled={busy} onClick={() => void answer(true)}>
               Allow

@@ -1,0 +1,136 @@
+// The shell, as the base built it, with Lines' foot under the rail and Settings' own pages on the stage: the base's bench.frame, which is
+// handed every region. Nothing in the base is changed. Each region is the base's, but for the rail, which has the foot added, and, while a
+// page is open, the stage, the top bar's words and Back.
+import { FindButton, type ModeSetting, type MountParts, railView, Shell, showSettings, Stopped, TopBar, usePhone, useRailView } from "@wxbase/shell";
+import { Button, Tag } from "@wxbase/ui";
+import { SettingsGroup } from "@wxbase/shell";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+
+import { type Here, RailFoot } from "./rail-foot.tsx";
+import { PAGE, type SettingsPage, type SettingsPages, WHERE } from "./settings-pages.ts";
+
+export type Bodies = Readonly<Partial<Record<SettingsPage, ReactNode>>>;
+const noPages = () => () => {};
+const noPage = () => null;
+
+/** The place under an open page, by its name, for the way back to it. */
+const UNDER: Record<string, string> = { brief: "Needs you", canvas: "Rules", run: "Runs", record: "the record", collection: "the list" };
+
+function Page({ at, back, body, close }: { at: SettingsPage; back: string; body: ReactNode; close: () => void }) {
+  const page = useRef<HTMLDivElement>(null);
+  // A page that opens has the focus, so a person at the keyboard, or hearing the page, is where it begins.
+  useEffect(() => page.current?.focus({ preventScroll: true }), [at]);
+  return (
+    <div ref={page} tabIndex={-1} role="region" aria-label={WHERE[at]} data-settings-page={at} className="h-full min-h-0 overflow-y-auto rounded-lg border border-border bg-surface outline-none">
+      <div className="mx-auto grid w-full max-w-[60rem] grid-cols-[minmax(0,1fr)] content-start gap-4 p-4">
+        <div className="flex">
+          <Button onClick={close}>{back}</Button>
+        </div>
+        {body}
+      </div>
+    </div>
+  );
+}
+
+/** Settings' two rows, under the person's own picks. */
+export function SettingsRows({ pages, waiting }: { pages: SettingsPages; waiting?: Here["waiting"] }) {
+  const at = useSyncExternalStore(pages.listen, pages.now);
+  const n = useSyncExternalStore(waiting?.listen ?? noPages, waiting?.now ?? (() => 0));
+  return (
+    <SettingsGroup title="This Lines">
+      <div className="grid gap-px">
+        {pages.offered.map((p) => (
+          <button
+            key={p}
+            type="button"
+            data-rail-go=""
+            data-settings-row={p}
+            aria-current={at === p ? "page" : undefined}
+            // On its way down, in the same breath as the shell hears it. On a phone the shell shuts its rail at a press on such a row,
+            // Settings folds away with the rail, and a press heard on its way up would find this row gone.
+            onClickCapture={() => pages.open(p)}
+            className={`wx-btn flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-sm text-rail-text hover:bg-rail-border ${at === p ? "bg-rail-border" : ""}`}
+          >
+            <span className="min-w-0 flex-1 truncate">{PAGE[p]}</span>
+            {p === "people" && n ? <Tag tone="caution">{`${n} waiting`}</Tag> : null}
+            <span aria-hidden="true" className="text-rail-text-2">
+              ›
+            </span>
+          </button>
+        ))}
+      </div>
+    </SettingsGroup>
+  );
+}
+
+export function LinesFrame({ parts, here, pages, bodies, mode, onMode }: { parts: MountParts; here: Here; pages: SettingsPages | null; bodies: Bodies; mode: ModeSetting; onMode: (mode: ModeSetting) => void }) {
+  const { regions } = parts;
+  const at = useSyncExternalStore(pages?.listen ?? noPages, pages?.now ?? noPage);
+  const phone = usePhone();
+  const view = useRailView();
+  // A place that was gone to, from the rail, Find, a tab or a link, closes the page. Before the paint, so the page never covers it.
+  useLayoutEffect(() => pages?.moved());
+  useEffect(() => {
+    if (!pages) return undefined;
+    addEventListener("popstate", pages.read);
+    return () => removeEventListener("popstate", pages.read);
+  }, [pages]);
+  // On a wide screen the rail shows Settings beside its page, as a list beside what it opens, and leaving either leaves both. A phone's
+  // rail goes as the page comes, and starts on its list each time, as the base has it.
+  const was = useRef({ at: null as SettingsPage | null, view });
+  useEffect(() => {
+    const before = was.current;
+    was.current = { at, view };
+    if (phone) return;
+    if (at && !before.at) showSettings();
+    else if (!at && before.at) railView.set("rail");
+    else if (at && before.view === "settings" && view === "rail") pages?.close();
+  }, [at, view, phone, pages]);
+  const shown = at && bodies[at] ? at : null;
+  const close = () => pages?.close();
+  // The place under the page is still the base's, so going to that very place, by its row, its tab or Find, is no move to the base. Here
+  // it is: the page closes. A press that did move has closed it already, by moved().
+  const goesNowhere = (el: Element | null) => {
+    if (!shown || !el) return;
+    if (el.closest('[data-tab][aria-current="page"], [data-rail-go][aria-current="page"]:not([data-settings-row])')) return close();
+    const found = el.closest('[data-find-row="go"]');
+    if (found && !found.id.endsWith("place:settings")) setTimeout(() => pages?.now() === shown && close());
+  };
+  const pressed = (e: React.MouseEvent) => goesNowhere(e.target instanceof Element ? e.target : null);
+  // In Find the box keeps the focus, and Enter takes the row that is lit.
+  const keyed = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter" && e.target instanceof Element && e.target.closest("[data-find-box]")) goesNowhere(document.querySelector('[data-find-row][aria-selected="true"]'));
+  };
+  const back = `Back to ${UNDER[regions.layout] ?? "Lines"}`;
+  return (
+    <div data-lines-frame="" onClickCapture={pressed} onKeyDownCapture={keyed} className="contents">
+      <Shell
+        {...regions}
+        rail={
+          <>
+            {regions.rail}
+            <RailFoot here={here} pages={pages} mode={mode} onMode={onMode} />
+          </>
+        }
+        {...(shown
+          ? {
+              top: (
+                <TopBar crumb={["Lines", "Settings", PAGE[shown]]}>
+                  <FindButton />
+                </TopBar>
+              ),
+              stage: (
+                <Stopped key={`settings-${shown}`} region="stage" back={{ label: back, go: close }}>
+                  <Page at={shown} back={back} body={bodies[shown]} close={close} />
+                </Stopped>
+              ),
+              chatAt: null,
+              filter: null,
+              steps: { canBack: true, canForward: false, onBack: close, onForward: () => {} },
+              ...(regions.trade ? { trade: { ...regions.trade, traded: false } } : {}),
+            }
+          : {})}
+      />
+    </div>
+  );
+}

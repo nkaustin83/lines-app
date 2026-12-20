@@ -107,7 +107,7 @@ test("an admin signs in, and is known by the next request, by their own login, w
   assert.deepEqual([r.status, r.headers.get("location")], [302, "/admin.html?layout=canvas"]);
   assert.deepEqual(await b.who(), { handle: "Ana", id: "42", name: "Ana", github: "Ana", role: "admin" });
   assert.equal(await b.token(), TOKEN);
-  assert.deepEqual(await (await who(b.ask(ROUTES.who), b.outside)).json(), { setUp: true, ways: { github: true, google: false, email: false }, handle: "Ana", name: "Ana", github: "Ana", role: "admin", running: null });
+  assert.deepEqual(await (await who(b.ask(ROUTES.who), b.outside)).json(), { setUp: true, ways: { github: true, google: false, email: false }, handle: "Ana", name: "Ana", github: "Ana", role: "admin", by: { way: "github", as: "Ana" }, running: null });
   const { running } = (await (await who(b.ask(ROUTES.who), { ...b.outside, env: { ...ENV, VERCEL_GIT_COMMIT_SHA: "abc" } })).json()) as { running: string };
   assert.equal(running, "abc");
   assert.deepEqual(await counts(), { lines_user: 1, lines_account: 1, lines_session: 1 });
@@ -540,7 +540,7 @@ test("Create an account keeps a login and a name, marked waiting, and lets no on
   const r = await b.create();
   assert.deepEqual([r.status, r.headers.get("location")], [302, "/admin.html?layout=canvas"]);
   assert.deepEqual([await b.who(), await b.account()], [null, { handle: "Mallory", id: "99", name: "Mallory M", github: "Mallory", role: "waiting" }]);
-  assert.deepEqual(await (await who(b.ask("/"), b.outside)).json(), { setUp: true, ways: { github: true, google: false, email: false }, handle: "Mallory", name: "Mallory M", github: "Mallory", role: "waiting" });
+  assert.deepEqual(await (await who(b.ask("/"), b.outside)).json(), { setUp: true, ways: { github: true, google: false, email: false }, handle: "Mallory", name: "Mallory M", github: "Mallory", role: "waiting", by: { way: "github", as: "Mallory" } });
   for (const guard of [member, admin, owner]) {
     const got = await guard(() => assert.fail("let in"), b.outside)(b.ask("/x"));
     assert.deepEqual([got.status, await got.json()], [403, { why: "Your account waits for the owner's yes." }]);

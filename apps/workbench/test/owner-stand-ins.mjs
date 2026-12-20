@@ -14,6 +14,9 @@ const { withPulls } = await import(new URL("./stand-in-pulls.ts", import.meta.ur
 const how = JSON.parse(process.env.OWNER_STAND_IN ?? "{}");
 const note = (file, value) => appendFileSync(join(how.dir, file), `${JSON.stringify(value)}\n`);
 const json = (body, status = 200) => Response.json(body, { status });
+/** Who is at GitHub, or at Google, now: the proof may change them between two sign-ins, for the ways in of Phase K. */
+const now = (which, none) => (existsSync(join(how.dir, `${which}.json`)) ? JSON.parse(readFileSync(join(how.dir, `${which}.json`), "utf8")) : none);
+const person = () => now("at-github", how.person);
 // Made up, and not in a token's shape.
 const INSTALLATION = ["ghs", "madeUp"].join("_");
 const PERSON = "made-up-person-token";
@@ -62,6 +65,13 @@ globalThis.fetch = async (input, init) => {
     note("mail.jsonl", { to: [body.to].flat(), text: String(body.text ?? body.html ?? "") });
     return json({ id: "made-up" });
   }
+  if (url.origin === "https://oauth2.googleapis.com" && path === "/token") {
+    const at = Math.floor(Date.now() / 1000);
+    const part = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+    // Better Auth reads this from Google itself over TLS, and so checks no signature.
+    const says = { iss: "https://accounts.google.com", aud: process.env.LINES_GOOGLE_CLIENT_ID, iat: at, exp: at + 3600, email_verified: true, ...now("at-google", {}) };
+    return json({ access_token: "made-up-google-token", expires_in: 3599, token_type: "Bearer", scope: "openid email profile", id_token: `${part({ alg: "RS256", kid: "made-up" })}.${part(says)}.made-up` });
+  }
   if (url.origin === "https://slack.com") {
     const method = path.replace(/^\/api\//, "");
     const raw = await request.text();
@@ -75,13 +85,13 @@ globalThis.fetch = async (input, init) => {
   }
   if (url.origin === "https://github.com") {
     note("github.jsonl", `${request.method} ${url.origin}${path}`);
-    if (path === "/login/oauth/access_token" && how.person) return json({ access_token: PERSON, token_type: "bearer", scope: "read:user,user:email" });
+    if (path === "/login/oauth/access_token" && person()) return json({ access_token: PERSON, token_type: "bearer", scope: "read:user,user:email" });
     return json({ message: "Not Found" }, 404);
   }
   if (url.origin === "https://api.github.com") {
     note("github.jsonl", `${request.method} ${path}`);
-    if (path === "/user" && how.person) return json({ login: how.person.login, id: how.person.id, name: how.person.login, email: null, avatar_url: "" });
-    if (path === "/user/emails" && how.person) return json([{ email: `${how.person.login}@example.com`, primary: true, verified: true }]);
+    if (path === "/user" && person()) return json({ login: person().login, id: person().id, name: person().login, email: null, avatar_url: "" });
+    if (path === "/user/emails" && person()) return json([{ email: `${person().login}@example.com`, primary: true, verified: true }]);
     if (path === "/app-manifests/good/conversions") return json({ slug: "lines-made-up", html_url: "https://github.com/apps/lines-made-up", client_id: "Iv23madeUp", client_secret: "made-up-app-secret", pem: KEY }, 201);
     if (path === "/app/installations") return json([{ id: 11 }]);
     if (path === "/app/installations/11/access_tokens") return json({ token: INSTALLATION, expires_at: new Date(Date.now() + 3600_000).toISOString() }, 201);

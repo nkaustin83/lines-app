@@ -3,7 +3,7 @@
 // floats, the rail, Find, and an error boundary around each region. Lines gives it its app, its owner, its seam, its places,
 // and Rules.
 import { findIn, type Person, prepare } from "@wxbase/contracts";
-import { AppMount, type KeyStore, type MountPlace, plantFromUrl, ShellPage } from "@wxbase/shell";
+import { AppMount, appStore, defaultSettings, type KeyStore, modeShown, type MountParts, type MountPlace, plantFromUrl, type Settings, settingsStore, ShellPage, useSystemDark } from "@wxbase/shell";
 import { type ComponentProps, StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 
@@ -16,6 +16,9 @@ import { linesSeam } from "./seam/lines-seam.ts";
 import type { Shell } from "./seam/lines-seam.ts";
 import type { RunBook } from "./seam/runs.ts";
 import type { TalkDoor } from "./hosted/talk-door.ts";
+import { type Bodies, LinesFrame, SettingsRows } from "./shell/frame.tsx";
+import type { Here } from "./shell/rail-foot.tsx";
+import type { SettingsPages } from "./shell/settings-pages.ts";
 import type { Looking } from "./who.ts";
 
 /** Lines' look, in the system's light or dark, on a page with no workbench to pick it. */
@@ -61,7 +64,36 @@ export const placesWith = (going: readonly { id: string; title: string | { text:
 /** Who a comment may name, read when it comes and again each time the page is looked at, so a slow first answer is never final. */
 type PeopleSource = () => Promise<readonly Person[]>;
 
-function Mounted({ runs, people: peopleOf, ...props }: Omit<ComponentProps<typeof AppMount>, "places" | "people"> & { runs?: RunBook | undefined; people?: PeopleSource | undefined }) {
+/** What the rail's foot and Settings show: who is here, and Settings' own pages, where there are any. */
+export type ForShell = { here: Here; pages?: SettingsPages | undefined; bodies?: Bodies | undefined };
+
+/**
+ * The person's settings, kept by this page in place of the mount, through the mount's own `settings`, so the menu at the rail's foot and the
+ * base's Settings read and write the same ones. Kept where the mount kept them, under the same key, so no one's picks are lost. The page
+ * that keeps them puts them on the page itself, as the mount does.
+ */
+const IDS = looks.map((l) => l.id);
+const FIRST: Settings = { ...defaultSettings, ...defaults };
+function useOwnSettings(store: KeyStore, user: string) {
+  const [kept] = useState(() => settingsStore(appStore(store, "lines"), IDS, FIRST));
+  const [value, setValue] = useState(() => kept.read(user));
+  const dark = useSystemDark();
+  useEffect(() => {
+    const html = document.documentElement;
+    html.dataset["look"] = value.look;
+    html.dataset["mode"] = modeShown(value.mode, dark);
+    html.dataset["spacing"] = value.spacing;
+  }, [value, dark]);
+  const onChange = (next: Partial<Settings>) => {
+    const all = { ...value, ...next };
+    kept.write(user, all);
+    setValue(all);
+  };
+  return { value, onChange };
+}
+
+function Mounted({ runs, people: peopleOf, shell, ...props }: Omit<ComponentProps<typeof AppMount>, "places" | "people" | "settings" | "bench"> & { runs?: RunBook | undefined; people?: PeopleSource | undefined; shell: ForShell }) {
+  const settings = useOwnSettings(props.store ?? localStorage, props.me.id);
   const [going, setGoing] = useState(() => runs?.going() ?? []);
   const [people, setPeople] = useState<readonly Person[] | undefined>(undefined);
   useEffect(() => {
@@ -81,13 +113,18 @@ function Mounted({ runs, people: peopleOf, ...props }: Omit<ComponentProps<typeo
     void runs.refresh();
     return stop;
   }, [runs]);
-  return <AppMount {...props} {...(people ? { people } : {})} places={runs ? placesWith(going) : places} />;
+  const { here, pages, bodies = {} } = shell;
+  const bench = {
+    frame: (parts: MountParts) => <LinesFrame parts={parts} here={here} pages={pages ?? null} bodies={bodies} mode={settings.value.mode} onMode={(mode) => settings.onChange({ mode })} />,
+    ...(pages ? { settings: () => <SettingsRows pages={pages} waiting={here.waiting} /> } : {}),
+  };
+  return <AppMount {...props} {...(people ? { people } : {})} settings={settings} bench={bench} places={runs ? placesWith(going) : places} />;
 }
 
 type Chat = ComponentProps<typeof AppMount>["chat"];
 /** `chat` is the dock's chat: false where no agent answers, or its own words. Door 17, opened at 0.6.6. */
 /** `store`: where the base keeps what a person keeps, when it is not this browser alone: shell Part 5, on the signed-in page. */
-export function mountWorkbench({ door, seam, plug, me, chat, runs, store, people }: { door: RulesDoor; seam: ReturnType<typeof seamOver>; plug: ComponentProps<typeof AppMount>["plug"]; me: Looking; chat?: Chat; runs?: RunBook; store?: KeyStore; /** Who a comment may name: People's, shell Part 6, read after the page is up, never waited on. */ people?: PeopleSource }): void {
+export function mountWorkbench({ door, seam, plug, me, chat, runs, store, people, shell }: { door: RulesDoor; seam: ReturnType<typeof seamOver>; plug: ComponentProps<typeof AppMount>["plug"]; me: Looking; chat?: Chat; runs?: RunBook; store?: KeyStore; /** Who a comment may name: People's, shell Part 6, read after the page is up, never waited on. */ people?: PeopleSource; /** Who is here, for the rail's foot, and Settings' own pages. */ shell: ForShell }): void {
   // What another window or program changed is read when this page is looked at again.
   addEventListener("focus", () => void door.refresh());
   addEventListener("storage", () => door.draftsElsewhere());
@@ -102,7 +139,7 @@ export function mountWorkbench({ door, seam, plug, me, chat, runs, store, people
   createRoot(root).render(
     <StrictMode>
       <ShellPage>
-        <Mounted app={{ id: "lines", name: "Lines", scope: project ? `${project}'s issues` : "Decision rules", mark: { image: MARK } }} me={me} seam={seam} plug={plug} agent="eve" chat={chat} surfaces={surfaces} looks={looks} defaults={defaults} plant={plant} runs={runs} {...(store ? { store } : {})} {...(people ? { people } : {})} />
+        <Mounted app={{ id: "lines", name: "Lines", scope: project ? `${project}'s issues` : "Decision rules", mark: { image: MARK } }} me={me} seam={seam} plug={plug} agent="eve" chat={chat} surfaces={surfaces} looks={looks} defaults={defaults} plant={plant} runs={runs} shell={shell} {...(store ? { store } : {})} {...(people ? { people } : {})} />
       </ShellPage>
     </StrictMode>,
   );

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { expect, type Page, test } from "@playwright/test";
+import { signOut } from "./settings-at.ts";
 
 test.describe.configure({ mode: "serial" });
 let dir = "";
@@ -40,7 +41,7 @@ const open = async (page: Page) => {
 /** Signed in, with the made rule converted. */
 const converted = async (page: Page) => {
   const seen = await open(page);
-  await button(page, "Sign in").click();
+  await page.locator("[data-ruleset]").getByRole("button", { name: "Sign in", exact: true }).click();
   await button(page, "Sign in with GitHub").click();
   await button(page, /, the owner$/).click();
   await expect(page.locator("[data-rules-bar]")).toBeVisible();
@@ -53,7 +54,7 @@ test("the whole walk: refused, signed in, converted, raced, signed, the commit, 
   test.setTimeout(90_000);
   const seen = await open(page);
   await expect(step(page)).toHaveText("Step 1 of 7");
-  await button(page, "Sign in").click();
+  await page.locator("[data-ruleset]").getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByText("Sign in, or create an account to ask to join.")).toBeVisible();
   await expect(step(page)).toHaveText("Step 2 of 7");
   await button(page, "Sign in with GitHub").click();
@@ -134,7 +135,7 @@ test("a race found before is there the next time, and nothing about a race shows
   await row.getByRole("button", { name: "Race", exact: true }).click();
   await expect(row.locator("[data-raced]")).toHaveCount(1);
   await expect(row).toContainText("It never files by itself.");
-  await button(page, "Sign out").click();
+  await signOut(page);
   await expect(page.locator("[data-rules-folder]")).toContainText("Only this Lines' admins can change one.");
   await expect(page.getByRole("button", { name: "Race", exact: true })).toHaveCount(0);
 });

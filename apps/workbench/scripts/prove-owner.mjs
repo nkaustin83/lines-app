@@ -207,6 +207,9 @@ for (const kind of KINDS) {
         // it as the rules repo until the repo step keeps one.
         VERCEL_GIT_REPO_OWNER: COPY_OWN(kind).split("/")[0], VERCEL_GIT_REPO_SLUG: COPY_OWN(kind).split("/")[1], VERCEL_GIT_COMMIT_REF: "main",
         ...(via ? { LINES_RULES_VIA: via } : {}), DATABASE_URL: postgres.url, BETTER_AUTH_URL: base, LINES_SETUP_CODE: CODE, RESEND_API_KEY: "re_madeUpKey123", LINES_EMAIL_FROM: "Lines <sign-in@lines.example>", AI_GATEWAY_API_KEY: "made-up",
+        LINES_GOOGLE_CLIENT_ID: "made.apps.googleusercontent.com", LINES_GOOGLE_CLIENT_SECRET: "made-up-google-secret",
+        // A copy that kept its rules elsewhere before the setup page stopped offering it, as its owner set it on Vercel: Phase K, item 21.
+        ...(kind === "elsewhere" ? { LINES_RULES_REPO: RULES_REPO, LINES_RULES_BRANCH: "main" } : {}),
       },
     });
     for (const end = Date.now() + 60_000; ; await wait(250)) {
@@ -234,7 +237,7 @@ for (const kind of KINDS) {
       // Where the app sends the browser to GitHub's own sign-in, which says yes at once. A browser follows a redirect where no
       // route in it can stop it, so it is turned here, as hosted.spec.ts turns it, and nothing ever reaches GitHub.
       const to = typeof got.headers.location === "string" ? URL.parse(got.headers.location) : null;
-      if (to?.origin === "https://github.com" && to.pathname === "/login/oauth/authorize") {
+      if ((to?.origin === "https://github.com" && to.pathname === "/login/oauth/authorize") || (to?.origin === "https://accounts.google.com" && to.pathname === "/o/oauth2/v2/auth")) {
         got.headers.location = `${to.searchParams.get("redirect_uri")}?code=good&state=${encodeURIComponent(to.searchParams.get("state") ?? "")}`;
       }
       res.writeHead(got.statusCode ?? 502, got.headers);
@@ -257,7 +260,7 @@ for (const kind of KINDS) {
       const host = URL.parse(r.url())?.hostname ?? "";
       if (/^https?:/.test(r.url()) && !["localhost", "127.0.0.1", "[::1]"].includes(host) && !turned.has(r)) left.push(`${r.method()} ${r.url().split("?")[0]}`);
     });
-    await context.route(/^https:\/\/(github\.com|api\.slack\.com|slack\.com)\//, async (route) => {
+    await context.route(/^https:\/\/(github\.com|accounts\.google\.com|api\.slack\.com|slack\.com)\//, async (route) => {
       const r = route.request();
       const url = new URL(r.url());
       if (url.pathname === "/settings/apps/new" && r.method() === "POST") {
@@ -265,7 +268,7 @@ for (const kind of KINDS) {
         turned.add(r);
         return route.fulfill({ status: 302, headers: { location: `${manifest.redirect_url}?code=good&state=${url.searchParams.get("state")}` } });
       }
-      if (url.pathname === "/login/oauth/authorize") return turned.add(r), route.fulfill({ status: 302, headers: { location: `${url.searchParams.get("redirect_uri")}?code=good&state=${url.searchParams.get("state")}` } });
+      if (url.pathname === "/login/oauth/authorize" || url.pathname === "/o/oauth2/v2/auth") return turned.add(r), route.fulfill({ status: 302, headers: { location: `${url.searchParams.get("redirect_uri")}?code=good&state=${url.searchParams.get("state")}` } });
       return route.abort();
     });
     const page = await context.newPage();
@@ -282,6 +285,16 @@ for (const kind of KINDS) {
   const button = (page, name) => page.getByRole("button", { name, exact: true });
   const codeFor = (email) => /\b(\d{6})\b/.exec([...lines(join(dir, "mail.jsonl"))].reverse().find((m) => m.to.some((t) => String(t).includes(email)))?.text ?? "")?.[1] ?? "";
   const row = (page, id) => page.locator(`[data-rule-row="${id}"]`);
+  /** Settings, Integrations or People, as a person goes: the name at the rail's foot, the gear, the row. */
+  const inSettings = async (page, which) => {
+    const at = page.locator(`[data-settings-row="${which}"]`);
+    if (!(await at.isVisible())) {
+      await page.locator("[data-rail-who]").click();
+      await page.locator("[data-rail-menu]").getByRole("button", { name: "Settings", exact: true }).click();
+    }
+    await at.click();
+    await page.locator(`[data-settings-page="${which}"]`).waitFor();
+  };
   /** New rule, as a person starts one: its type, then where it runs, then the form. */
   const newRule = async (page, type, where) => {
     await button(page, "New rule").click();
@@ -309,6 +322,8 @@ for (const kind of KINDS) {
     await panel.getByRole("checkbox", { name: new RegExp(MODEL.replace("/", "\\/")) }).check();
     await panel.getByRole("button", { name: "See the cost" }).click();
     await panel.locator("[data-race-cost]").waitFor();
+    // How much was read is said beside the cost, in the words the Brief's channel hands in: no type holds that it does.
+    await panel.locator("[data-race-read]").getByText(/^Read (all|the newest) [\d,]+/).waitFor();
     // A race waits for any rule's change, and here no deploy comes between one signing and the next race: it opens by itself when its three
     // minutes are up, and that clock is moved on.
     if (await panel.locator("[data-race-waits]").count()) {
@@ -386,11 +401,16 @@ for (const kind of KINDS) {
     });
     // 4. The repos, and owner.json in the repo.
     await step("The repo step writes config/owner.json naming them, in one commit by the App", async () => {
-      await button(page, "List the App's repos").click();
-      await page.getByLabel("Where your rules are kept").selectOption(RULES_REPO);
+      const four = page.locator('[data-step="4"]');
+      // No other repo is offered for the rules: this Lines' own, or, on a copy that keeps them elsewhere already, where they are.
+      await button(page, kind === "elsewhere" ? "Pick again" : "List the App's repos").click();
+      if (kind === "elsewhere") await four.getByText(`Rules kept in ${RULES_REPO} can be written, raced and signed, but this Lines runs only the rules in its own repo`).waitFor();
+      else await four.locator("[data-rules-at]").getByText("It is this Lines' own repo, and the branch that goes live.").waitFor();
+      if (await page.getByLabel("Where your rules are kept").count()) throw new Error("another repo was offered for the rules");
       await page.getByLabel("Whose issues the Brief reads").selectOption(ISSUES_REPO);
       await page.locator('[data-step="4"]').getByRole("button", { name: "Keep these" }).click();
       await page.locator('[data-step="4"][data-done]').waitFor();
+      await button(page, "Pick again").waitFor();
       const written = JSON.parse(repo()["config/owner.json"]);
       owner = written.github ?? written.lines ?? "";
       const right = byEmail ? written.github === null && /^lines:[A-Za-z0-9]+ C12 Owner$/.test(written.lines ?? "") : written.github === GITHUB_OWNER.login;
@@ -451,10 +471,13 @@ for (const kind of KINDS) {
       await button(theirs, "Create my account").click();
       await theirs.getByRole("heading", { name: "Your account is made" }).waitFor();
       await page.reload();
-      await page.getByRole("button", { name: "People 1 waiting" }).click();
+      await page.getByRole("button", { name: /1 person waits for your yes/ }).waitFor();
+      await inSettings(page, "people");
       const people = page.locator("[data-people]");
       await people.getByRole("button", { name: "Member: Made-up Member" }).click();
       await people.getByRole("status").filter({ hasText: "is a member" }).waitFor();
+      // Back to the list: a page of Settings stays open, through a reload too, until the person leaves it.
+      await button(page, "Back to Rules").click();
       const [them] = (await postgres.db.query(`select "role" from "lines_user" where "name" = 'Made-up Member'`)).rows;
       return [them?.role === "member", them?.role];
     });
@@ -635,9 +658,9 @@ for (const kind of KINDS) {
         const ask = (body.result?.tools ?? []).find((t) => t.name === "ask")?.description ?? "";
         return [(off?.paths ?? []).includes(BRIEF_LIST) && status === 200 && !ask.includes(RULE), `${status}; the Off changed ${(off?.paths ?? []).join(", ")}; ask ${ask.includes(RULE) ? "still lists" : "no longer lists"} ${RULE}`];
       });
-      await step("Disconnect, in Your account, ends the agent: its next call is refused, and so is its refresh", async () => {
+      await step("Disconnect, in Integrations, ends the agent: its next call is refused, and so is its refresh", async () => {
         await page.goto(`${base}/admin.html?layout=canvas`);
-        await button(page, "Your account").click();
+        await inSettings(page, "integrations");
         const panel = page.locator("[data-applications]");
         await panel.getByRole("button", { name: /^Disconnect / }).click();
         await panel.getByRole("button", { name: "Disconnect it" }).click();
@@ -717,6 +740,122 @@ for (const kind of KINDS) {
         pulled = true;
         return [words.startsWith("Its signed lines wait in a pull request") && !before && signed.map((l) => l.answer).join() === "yes,no" && signed.every((l) => l.signedBy === owner), words];
       });
+    }
+    // 9c. One account, more ways in: Nate's order of Dec 19, Phase K, item 18. Each pair on the built app: add it, sign out, sign in the new
+    // way, and it is the same account, role, signer and pins. Then remove it, and the next sign-in that way finds no account.
+    /** Who a browser is, as the app says it and as the database holds it. */
+    const whole = async (p) => {
+      const me = await p.evaluate(async () => (await fetch("/eve/v1/lines/who")).json());
+      const kept = await p.evaluate(async () => (await (await fetch("/eve/v1/lines/kept")).json()).kept?.pins ?? null);
+      return JSON.stringify({ signer: me.handle, role: me.role, name: me.name, pins: kept });
+    };
+    const MINE = "mine@home.example";
+    const NAMES = { github: "GitHub", google: "Google", email: "Email" };
+    const inside = (p) => p.locator("[data-ruleset]").waitFor({ timeout: 30_000 });
+    /** A new browser that signs in by a way, with no Create. */
+    const signsIn = async (way) => {
+      const p = await person();
+      await p.goto(`${base}/admin.html`);
+      if (way !== "email") await button(p, `Sign in with ${NAMES[way]}`).click();
+      else {
+        await p.getByLabel("Email").fill(MINE);
+        await button(p, "Email me a code").click();
+        await p.getByLabel("The code").waitFor();
+        await mailed(MINE);
+        await p.getByLabel("The code").fill(codeFor(MINE));
+        await button(p, "Sign in").click();
+      }
+      return p;
+    };
+    let mails = 0;
+    /** The next email to this address: it is written after the app has answered. */
+    const mailed = async (to) => {
+      const count = () => lines(join(dir, "mail.jsonl")).filter((m) => m.to.includes(to)).length;
+      for (const end = Date.now() + 15_000; count() <= mails; await wait(100)) if (Date.now() > end) throw new Error(`no email to ${to}`);
+      mails = count();
+    };
+    const pair = async (p, first, way) => {
+      await step(`Came by ${first}, and adds ${NAMES[way]}: signed out and in again by it, it is the same account, role, signer and pins`, async () => {
+        await p.goto(`${base}/admin.html?layout=canvas`);
+        await inside(p);
+        const before = await whole(p);
+        await inSettings(p, "integrations");
+        const at = p.locator(`[data-way="${way}"]`);
+        await at.getByRole("button", { name: way === "email" ? "Add an email address" : `Add ${NAMES[way]}`, exact: true }).click();
+        if (way === "email") {
+          await at.getByLabel("Your email address").fill(MINE);
+          await at.getByRole("button", { name: "Email me a code", exact: true }).click();
+          await at.getByLabel("The code").waitFor();
+          await mailed(MINE);
+          await at.getByLabel("The code").fill(codeFor(MINE));
+          await at.getByRole("button", { name: "Add it", exact: true }).click();
+        }
+        await p.getByRole("status").filter({ hasText: "is added. From now on it opens this account." }).waitFor();
+        const after = await whole(p);
+        const q = await signsIn(way);
+        await inside(q);
+        const there = await whole(q);
+        const users = (await postgres.db.query(`select count(*)::int as n from "lines_user"`)).rows[0].n;
+        await q.context().close();
+        return [before === after && before === there && JSON.parse(before).pins !== null && users === people, `${there}; ${users} accounts${before === there ? "" : `; before: ${before}`}`];
+      });
+      await step(`And removed, ${NAMES[way]} finds no account, and what was signed in by it is signed out`, async () => {
+        // One address has 3 codes in 10 minutes, whichever page asked, and this walk asks for more.
+        await waits();
+        const q = await signsIn(way);
+        await inside(q);
+        const at = p.locator(`[data-way="${way}"]`);
+        await at.getByRole("button", { name: `Remove ${NAMES[way]}`, exact: true }).click();
+        await at.getByText("Your keys and applications stay.").waitFor();
+        await at.getByRole("button", { name: "Remove it", exact: true }).click();
+        await p.getByRole("status").filter({ hasText: "is removed. Everywhere else you were signed in is signed out." }).waitFor();
+        const out = await q.evaluate(async () => (await (await fetch("/eve/v1/lines/who")).json()).handle);
+        const r = await signsIn(way);
+        if (way === "email") await r.getByRole("alert").filter({ hasText: "You have no account here yet." }).waitFor();
+        else await r.getByRole("heading", { name: "Ask the owner" }).waitFor();
+        const stays = JSON.parse(await whole(p)).role;
+        for (const x of [q, r]) await x.context().close();
+        return [out === null && stays !== null, `the other browser: ${out ?? "signed out"}; this one: ${stays}`];
+      });
+    };
+    let people = (await postgres.db.query(`select count(*)::int as n from "lines_user"`)).rows[0].n;
+    const pin = (id) => postgres.db.query(`insert into "lines_kept" ("userId", "what", "value") values ($1, 'pins', $2) on conflict ("userId", "what") do update set "value" = excluded."value"`, [id, JSON.stringify([{ app: "lines", type: "rule", id: RULE, label: RULE }])]);
+    /** A sign-in's counts, as if their minutes had passed: this walk signs in more often than a person does. */
+    const waits = async () => {
+      await postgres.db.query(`update "lines_codes" set "at" = "at" - interval '11 minutes'`);
+      await postgres.db.query(`delete from "lines_rate_limit"`);
+    };
+    if (kind !== "elsewhere") {
+      writeFileSync(join(dir, "at-google.json"), JSON.stringify({ sub: "g-owner", email: "owner@at-google.example", name: "Another Name At Google" }));
+      if (byEmail) writeFileSync(join(dir, "at-github.json"), JSON.stringify({ login: "owner-gh", id: 5150 }));
+      await pin((await postgres.db.query(`select "id" from "lines_user" order by "createdAt" limit 1`)).rows[0].id);
+      for (const way of byEmail ? ["google", "github"] : ["google", "email"]) {
+        await waits();
+        await pair(page, byEmail ? "a code" : "GitHub", way);
+      }
+    }
+    if (kind === "github") {
+      await waits();
+      writeFileSync(join(dir, "at-google.json"), JSON.stringify({ sub: "g-gale", email: "gale@at-google.example", name: "Gale G" }));
+      writeFileSync(join(dir, "at-github.json"), JSON.stringify({ login: "gale-gh", id: 6160 }));
+      const gale = await person();
+      await step("Another person creates an account with Google, and the owner lets them in", async () => {
+        await gale.goto(`${base}/admin.html?create`);
+        await button(gale, "Create with Google").click();
+        await gale.getByRole("heading", { name: "Your account is made" }).waitFor();
+        const [g] = (await postgres.db.query(`select "id" from "lines_user" where "email" = 'gale@at-google.example'`)).rows;
+        await page.goto(`${base}/admin.html?layout=canvas`);
+        await inside(page);
+        await inSettings(page, "people");
+        await button(page, "Member: Gale G").click();
+        await page.locator(`[data-person="${g.id}"] [data-their-ways]`).waitFor();
+        const said = await page.locator(`[data-person="${g.id}"] [data-their-ways]`).textContent();
+        await pin(g.id);
+        people += 1;
+        return [/^Google, \w+ \d+\.$/.test(said ?? ""), said ?? ""];
+      });
+      await pair(gale, "Google", "github");
+      await gale.context().close();
     }
     // 10. The rules repo, held to Lines' own rules for a yes.
     await step("The rules repo holds: every yes is the owner's, given here, each its own commit of rule files alone, with no agent's name and no email", async () => {

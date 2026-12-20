@@ -155,7 +155,7 @@ const STEPS = [
     jar.clear();
     signsIn.says = { ...signsIn.says, login: "someone-else", id: 8, name: "Someone Else", email: "someone@example.com" };
     await signIn("?create");
-    assert.deepEqual(await whoSays(), { setUp: true, handle: "someone-else", name: "Someone Else", github: "someone-else", role: "waiting" });
+    assert.deepEqual(await whoSays(), { setUp: true, handle: "someone-else", name: "Someone Else", github: "someone-else", role: "waiting", by: { way: "github", as: "someone-else" } });
     for (const path of [RULES, PEOPLE]) assert.equal((await ask(path)).status, 403, path);
     const [, row] = await made.rows("lines_user");
     assert.deepEqual([row.login, row.name, row.role, JSON.stringify(row).includes("someone@example.com")], ["someone-else", "Someone Else", null, false]);

@@ -82,8 +82,9 @@ test("after a deploy, every door is tried as a stranger's page would try it, and
   // The sign-in beyond GitHub: Google's way back, and a code asked for and entered, each tried as a stranger.
   assert.ok(door("/eve/v1/lines/auth/callback/google", "GET"));
   for (const part of ["code", "enter"]) assert.deepEqual(door(`/eve/v1/lines/sign-in/${part}`, "POST")?.refuses, [403], part);
-  // GitHub linked and unlinked, C5, and the App's key, C6, each tried as a stranger.
-  for (const part of ["link/github", "unlink/github"]) assert.deepEqual(door(`/eve/v1/lines/${part}`, "POST")?.refuses, [403], part);
+  // A person's ways in, Phase K, and the App's key, C6, each tried as a stranger. The old routes to link GitHub must be gone.
+  assert.deepEqual(["GET", "POST", "DELETE"].map((method) => door("/eve/v1/lines/ways", method)?.refuses), [[401], [403], [404, 405, 410]]);
+  for (const part of ["link/github", "unlink/github"]) assert.deepEqual(door(`/eve/v1/lines/${part}`, "POST")?.refuses, [404, 405, 410], part);
   for (const method of ["GET", "POST"]) assert.ok(door("/eve/v1/lines/app-key", method), `the App's key, by ${method}`);
   // The setup page's routes, each refused from another site, and the code's press among them.
   for (const part of ["setup", "setup/repos"]) assert.deepEqual(door(`/eve/v1/lines/${part}`, "GET")?.refuses, [403, 404], part);

@@ -13,8 +13,8 @@ import { postgresHere } from "./postgres-here.mjs";
 import { proveKeys } from "./prove-keys.mjs";
 
 const SITE = "https://a-listed-site.example";
-/** Link, unlink, the key's look, and a key press, for a visitor, a made-up sign-in, and an account that waits. */
-const WAITING_LINKS = ["401,401,401,401", "401,401,401,401", "403,403,403,403"].join();
+/** Every press that adds a way in or removes one, Phase K. */
+const WAY_PRESSES = [{ do: "add", way: "github" }, { do: "add", way: "google" }, { do: "code", email: "made-up@example.com" }, { do: "enter", email: "made-up@example.com", code: "000000" }, ...["github", "google", "email"].map((way) => ({ do: "remove", way }))];
 /** Nothing of this machine's own but what a program needs to start. */
 const plain = Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(path|systemroot|temp|tmp|tmpdir|home|userprofile|comspec|pathext|appdata|localappdata|programdata|lang)$/i.test(name)));
 
@@ -145,16 +145,21 @@ await asProduction("with-sign-in", SIGN_IN, async (base, out, calls) => {
   const people = [(await fetch(`${at}/people`, { headers: { cookie: offList } })).status, (await fetch(`${at}/people`, { method: "POST", headers: { origin: base, "content-type": "application/json", cookie: offList }, body: JSON.stringify({ do: "admin", id: "u" }) })).status];
   const { rows: still } = await postgres.db.query("select role from lines_user where id = 'u'");
   check("and it cannot say yes to itself, or see who else has an account", people.join() === "403,403" && still[0]?.role == null, people.join(" "));
-  // GitHub linked and unlinked by a person's own press, C5, and the App's key, the owner's alone, C6: a visitor and a made-up
+  // A way in, added or removed by a person's own press, Phase K, and the App's key, the owner's alone, C6: a visitor and a made-up
   // sign-in are asked to sign in, and an account that waits gets no further: "Your account waits for the owner's yes."
   const pressAt = (part, cookie, body = {}) => fetch(`${at}/${part}`, { method: "POST", headers: { origin: base, "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: JSON.stringify(body) });
   const keyAsked = async () => (await postgres.db.query("select id from lines_app")).rows.length;
   const theirOwn = [];
   for (const cookie of ["", forged, offList]) {
-    theirOwn.push((await pressAt("link/github", cookie)).status, (await pressAt("unlink/github", cookie)).status);
+    for (const body of WAY_PRESSES) theirOwn.push((await pressAt("ways", cookie, body)).status);
     theirOwn.push((await fetch(`${at}/app-key`, { headers: cookie ? { cookie } : {} })).status, (await pressAt("app-key", cookie, { do: "own-tokens-only", on: true })).status);
   }
-  check("Linking GitHub, unlinking it, and the App's key: none for a visitor, a made-up sign-in, or an account that waits", theirOwn.join() === WAITING_LINKS && (await keyAsked()) === 0, theirOwn.join(" "));
+  const each = WAY_PRESSES.length + 2;
+  const waysKept = async () => (await postgres.db.query("select id from lines_account")).rows.length;
+  check("A way in added or removed, and the App's key: none for a visitor, a made-up sign-in, or an account that waits", theirOwn.join() === [401, 401, 403].flatMap((status) => Array(each).fill(status)).join() && (await keyAsked()) === 0 && (await waysKept()) === 0, theirOwn.join(" "));
+  const looks = [];
+  for (const cookie of ["", forged, offList]) looks.push((await fetch(`${at}/ways`, { headers: cookie ? { cookie } : {} })).status);
+  check("and no ways in are shown to any of the three", looks.join() === "401,401,403", looks.join(" "));
   // The chat, asked the same three ways.
   const chats = async () => (await postgres.db.query("select seq from lines_chats")).rows.length;
   const ask = (cookie, from = base) => fetch(`${at}/chat`, { method: "POST", headers: { origin: from, "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: JSON.stringify({ turns: [{ by: "person", text: "made up" }], draft: null }) });
@@ -211,6 +216,18 @@ await asProduction("with-email", { ...SIGN_IN, RESEND_API_KEY: "made-up", LINES_
   check("A code asked for an address with an account, and for one with none: the same answer", known.status === 200 && JSON.stringify(known) === JSON.stringify(unknown), `${known.status} ${known.text} | ${unknown.status} ${unknown.text}`);
   const [wrongKnown, wrongUnknown] = [await seen(await post("sign-in/enter", { email: "made-up@example.com", code: "000000" })), await seen(await post("sign-in/enter", { email: "made-up-nobody@example.com", code: "000000" }))];
   check("A wrong code for each: the same answer, and no one is let in", wrongKnown.status === 400 && JSON.stringify(wrongKnown) === JSON.stringify(wrongUnknown) && (await sessions()) === before, `${wrongKnown.status} ${wrongKnown.text} | ${wrongUnknown.status} ${wrongUnknown.text}`);
+  // The same at the ways in, Phase K. A visitor hears one thing of both. So does one signed in, when they ask for a code: that the
+  // address is another's is said only once its own code is typed, by the one it was sent to. The limits are counted from nothing here.
+  await postgres.db.query("delete from lines_rate_limit");
+  await postgres.db.query("delete from lines_codes");
+  const signedIn = `lines.session_token=${encodeURIComponent(`made-up-token-2.${createHmac("sha256", SIGN_IN.BETTER_AUTH_SECRET).update("made-up-token-2").digest("base64")}`)}`;
+  const way = async (email, cookie) => await seen(await fetch(`${at}/ways`, { method: "POST", headers: { origin: base, "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: JSON.stringify({ do: "code", email }) }));
+  const [strangers, theirs] = [[], []];
+  for (const email of ["made-up@example.com", "made-up-nobody@example.com"]) {
+    strangers.push(await way(email));
+    theirs.push(await way(email, signedIn));
+  }
+  check("A code to add an address: a visitor hears the same of one with an account and one with none, and so does one signed in", strangers[0].status === 401 && theirs[0].status === 200 && [strangers, theirs].every(([a, b]) => JSON.stringify(a) === JSON.stringify(b)), [...strangers, ...theirs].map((one) => `${one.status} ${one.text}`).join(" | "));
   check("and nothing but Resend was asked for", out().every((host) => host === "api.resend.com"), out().join(", ") || "nothing");
 });
 

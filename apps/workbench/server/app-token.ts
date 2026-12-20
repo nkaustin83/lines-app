@@ -3,7 +3,7 @@
 // commit message names the person and their Lines account number. The owner may set the copy to "own tokens only", which keeps
 // today's rule for everyone. token() never falls back to another person's token."
 //
-// The key reaches the owner's Postgres by the owner's own press alone: they paste it in People, the server seals it, and no one
+// The key reaches the owner's Postgres by the owner's own press alone: they paste it in Settings, People, the server seals it, and no one
 // reads it back, not even them. An installation token is never a person's: it is the App's, for the rules repo, for an hour.
 //
 // It imports nothing that is not node's own.

@@ -1,11 +1,11 @@
-// The owner's box for Lines' GitHub App key, in People, C6. Nate pastes the key GitHub gave him, or picks its .pem file; the
+// The owner's box for Lines' GitHub App key, in Settings, People, C6. Nate pastes the key GitHub gave him, or picks its .pem file; the
 // server seals it, and it is never shown again. "Own tokens only" keeps every write to a person's own GitHub token.
 import { Button, Notice, Tag } from "@wxbase/ui";
 import { useEffect, useId, useState } from "react";
 
 import type { AppKey, AppKeyDoor } from "./app-key-door.ts";
 
-const FIELD = "w-full rounded-sm border border-border-2 bg-bg px-2 py-1.5 font-mono text-xs text-text";
+const FIELD = "w-full rounded-sm border border-border-2 bg-bg px-2 py-[6px] font-mono text-xs text-text";
 
 export function AppKeyBox({ door }: { door: AppKeyDoor }) {
   const id = useId();

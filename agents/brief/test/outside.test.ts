@@ -262,6 +262,59 @@ test("the workbench reaches the one repo its rules are in, and reads the Brief's
     ["GET", `${api}/app`], ["POST", `${api}/installation/token`]] as const) assert.equal(await ask(method, url), false, `${method} ${url}`);
 });
 
+test("one with no GitHub reads the cases repo's closed issues by GitHub's search and its cursor, with no sign-in, and by nothing near them", async () => {
+  const CASES = "made-up/cases.repo-1";
+  const api = "https://api.github.com";
+  type Sent = { url: string; method: string; auth: string | null; redirect: string };
+  const through = async (url: string, { method = "GET", headers = {}, issues = CASES, env = { VERCEL_ENV: "production" } }: { method?: string; headers?: Record<string, string>; issues?: string | null; env?: Env } = {}): Promise<Sent | null> => {
+    const sent: Sent[] = [];
+    const door = rulesFetch(() => ({ owner: "made-up", repo: "rules", branch: "main" }), () => issues, () => env, (async (to: string, how?: RequestInit) => {
+      const request = new Request(to, how);
+      sent.push({ url: to, method: request.method, auth: request.headers.get("authorization"), redirect: request.redirect });
+      return new Response("{}");
+    }) as unknown as typeof fetch);
+    try {
+      await door(url, { method, headers: { accept: "application/vnd.github+json", ...headers }, ...(["GET", "HEAD"].includes(method) ? {} : { body: "{}" }) });
+    } catch (error) {
+      assert.ok(error instanceof OutsideRefusedError, String(error));
+      assert.deepEqual(sent, []);
+      return null;
+    }
+    return sent[0]!;
+  };
+  const search = (q: string, tail = "&sort=created&order=desc&per_page=100&page=1") => `${api}/search/issues?q=${encodeURIComponent(q)}${tail}`;
+  const words = `repo:${CASES} is:issue is:closed`;
+  const page = (n: string | number) => search(words, `&sort=created&order=desc&per_page=100&page=${n}`);
+  const list = `${api}/repos/${CASES}/issues?state=closed&per_page=100`;
+  const cursor = "Y3Vyc29yOnYyOpLPAAABk1_-QqjOvN%2F3%2Bg%3D%3D";
+  // The address the race asks, letter for letter.
+  assert.equal(page(1), "https://api.github.com/search/issues?q=repo%3Amade-up%2Fcases.repo-1%20is%3Aissue%20is%3Aclosed&sort=created&order=desc&per_page=100&page=1");
+  const open = [...Array.from({ length: 10 }, (_, i) => page(i + 1)), `${list}&after=${cursor}`];
+  for (const url of open) {
+    assert.deepEqual(await through(url), { url, method: "GET", auth: null, redirect: "error" }, url);
+    // Never with a sign-in, whosever it is; by no other method; of no other repo, and of none; and off production not at all.
+    for (const authorization of ["Bearer made-up", "token made-up", "Basic bWFkZS11cA==", ""]) assert.equal(await through(url, { headers: { authorization } }), null, `${url} signed`);
+    for (const method of ["POST", "PUT", "PATCH", "DELETE", "HEAD"]) assert.equal(await through(url, { method }), null, `${method} ${url}`);
+    for (const issues of [null, "made-up/other", "made-up/cases.repo-10", "", "null"]) assert.equal(await through(url, { issues }), null, `${url} for ${issues}`);
+    for (const env of [{ VERCEL_ENV: "preview" }, {}, { VERCEL_ENV: "production", LINES_SPIKE: "1" }]) assert.equal(await through(url, { env }), null);
+  }
+  for (const shut of [
+    // Past what search answers, and what is no page.
+    ...[0, 11, 100, "01", "1&page=2", "1&x=1", "", "1#x", "-1", "1.5", "%31"].map(page),
+    // Another repo, a second word, one fewer, another order, and the same words written another way.
+    ...["repo:made-up/other is:issue is:closed", `repo:${CASES} repo:made-up/other is:issue is:closed`, `${words} label:bug`, `${words} a word`, ` ${words}`, `${words} `, `repo:${CASES} is:issue`, `repo:${CASES} is:closed is:issue`, `repo:${CASES} is:pr is:closed`, `repo:${CASES} is:issue is:open`, `repo:${CASES}`, "is:issue is:closed", "", "user:made-up is:issue is:closed", `${words} OR repo:made-up/other`].map((q) => search(q)),
+    page(1).replaceAll("%20", "+"), page(1).replaceAll("%3A", ":"), page(1).replace("%2F", "/"), page(1).replace("is%3Aissue", "IS%3Aissue"),
+    search(words, ""), search(words, "&sort=updated&order=desc&per_page=100&page=1"), search(words, "&sort=created&order=asc&per_page=100&page=1"), search(words, "&sort=created&order=desc&per_page=50&page=1"), search(words, "&page=1&sort=created&order=desc&per_page=100"), search(words, "&sort=created&order=desc&per_page=100&page=1&q=repo%3Amade-up%2Fother"),
+    ...["code", "commits", "repositories", "users", "issues/"].map((what) => page(1).replace("/search/issues", `/search/${what}`)), page(1).replace("api.github.com", "api.github.com.evil.example"), page(1).replace("https:", "http:"),
+    // The cursor: none, too long, what a cursor is not, one more of anything, and another repo's.
+    ...["", "a".repeat(201), "abc=", "abc%26page%3D2", "abc%20d", "abc%00", "abc&page=2", "abc&state=open", "abc&after=def", "abc#x", "../x"].map((after) => `${list}&after=${after}`), `${list}&page=2&after=${cursor}`, `${list}&before=${cursor}`, `${api}/repos/${CASES}/issues?state=open&per_page=100&after=${cursor}`, `${api}/repos/${CASES}/issues?per_page=100&after=${cursor}`, `${api}/repos/${CASES}/pulls?state=closed&per_page=100&after=${cursor}`, `${api}/repos/made-up/other/issues?state=closed&per_page=100&after=${cursor}`,
+  ]) assert.equal(await through(shut), null, shut);
+  // A cases repo whose name is not one gives no search, whatever it holds.
+  for (const issues of ["made-up/cases is:open", "made-up", "a/b/c", "made-up/cases repo:made-up/other"]) assert.equal(await through(`${api}/search/issues?q=${encodeURIComponent(`repo:${issues} is:issue is:closed`)}&sort=created&order=desc&per_page=100&page=1`, { issues }), null, issues);
+  // And the list by its pages is as it was, with a sign-in and without.
+  for (const headers of [{}, { authorization: "Bearer made-up" }] as Record<string, string>[]) assert.equal((await through(`${list}&page=2`, { headers }))?.url, `${list}&page=2`);
+});
+
 test("the door lets one question of GitHub's GraphQL through: the words of the cases repo's issues, by number, with the person's sign-in", async () => {
   const PLACE = { owner: "made-up", repo: "rules", branch: "main" };
   const CASES = "made-up/cases";

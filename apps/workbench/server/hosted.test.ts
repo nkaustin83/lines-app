@@ -70,8 +70,8 @@ test("a visitor reads nothing, changes nothing, and nothing at all is done", asy
   assert.equal((await ask("GET", RULES)).status, 401);
   assert.equal((await ask("POST", RULES, DRAFT)).status, 401);
   assert.deepEqual(did, []);
-  // Every route there is: the ten of the sign-in, which are for anyone, and the two that are not. A new one stops here.
-  assert.deepEqual(routes.map((r) => `${r.method} ${r.path}`).sort(), [`GET ${ROUTES.back}`, `GET ${ROUTES.backGoogle}`, `POST ${ROUTES.code}`, `POST ${ROUTES.enter}`, `POST ${ROUTES.link}`, `POST ${ROUTES.unlink}`, `GET ${ROUTES.in}`, `GET ${ROUTES.refused}`, `GET ${ROUTES.who}`, `GET ${RULES}`, `POST ${ROUTES.out}`, `POST ${RULES}`].sort());
+  // Every route there is: the eight of the sign-in, which are for anyone, and the two that are not. A new one stops here.
+  assert.deepEqual(routes.map((r) => `${r.method} ${r.path}`).sort(), [`GET ${ROUTES.back}`, `GET ${ROUTES.backGoogle}`, `POST ${ROUTES.code}`, `POST ${ROUTES.enter}`, `GET ${ROUTES.in}`, `GET ${ROUTES.refused}`, `GET ${ROUTES.who}`, `GET ${RULES}`, `POST ${ROUTES.out}`, `POST ${RULES}`].sort());
 });
 
 test("a press from any other site does nothing", async () => {

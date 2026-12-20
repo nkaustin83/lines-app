@@ -8,7 +8,6 @@ import { showAlone, SignIn, TurnedAway, Waiting } from "./hosted/alone.tsx";
 import { AppKeyBox } from "./hosted/app-key.tsx";
 import { appKeyDoor } from "./hosted/app-key-door.ts";
 import { AccountPanel } from "./hosted/account.tsx";
-import { accountDoor } from "./hosted/account-door.ts";
 import { ApplicationsPanel } from "./hosted/applications.tsx";
 import { applicationsDoor } from "./hosted/applications-door.ts";
 import { AllowPage, asksToAllow } from "./hosted/allow.tsx";
@@ -17,7 +16,7 @@ import { followingStore, keptDoor } from "./hosted/kept-store.ts";
 import { talkDoor } from "./hosted/talk-door.ts";
 import { codeDoor } from "./hosted/code-door.ts";
 import { CHAT_UNREAD, chatThink, shownInPane } from "./hosted/chat.ts";
-import { AT, hostedPlace, inbox, outbox, whoIsIn } from "./hosted/hosted-place.ts";
+import { AT, hostedPlace, inbox, madeBy, outbox, signsOut, whoIsIn } from "./hosted/hosted-place.ts";
 import { peopleDoor, waitingIn } from "./hosted/people-door.ts";
 import { briefOf, shellReader } from "./hosted/shell-now.ts";
 import { feedOf, glanceOf, needViews } from "./seam/needs.ts";
@@ -25,7 +24,11 @@ import { draftStep, type RunBook, runBook, yesStep } from "./seam/runs.ts";
 import { PeopleList } from "./hosted/people.tsx";
 import { mountWorkbench, seamOver } from "./mount.tsx";
 import { pageOwner } from "./owner-forms.ts";
+import { waysDoor } from "./hosted/ways-door.ts";
 import { owners } from "./page.ts";
+import type { Bodies } from "./shell/frame.tsx";
+import type { Here } from "./shell/rail-foot.tsx";
+import { settingsPages } from "./shell/settings-pages.ts";
 import { rulesetFiles } from "./rules/rule-files.ts";
 import { readRuleset } from "./ruleset/read.ts";
 import { rulesDoor } from "./ruleset/rules-door.ts";
@@ -43,7 +46,7 @@ const create = () => go(AT.create);
 const THEN = "lines.agent-then";
 const asked = new URLSearchParams(location.search).get("then");
 if (asked !== null && isOwnAuthorize(asked, location.origin)) sessionStorage.setItem(THEN, asked);
-const { setUp, ways, handle, name = handle ?? "", github = null, role, running, cameAs } = await whoIsIn(get);
+const { setUp, ways, handle, name = handle ?? "", github = null, role, by, running, cameAs } = await whoIsIn(get);
 const backTo = role && role !== "waiting" ? sessionStorage.getItem(THEN) : null;
 
 if (!handle || !role) {
@@ -52,16 +55,10 @@ if (!handle || !role) {
   const onlyGitHub = ways.github && !ways.google && !ways.email;
   const createHere = () => (onlyGitHub ? create() : go("/admin.html?create"));
   const signIn = { in: () => go(AT.in), google: () => go(AT.google), create, createGoogle: () => go(AT.createGoogle), home, done: go };
-  if (asked.has("refused")) showAlone("Ask the owner", <TurnedAway cameAs={cameAs ?? null} go={{ create: createHere, another: () => go(AT.another), home }} />);
+  if (asked.has("refused")) showAlone("Ask the owner", <TurnedAway cameAs={cameAs ?? null} more={!onlyGitHub} go={{ create: createHere, another: () => go(AT.another), home }} />);
   else showAlone(asked.has("create") ? "Create an account" : "Sign in to Lines", <SignIn setUp={setUp} ways={ways} codes={codeDoor(get)} creating={asked.has("create")} go={signIn} />);
 } else if (role === "waiting") {
-  const out = async () => {
-    const res = await get(AT.out, { method: "POST" }).catch(() => null);
-    if (!res?.ok) return "You may still be signed in. Try again.";
-    home();
-    return null;
-  };
-  showAlone("Your account waits", <Waiting handle={name} go={{ look: () => location.reload(), out }} />);
+  showAlone("Your account waits", <Waiting handle={name} go={{ look: () => location.reload(), out: signsOut(get, go) }} />);
 } else if (backTo !== null && isOwnAuthorize(backTo, location.origin)) {
   // Signed in: back to the agent's own request, once.
   sessionStorage.removeItem(THEN);
@@ -84,7 +81,7 @@ if (!handle || !role) {
   // Known once the rules are read, below.
   let runsWhenAsked = (_rule: string) => false;
   // Races, and the signing of their lines: Nate passed the walk, Dec 11, "2. Done."
-  const host = hostedPlace({ handle, name, fetch: get, go, running: running ?? null, races: true, more, ran: (y) => runs?.note(yesStep(++steps, y.rule, y.said, y)), ...(role === "member" ? { built: rulesetFiles } : {}) });
+  const host = hostedPlace({ fetch: get, go, running: running ?? null, races: true, more, ran: (y) => runs?.note(yesStep(++steps, y.rule, y.said, y)), ...(role === "member" ? { built: rulesetFiles } : {}) });
   const races = host.race;
   runs = runBook({ races: async () => (races ? ((l) => ("why" in l ? null : l.races))(await races.look()) : null), brief: () => briefOf(get), asked: (rule) => runsWhenAsked(rule) });
   // A race begun here goes into the book as it starts, so the pane and Current work follow it live.
@@ -104,9 +101,27 @@ if (!handle || !role) {
   const kept = followingStore(localStorage, id, keptDoor(get));
   await Promise.race([kept.start(), new Promise((r) => setTimeout(r, 3000))]);
   addEventListener("pagehide", () => void kept.flush());
-  // Your account, and Applications: Phase J.
-  door.account = { body: (<><AccountPanel me={{ name, handle, github, role }} gitHubOn={ways.github} door={accountDoor(get)} go={{ to: go, again: () => location.reload() }} forget={() => kept.forget()} /><ApplicationsPanel door={applicationsDoor(get)} origin={location.origin} owner={role === "owner"} /></>) };
-  if (people) door.people = { waiting: () => waitingIn(people.now()).length, listen: people.listen, body: (<><PeopleList door={people} /><AppKeyBox door={appKeyDoor(get)} /></>) };
+  // Settings' own pages: Integrations for everyone who is let in, with the ways in and the applications, Phases J and K, and People for the
+  // owner. Nate's words, Dec 19. One who comes back from adding a way comes back to Integrations, and it says so once.
+  const back = new URL(location.href);
+  const came = back.searchParams.get("added");
+  const added = came === "github" || came === "google" ? came : null;
+  if (came !== null) {
+    back.searchParams.delete("added");
+    if (added) back.searchParams.set("settings", "integrations");
+    history.replaceState(history.state, "", back);
+  }
+  const pages = settingsPages(window, role === "owner" ? ["integrations", "people"] : ["integrations"]);
+  const here: Here = {
+    name,
+    under: madeBy(by),
+    out: signsOut(get, go),
+    ...(people ? { waiting: { now: () => waitingIn(people.now()).length, listen: people.listen } } : {}),
+  };
+  const bodies: Bodies = {
+    integrations: (<><AccountPanel me={{ name, role }} ways={waysDoor(get)} came={added} go={{ to: go, again: () => location.reload() }} forget={() => kept.forget()} /><ApplicationsPanel door={applicationsDoor(get)} origin={location.origin} owner={role === "owner"} /></>),
+    ...(people ? { people: (<><PeopleList door={people} /><AppKeyBox door={appKeyDoor(get)} /></>) } : {}),
+  };
   if (people) {
     void people.refresh();
     addEventListener("focus", () => void people.refresh());
@@ -118,5 +133,5 @@ if (!handle || !role) {
   const seam = seamOver(door, owner, role === "member" ? "as the page was built" : "on GitHub", { read: shell, feed: feedOf, glance: glanceOf, views: needViews }, runs, talk);
   // eve is a generative model, so anything it would do waits for a yes. It drafts, and answers in words.
   const plug = thinkingPort(seam, chatThink({ fetch: get, door, mine: role === "owner", shown: shownInPane(document), ran: (d) => runs?.note(draftStep(++steps, d.rule, d.changed, role === "owner", undefined, me.name || undefined)) }), { plug: "eve", generated: true, unread: CHAT_UNREAD });
-  mountWorkbench({ door, seam, plug, me, chat: CHAT_WORDS, runs, store: kept, people: () => talk.people() });
+  mountWorkbench({ door, seam, plug, me, chat: CHAT_WORDS, runs, store: kept, people: () => talk.people(), shell: { here, pages, bodies } });
 }

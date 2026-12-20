@@ -38,6 +38,8 @@ const deps = () => ({ pool, jwks: async () => JWKS, verify });
 before(async () => {
   db = new PGlite();
   await db.exec(`create table "lines_user" ("id" text primary key, "name" text not null, "email" text not null, "emailVerified" boolean not null default true, "login" text, "githubId" text, "role" text);
+    alter table "lines_user" add column if not exists "createdAt" timestamptz not null default now();
+    create table "lines_account" ("id" text primary key, "accountId" text not null, "providerId" text not null, "userId" text not null references "lines_user" ("id") on delete cascade, "createdAt" timestamptz not null default now());
     create table "${CONSENT_TABLE}" ("id" text primary key, "userId" text not null references "lines_user" ("id") on delete cascade, "clientId" text not null);`);
 });
 after(async () => db.close());

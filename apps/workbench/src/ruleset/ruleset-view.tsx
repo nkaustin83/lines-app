@@ -9,7 +9,7 @@
 import type { Rule } from "@eve-lines/shapes";
 import { Mention, type MountSurface, opensRef } from "@wxbase/shell";
 import { Button, cx, Notice, Tag } from "@wxbase/ui";
-import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { RULE_SURFACE_CSS } from "../drafts/rule-surface-css.ts";
 import { RuleFields } from "../drafts/rule-surface.tsx";
@@ -18,7 +18,6 @@ import { insightsOf } from "./insight.ts";
 import { linked } from "./linked.tsx";
 import { type LapKeeper, lapKeeper, type LapListener, rowOf, type Running } from "./convert-lap.ts";
 import { type Elsewhere, keptElsewhere } from "./elsewhere.ts";
-import { leave } from "./leave.ts";
 import { liveNext, liveWords, type Updating } from "./live.ts";
 import { NewRule } from "./new-rule.tsx";
 import type { LeftAt } from "./left.ts";
@@ -93,10 +92,6 @@ export type RulesetDoor = {
   send?: ((key: string) => Promise<Converted>) | undefined;
   /** Races, and the signing of their lines, where there is a server to run one. */
   race?: RaceDoor | undefined;
-  /** For the owner on the web: People, opened from Rules, since the base has one Canvas place, door 18. How many wait for a yes. */
-  people?: { waiting(): number; listen(heard: () => void): () => void; body: ReactNode } | undefined;
-  /** The signed-in person's own: who they are here, and GitHub linked or not. Nate's order of Dec 16, C5. */
-  account?: { body: ReactNode } | undefined;
   /** How Rules was left, so coming back finds it that way. */
   left: LeftAt;
   /** One line under the title, when what is shown is not all real. */
@@ -752,7 +747,7 @@ function useKeptScroll(root: HTMLElement | null, left: LeftAt, what: string) {
   }, [root, left, what]);
 }
 
-/** Who is signed in, and where a change goes: one slim line, at the top of Rules whatever is under it. Nate's pick, Dec 11. */
+/** Where a change goes: one slim line, at the top of Rules whatever is under it. Nate's pick, Dec 11. */
 function Bar({ at, onPress }: { at: Folder; onPress: () => void }) {
   return (
     <div data-rules-bar="" className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b border-border bg-bg-2 py-1 pr-1 pl-4">
@@ -773,19 +768,7 @@ function Bar({ at, onPress }: { at: Folder; onPress: () => void }) {
   );
 }
 
-/** People, or Your account, in place of the list, with the way back to it. */
-function PanelHere({ body, onBack }: { body: ReactNode; onBack: () => void }) {
-  return (
-    <>
-      <div className="flex flex-wrap gap-2">
-        <Button onClick={onBack}>Back to Rules</Button>
-      </div>
-      {body}
-    </>
-  );
-}
-const noPeople = () => () => {};
-const none = () => 0;
+const notHeard = () => () => {};
 
 /**
  * Door 21, docs/handoff/door-missing.md: Rules is a Canvas, a shadow root, so a right click in it reaches the base's menu as the
@@ -822,10 +805,7 @@ function useRecordsThroughCanvas(root: HTMLElement | null) {
 const noRuns: readonly Running[] = [];
 function Rules({ door, laps }: { door: RulesetDoor; laps: LapKeeper | null }) {
   const ruleset = useSyncExternalStore(door.listen, door.now);
-  const runs = useSyncExternalStore(laps?.listen ?? noPeople, laps?.now ?? (() => noRuns));
-  const waiting = useSyncExternalStore(door.people?.listen ?? noPeople, door.people?.waiting ?? none);
-  const [panel, setPanel] = useState<"people" | "account" | null>(null);
-  const press = (which: "people" | "account") => leave(() => setPanel(panel === which ? null : which));
+  const runs = useSyncExternalStore(laps?.listen ?? notHeard, laps?.now ?? (() => noRuns));
   const [writing, setWritingNow] = useState<string | null>(() => door.left.read().writing);
   const [said, setSaid] = useState<Said | null>(null);
   // New rule, before a word is written: its type, then where it runs.
@@ -845,31 +825,14 @@ function Rules({ door, laps }: { door: RulesetDoor; laps: LapKeeper | null }) {
   };
   return (
     <div ref={setRoot} data-ruleset="" data-reading={ruleset.reading ? "" : undefined} className="[overflow-anchor:none] text-text">
-      {ruleset.folder?.bar ? <Bar at={ruleset.folder} onPress={() => void door.openFolder()} /> : null}
+      {ruleset.folder?.bar?.length || (ruleset.folder?.bar && ruleset.folder.press) ? <Bar at={ruleset.folder} onPress={() => void door.openFolder()} /> : null}
       <div className="mx-auto grid w-full max-w-[60rem] grid-cols-[minmax(0,1fr)] content-start gap-4 p-4">
-      {(door.people || door.account) && !item && !starting ? (
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {door.account ? (
-            <Button aria-pressed={panel === "account"} onClick={() => press("account")}>
-              Your account
-            </Button>
-          ) : null}
-          {door.people ? (
-            <Button aria-pressed={panel === "people"} onClick={() => press("people")}>
-              People
-              {waiting ? <Tag tone="caution" className="ml-2">{`${waiting} waiting`}</Tag> : null}
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-      {ruleset.elsewhere && !(panel && !item) ? (
+      {ruleset.elsewhere ? (
         <div data-rules-elsewhere="" className="max-w-[46rem]">
           <Notice kind="warning">{keptElsewhere(ruleset.elsewhere)}</Notice>
         </div>
       ) : null}
-      {panel && !item ? (
-        <PanelHere body={panel === "people" ? door.people?.body : door.account?.body} onBack={() => leave(() => setPanel(null))} />
-      ) : starting && door.write ? (
+      {starting && door.write ? (
         <NewRule
           brief={ruleset.briefOf ?? null}
           elsewhere={Boolean(ruleset.elsewhere)}

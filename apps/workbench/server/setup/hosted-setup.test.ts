@@ -334,6 +334,39 @@ test("the owner picks the rules repo and the Brief's from the App's own list, an
   assert.ok(sent.some((s) => s.url === "https://api.github.com/app/installations"));
 });
 
+test("where Vercel says which repo is this Lines' own, the rules are kept there and nowhere else, on the branch that goes live", async () => {
+  const b = await anOwner();
+  Object.assign(BASE, { VERCEL_GIT_REPO_OWNER: "Dana", VERCEL_GIT_REPO_SLUG: "rules", VERCEL_GIT_COMMIT_REF: "live-one", VERCEL_ENV: "production" });
+  try {
+    const repos = (await b.state()).json["repos"] as Record<string, unknown>;
+    assert.deepEqual([repos["own"], repos["branch"]], ["Dana/rules", "live-one"]);
+    const other = await b.press({ do: "repo", rules: "dana/issues", brief: "dana/issues" });
+    assert.deepEqual([other.status, env["LINES_RULES_REPO"]], [400, undefined]);
+    assert.match(String(other.json["why"]), /Your rules are kept in Dana\/rules, and this page keeps them nowhere else\. Nothing was kept\./);
+    // Asked for or not, it is this Lines' own, and not GitHub's default branch, "trunk".
+    assert.equal((await b.press({ do: "repo", brief: "dana/issues" })).status, 200);
+    assert.deepEqual([env["LINES_RULES_REPO"], env["LINES_RULES_BRANCH"], env["LINES_REPO"]], ["dana/rules", "live-one", "dana/issues"]);
+    // A preview's branch is not the one that goes live, so it is not said to be.
+    (BASE as Record<string, string>)["VERCEL_ENV"] = "preview";
+    assert.equal(((await b.state()).json["repos"] as Record<string, unknown>)["branch"], null);
+  } finally {
+    for (const n of ["VERCEL_GIT_REPO_OWNER", "VERCEL_GIT_REPO_SLUG", "VERCEL_GIT_COMMIT_REF", "VERCEL_ENV"]) delete (BASE as Record<string, string | undefined>)[n];
+  }
+});
+
+test("rules that are kept in another repo already stay there, and the Brief's repo may still be picked", async () => {
+  const b = await anOwner();
+  assert.equal((await b.press({ do: "repo", rules: "dana/rules", brief: "dana/rules" })).status, 200);
+  Object.assign(BASE, { VERCEL_GIT_REPO_OWNER: "dana", VERCEL_GIT_REPO_SLUG: "lines-copy", VERCEL_GIT_COMMIT_REF: "main", VERCEL_ENV: "production" });
+  try {
+    for (const rules of ["dana/lines-copy", "dana/issues"]) assert.equal((await b.press({ do: "repo", rules, brief: "dana/issues" })).status, 400);
+    assert.equal((await b.press({ do: "repo", rules: "dana/rules", brief: "dana/issues" })).status, 200);
+    assert.deepEqual([env["LINES_RULES_REPO"], env["LINES_RULES_BRANCH"], env["LINES_REPO"]], ["dana/rules", "trunk", "dana/issues"]);
+  } finally {
+    for (const n of ["VERCEL_GIT_REPO_OWNER", "VERCEL_GIT_REPO_SLUG", "VERCEL_GIT_COMMIT_REF", "VERCEL_ENV"]) delete (BASE as Record<string, string | undefined>)[n];
+  }
+});
+
 test("Slack: the prefilled link, the bot token checked and both sealed, no channel list, and the owner's claim, whose channel the Brief keeps", async () => {
   const b = await anOwner();
   assert.match(String(((await b.state()).json["slack"] as { link: string }).link), /^https:\/\/api\.slack\.com\/apps\?new_app=1&manifest_json=.*lines\.example/);
@@ -525,7 +558,7 @@ test("the owner.json the repo step wrote, redeployed with the copy, leaves the p
   assert.equal(state.status, 200);
   assert.equal(state.json?.["owner"], true);
   // With Vercel's two names not set, the page is not told which repo is this Lines' own.
-  assert.deepEqual(state.json?.["repos"], { rules: "dana/rules", brief: "dana/issues", own: null });
+  assert.deepEqual(state.json?.["repos"], { rules: "dana/rules", brief: "dana/issues", own: null, branch: null });
   assert.notEqual((await asOwner("POST", SETUP, { do: "slack", token: "", secret: "" })).status, 403);
   // A visitor learns only that it has its owner, and the code opens nothing.
   const visitor = browser();
@@ -614,9 +647,12 @@ const throughTheDoor = (failWrite = false) => {
   return hostedRoutes(doorRules as never, { ...outside, env: COPY_OWN, send: doorSend }).find((x) => x.method === "POST" && x.path === SETUP)!;
 };
 
-test("a rules repo that is not the copy's own is kept first, so the door out lets the write through, and owner.json is written there", async () => {
+test("a copy that keeps its rules elsewhere already: the door out lets the write through, and owner.json is written there; with nothing kept, it is not offered", async () => {
   const b = await anOwner();
   const route = throughTheDoor();
+  const first = await route.handler(b.ask(SETUP, { method: "POST", body: JSON.stringify({ do: "repo", rules: "dana/rules", brief: "dana/issues" }), headers: { "content-type": "application/json" } }));
+  assert.deepEqual([first.status, writes.length, COPY_OWN["LINES_RULES_REPO"]], [400, 0, undefined]);
+  await saveSetting(made.pool as never, BASE, "LINES_RULES_REPO", "dana/rules");
   const r = await route.handler(b.ask(SETUP, { method: "POST", body: JSON.stringify({ do: "repo", rules: "dana/rules", brief: "dana/issues" }), headers: { "content-type": "application/json" } }));
   assert.equal(r.status, 200);
   assert.equal(writes.length, 1);

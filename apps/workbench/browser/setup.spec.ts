@@ -112,7 +112,7 @@ test.beforeAll(async () => {
   address = `http://localhost:${typeof at === "object" && at ? at.port : 0}`;
   // A stranger's copy: a setup code, Resend from the Marketplace, and nothing else. BETTER_AUTH_SECRET stands in for the one Lines
   // makes, so Better Auth can be made before the first boot reads it.
-  Object.assign(base, { BETTER_AUTH_URL: address, BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_SETUP_CODE: "made-up setup code", RESEND_API_KEY: "re_madeUpKey123", LINES_EMAIL_FROM: "Lines <sign-in@lines.example>", VERCEL_GIT_REPO_OWNER: "dana", VERCEL_GIT_REPO_SLUG: "rules" });
+  Object.assign(base, { BETTER_AUTH_URL: address, BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_SETUP_CODE: "made-up setup code", RESEND_API_KEY: "re_madeUpKey123", LINES_EMAIL_FROM: "Lines <sign-in@lines.example>", VERCEL_GIT_REPO_OWNER: "dana", VERCEL_GIT_REPO_SLUG: "rules", VERCEL_ENV: "production", VERCEL_GIT_COMMIT_REF: "main" });
   made = await madeUpAuth({ betterAuth, getMigrations, PGlite, signInOptions: (e: Env, pool: unknown) => signInOptions(e, pool, { emailOTP: emailOTP as never }) }, base as Env);
   for (const t of ["lines_settings", "lines_app", "lines_codes"]) await made.db.query(new RegExp(`create table if not exists "${t}"[^;]*;`).exec(SQL)![0]);
 });
@@ -212,12 +212,12 @@ test("an email-only owner sets up the whole Lines from the page: the App, the re
     await expect(page.locator('[data-step="3"]')).toHaveAttribute("data-done", "");
     // The repos, from the App's own list.
     await button(page, "List the App's repos").click();
-    // Vercel says which repo is this copy's own, so that one is picked, and said to be its own. Nothing is picked for the issues.
+    // Vercel says which repo is this copy's own, so the rules are kept there, and no other is offered. Nothing is picked for the issues.
     const kept = page.getByLabel("Where your rules are kept");
-    await expect(kept).toHaveValue("dana/rules");
-    await expect(kept.locator("option:checked")).toHaveText("dana/rules, this Lines' own");
-    await expect(page.locator('[data-step="4"]').getByRole("button", { name: "Keep these" })).toBeDisabled();
     const four = page.locator('[data-step="4"]');
+    await expect(four.locator("[data-rules-at]")).toContainText("Your rules are kept in dana/rules on main It is this Lines' own repo, and the branch that goes live.");
+    await expect(kept).toHaveCount(0);
+    await expect(four.getByRole("button", { name: "Keep these" })).toBeDisabled();
     // Where the App goes, in the words of README step 2, item 4: never as if any repo would do for the rules.
     const goesOn = (name: string) => `Install the App on this Lines' own repo${name}: the one Vercel made when you pressed Deploy, or the fork you deployed. Your rules are kept there, and Lines runs no others. Install it too on the repo whose issues the Brief reads. That may be the same one, or any other of yours.`;
     await expect(four).toContainText(goesOn(", dana/rules"));
@@ -226,32 +226,26 @@ test("an email-only owner sets up the whole Lines from the page: the App, the re
       await looksAt(page, `${name}-in-${scheme}`, four);
       await page.emulateMedia({ colorScheme: scheme });
     };
-    const other = "Rules kept in dana/issues can be written, raced and signed, but this Lines runs only the rules in its own repo, dana/rules, so neither the Brief nor an application will use them.";
-    await expect(four).not.toContainText(other);
     await seen("7-setup-its-own");
-    await kept.selectOption("dana/issues");
-    await expect(four).toContainText(other);
-    await seen("8-setup-another");
-    await kept.selectOption("dana/rules");
-    // Where the App is not on its own repo, it says so, and picks nothing.
+    // Where the App is not on its own repo, it says so, and nothing can be kept.
     base["VERCEL_GIT_REPO_SLUG"] = "lines-copy";
     await page.reload();
     await button(page, "List the App's repos").click();
-    await expect(kept).toHaveValue("");
     await expect(four).toContainText("The App is not installed on dana/lines-copy, this Lines' own repo, and Lines runs only the rules kept there. Install it there on GitHub, then list the repos again.");
+    await expect(four.locator("[data-rules-at]")).toHaveCount(0);
+    await expect(four.getByRole("button", { name: "Keep these" })).toBeDisabled();
     await seen("9-setup-not-installed");
-    // And where Vercel does not say, nothing is claimed to be its own.
+    // And where Vercel does not say, the owner does, and nothing is claimed to be its own.
     delete base["VERCEL_GIT_REPO_SLUG"];
     await page.reload();
     await button(page, "List the App's repos").click();
     await expect(kept).toHaveValue("");
     await expect(four).toContainText(goesOn(""));
-    await expect(kept).not.toContainText("this Lines' own");
     await expect(four).not.toContainText(/not installed on|its own repo/);
     base["VERCEL_GIT_REPO_SLUG"] = "rules";
     await page.reload();
     await button(page, "List the App's repos").click();
-    await expect(kept).toHaveValue("dana/rules");
+    await expect(four.locator("[data-rules-at]")).toBeVisible();
     await page.getByLabel("Whose issues the Brief reads").selectOption("dana/issues");
     await page.locator('[data-step="4"]').getByRole("button", { name: "Keep these" }).click();
     await expect(page.locator('[data-step="4"]')).toHaveAttribute("data-done", "");

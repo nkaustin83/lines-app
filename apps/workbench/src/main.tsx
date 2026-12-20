@@ -17,7 +17,9 @@ import { readRuleset } from "./ruleset/read.ts";
 import { readOnlyDoor } from "./ruleset/read-only-door.ts";
 import { type RulesDoor, rulesDoor } from "./ruleset/rules-door.ts";
 import { moveSettings } from "./settings-move.ts";
+import type { Here } from "./shell/rail-foot.tsx";
 
+const signIn = () => location.assign("/admin.html");
 // Rules: every rule in one place, read live from the owner's Lines folder once they grant it, and as the page was built
 // until then. Only for the owner, on their own machine, does it take the folder, or change a rule. For a visitor it only reads, and
 // a built page leaves out the code that writes: import.meta.env.DEV comes first, so the build drops that whole side.
@@ -25,7 +27,7 @@ const built = await readRuleset(rulesetFiles, null, owners);
 const door: RulesDoor =
   import.meta.env.DEV && me.id === owner
     ? rulesDoor({ built, me, owner, store: localStorage, folder: browserFolder(), placeOf: (dir) => placeOf(dir, (own) => ownPlace(folderRepo(own), owner)), drafter: `${me.name}, by hand` })
-    : readOnlyDoor({ built, owner, store: localStorage, person: me.id, signIn: () => location.assign("/admin.html") });
+    : readOnlyDoor({ built, owner, store: localStorage, person: me.id, signIn });
 const seam = seamOver(door, owner, "in your Lines folder");
 
 // wb-eve, the drafting agent, on Nate's machine only: "The hosted page has no route that starts a model call." Plugged in
@@ -41,4 +43,9 @@ const plug = import.meta.env.DEV && me.id === owner
 moveSettings(localStorage, me.id);
 // A visitor's page has no chat: no agent answers there, and nothing a visitor does may cost money. Door 17, taken at 0.6.6 by
 // Nate's word: "My word: Lines takes WX 0.6.6."
-mountWorkbench({ door, seam, plug, me, chat: import.meta.env.DEV && me.id === owner ? undefined : false });
+// The rail's foot: a visitor may sign in from it, and on one's own computer there is no account to sign out of.
+const here: Here =
+  import.meta.env.DEV && me.id === owner
+    ? { name: me.name, under: "On your own computer. There is no account here." }
+    : { name: me.name, under: "Not signed in.", signIn };
+mountWorkbench({ door, seam, plug, me, chat: import.meta.env.DEV && me.id === owner ? undefined : false, shell: { here } });

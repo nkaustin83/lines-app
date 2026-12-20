@@ -8,6 +8,7 @@
 import { mayConnect } from "./agent-access.ts";
 import { KEY_SHAPE } from "./agent-plugins.ts";
 import type { PeoplePool } from "./people.ts";
+import { personOf } from "./person.ts";
 import { authOf, type Outside, roleOf, type Role, signerOf } from "./sign-in.ts";
 
 /** `name` is what its person called it. */
@@ -38,7 +39,7 @@ export async function keyCaller(request: Request, outside: Pick<Outside, "env">,
     const { valid, key } = await deps.check(sent);
     const [keyId, userId] = [key?.["id"], key?.["referenceId"]];
     if (!valid || typeof keyId !== "string" || typeof userId !== "string") return null;
-    const [user] = (await deps.pool().query(`select "id", "login", "githubId", "name", "email", "emailVerified", "role" from "lines_user" where "id" = $1`, [userId])).rows;
+    const user = await personOf(deps.pool(), userId);
     if (!user) return null;
     const role = roleOf(outside as Outside, user);
     const handle = signerOf(user);

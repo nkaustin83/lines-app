@@ -135,6 +135,31 @@ test("Sign in goes to the page an admin signs in to, and the visitor's page asks
   await expect(page.locator("[data-rules-folder]")).toContainText("Only this Lines' admins can change one.");
   expect(sent).toEqual([]);
   await page.route("**/admin.html", (r) => r.fulfill({ contentType: "text/html", body: "the admin's page" }));
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.locator("[data-ruleset]").getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL(`${address}admin.html`);
+});
+
+test("a visitor's rail has its foot: no one is signed in, a Sign in button, and a menu with nothing of an account", async ({ page }) => {
+  for (const [size, viewport] of [["wide", { width: 1280, height: 800 }], ["phone", { width: 390, height: 844 }]] as const) {
+    await page.setViewportSize(viewport);
+    await page.goto(`${address}?layout=canvas`);
+    // Where the rail is out of sight, Rules' own Sign in is there.
+    await expect(page.locator("[data-ruleset]").getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+    if (size === "phone") await page.locator("[data-phone-rail]").click();
+    const foot = page.locator("[data-rail-foot]");
+    await expect(foot).toBeInViewport({ ratio: 1 });
+    await foot.locator("[data-rail-who]").click();
+    const menu = page.locator("[data-rail-menu]");
+    await expect(menu).toContainText("Not signed in.");
+    await expect(menu.getByRole("button", { name: "Sign out" })).toHaveCount(0);
+    await expect(menu.getByRole("link")).toHaveText(["Home page", "Docs"]);
+    const to = process.env["LINES_PHASE_H"];
+    if (to) await page.screenshot({ path: `${to}/11-visitor-${size}-light.png` });
+    await menu.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(page.locator("[data-settings]")).toBeVisible();
+    await expect(page.locator("[data-settings-row]")).toHaveCount(0);
+  }
+  await page.route("**/admin.html", (r) => r.fulfill({ contentType: "text/html", body: "the admin's page" }));
+  await page.locator("[data-rail-foot]").getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(/\/admin\.html$/);
 });

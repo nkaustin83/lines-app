@@ -2,11 +2,13 @@
 // the address for a key, beside one that signed in at /eve/v1/mcp. What no live site can show. Everyone and every value is made up,
 // the AI Gateway is a stand-in in the app's own process, and no model is called.
 import { spawn } from "node:child_process";
-import { generateKeyPairSync, createHmac, sign } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import http from "node:http";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+
+import { symmetricEncrypt } from "better-auth/crypto";
 
 import { agentDir, check, tried, wait, watcher, work } from "./harness.mjs";
 import { postgresHere } from "./postgres-here.mjs";
@@ -16,8 +18,8 @@ const KEYED = "/eve/v1/mcp-key";
 const CLIENT = "https://client.example/agent.json";
 const WORD = "xyzzy";
 const statements = readFileSync(join(agentDir, "tables.sql"), "utf8").replace(/^--.*$/gm, "").split(";").map((s) => s.trim()).filter(Boolean);
-/** The tables of this phase, which a database from before it does not have. */
-const NEW = /"lines_(api_key|keys_ended|ask_minutes|asks|asks_since)"/;
+/** The tables of this phase, and what Phase K adds for a way in, which a database from before them does not have. */
+const NEW = /"lines_(api_key|keys_ended|ask_minutes|asks|asks_since|account_email|account_one_email)"|alter table "lines_account"/;
 
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 /** An access token as Lines' sign-in server makes one, for the made-up agent of person a. */
@@ -27,15 +29,15 @@ function tokenFor(base) {
   return `${said}.${sign(null, Buffer.from(said), privateKey).toString("base64url")}`;
 }
 
-/** A database with an admin, a, whose agent signed in, and a member, m. */
-async function peopled(skip = () => false) {
+/** A database with an admin, a, whose agent signed in, and a member, m. With a secret, its signing key is one the app can sign with. */
+async function peopled(secret, skip = () => false) {
   const postgres = await postgresHere();
   const q = (sql, values) => postgres.db.query(sql, values);
   for (const statement of statements) if (!skip(statement)) await q(statement);
   await q(`insert into lines_user ("id", "name", "email", "emailVerified", "login", "githubId", "role") values ('a', 'Made Up', '1234@users.noreply.github.com', true, 'made-up-admin', '1234', null), ('m', 'Made Up Member', '77@users.noreply.github.com', true, 'made-up-member', '77', 'member')`);
   await q(`insert into lines_session ("id", "expiresAt", "token", "updatedAt", "userId") values ('sa', now() + interval '1 hour', 'made-up-a', now(), 'a'), ('sm', now() + interval '1 hour', 'made-up-m', now(), 'm')`);
-  await q(`insert into lines_jwks ("id", "publicKey", "privateKey", "createdAt", "alg", "crv") values ('k1', $1, '"made-up"', now(), 'EdDSA', 'Ed25519')`, [JSON.stringify(publicKey.export({ format: "jwk" }))]);
-  await q(`insert into lines_oauth_client ("id", "clientId", "name", "redirectUris") values ('c', $1, 'A made-up agent', '[]')`, [CLIENT]);
+  await q(`insert into lines_jwks ("id", "publicKey", "privateKey", "createdAt", "alg", "crv") values ('k1', $1, $2, now(), 'EdDSA', 'Ed25519')`, [JSON.stringify(publicKey.export({ format: "jwk" })), JSON.stringify(await symmetricEncrypt({ key: secret, data: JSON.stringify(privateKey.export({ format: "jwk" })) }))]);
+  await q(`insert into lines_oauth_client ("id", "clientId", "name", "redirectUris", "tokenEndpointAuthMethod", "grantTypes", "scopes") values ('c', $1, 'A made-up agent', '[]', 'none', '["authorization_code", "refresh_token"]', '["lines.ask", "offline_access"]')`, [CLIENT]);
   await q(`insert into lines_oauth_consent ("id", "clientId", "userId", "scopes", "createdAt", "updatedAt") values ('y', $1, 'a', '["lines.ask"]', now(), now())`, [CLIENT]);
   return { ...postgres, q, rows: async (sql) => (await q(sql)).rows };
 }
@@ -113,7 +115,9 @@ function script(base, key, ...asked) {
 
 export async function proveKeys(asProduction, signIn) {
   const gateway = join(work, "keys-gateway.txt");
-  const settings = { ...signIn, NODE_OPTIONS: `--import ${pathToFileURL(join(agentDir, "test", "stand-ins.mjs")).href} ${watcher}`, STAND_IN_FILE: gateway, STAND_IN: JSON.stringify({ decides: true }) };
+  const mail = join(work, "keys-mail.txt");
+  const ways = { LINES_GOOGLE_CLIENT_ID: "made-up-google-id", LINES_GOOGLE_CLIENT_SECRET: "made-up", RESEND_API_KEY: "made-up", LINES_EMAIL_FROM: "sign-in@made-up.example", STAND_IN_MAIL: mail };
+  const settings = { ...signIn, ...ways, NODE_OPTIONS: `--import ${pathToFileURL(join(agentDir, "test", "stand-ins.mjs")).href} ${watcher}`, STAND_IN_FILE: gateway, STAND_IN: JSON.stringify({ decides: true, person: { login: "made-up-linked", id: 4242 }, google: { sub: "g-1001", email: "made-up-google@example.com", name: "Made Up" } }) };
   const modelCalls = () => tried(gateway).filter((line) => line.endsWith("/decision-model")).length;
   const cookieOf = (token) => `lines.session_token=${encodeURIComponent(`${token}.${createHmac("sha256", signIn.BETTER_AUTH_SECRET).update(token).digest("base64")}`)}`;
   const press = async (base, who, body) => {
@@ -121,7 +125,7 @@ export async function proveKeys(asProduction, signIn) {
     return { status: response.status, said: await response.json().catch(() => null) };
   };
 
-  const postgres = await peopled();
+  const postgres = await peopled(signIn.BETTER_AUTH_SECRET);
   await asProduction("with-a-key", { ...settings, DATABASE_URL: postgres.url }, async (base, out, _, log) => {
     const token = tokenFor(base);
     const at = (path, bearer, body) => whole(base, "POST", path, { bearer, body });
@@ -181,9 +185,86 @@ export async function proveKeys(asProduction, signIn) {
     check("An answer a model gave goes out, though its row could not be kept, and the log says so", unkept === answers[0].text && log().includes("its row could not be kept"));
     check("The Brief's own tickets, calls and posts are as they were", (await brief()) === briefBefore, briefBefore);
 
+    // Phase K, item 15: a key and an application belong to the account, and not to the way its person came in. Each is made first;
+    // then a way is added, by its person's own press, and removed, and both ask after each as they did before.
+    const wayPress = (who, body) => fetch(`${base}/eve/v1/lines/ways`, { method: "POST", headers: { origin: base, "content-type": "application/json", cookie: cookieOf(who) }, body: JSON.stringify(body) });
+    /** The way added, from the press to the end: by a code read from the email, or by going there and back. Null is all well. */
+    const add = async (who, way) => {
+      if (way === "email") {
+        const email = "made-up-added@example.com";
+        const began = await wayPress(who, { do: "code", email });
+        if (!began.ok) return `code: HTTP ${began.status} ${await began.text()}`;
+        // The email goes after the answer.
+        for (let i = 0; i < 40 && tried(mail).length === 0; i += 1) await wait(250);
+        const code = /\b\d{6}\b/.exec(JSON.parse(tried(mail).at(-1) ?? "{}").text ?? "")?.[0];
+        const entered = await wayPress(who, { do: "enter", email, code });
+        return entered.ok ? null : `enter: HTTP ${entered.status} ${await entered.text()}`;
+      }
+      const began = await wayPress(who, { do: "add", way });
+      const to = URL.parse(began.ok ? ((await began.clone().json()).to ?? "") : "");
+      if (to === null) return `add: HTTP ${began.status} ${await began.text()}`;
+      const cookie = [cookieOf(who), ...began.headers.getSetCookie().map((one) => one.split(";")[0])].join("; ");
+      const back = await fetch(`${base}/eve/v1/lines/auth/callback/${way}?code=made-up&state=${encodeURIComponent(to.searchParams.get("state") ?? "")}`, { redirect: "manual", headers: { cookie } });
+      return back.status === 302 && back.headers.get("location")?.includes(`added=${way}`) ? null : `back: HTTP ${back.status} ${back.headers.get("location")} ${(await back.text()).slice(0, 200)}`;
+    };
+    /** Person a's application, signed in from another browser of theirs: its refresh token, kept as Lines keeps one, beside that session. */
+    const elsewhere = async (id) => {
+      const refresh = randomBytes(24).toString("base64url");
+      await postgres.q(`insert into lines_session ("id", "expiresAt", "token", "updatedAt", "userId") values ($1, now() + interval '1 hour', $1, now(), 'a')`, [id]);
+      await postgres.q(`insert into lines_oauth_refresh_token ("id", "token", "clientId", "sessionId", "userId", "resources", "expiresAt", "createdAt", "scopes") values ($1, $2, $3, $1, 'a', $4, now() + interval '1 day', now(), '["lines.ask", "offline_access"]')`, [id, createHash("sha256").update(refresh).digest("base64url"), CLIENT, JSON.stringify([`${base}${MCP}`])]);
+      // A real Allow links the application to the one address its tokens are for.
+      await postgres.q(`insert into lines_oauth_client_resource ("id", "clientId", "resourceId", "createdAt") values ('cr', $1, $2, now()) on conflict do nothing`, [CLIENT, `${base}${MCP}`]);
+      return refresh;
+    };
+    /** A new token by a refresh: what it gave, and whether the new token asks and is answered. */
+    const renew = async (refresh) => {
+      const fresh = await fetch(`${base}/eve/v1/lines/auth/oauth2/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refresh ?? "", client_id: CLIENT, resource: `${base}${MCP}` }) });
+      const given = await fresh.json().catch(() => ({}));
+      const asked = given.access_token === undefined ? null : await at(MCP, given.access_token, ask(rule));
+      return { next: given.refresh_token, said: asked?.text === answers[0].text ? "answered" : `HTTP ${fresh.status}, ${given.error_description ?? given.error ?? `then HTTP ${asked?.status}`}` };
+    };
+    /** Which session the application's one live refresh token is kept against, and whose browser that still signs in. */
+    const beside = async (id) => [(await postgres.rows(`select "sessionId" from lines_oauth_refresh_token where "revoked" is null`)).map((one) => one.sessionId).join(), await named(id)];
+    const has = async (id) => (await postgres.rows(`select "providerId" from lines_account where "userId" = '${id}' order by "providerId"`)).map((one) => one.providerId).join();
+    const callers = async () => JSON.stringify([await postgres.rows(`select * from lines_api_key order by "id"`), await postgres.rows("select * from lines_oauth_consent")].map((all) => all.map(({ lastRequest, updatedAt, ...one }) => one)));
+    const named = async (who) => (await (await fetch(`${base}/eve/v1/lines/who`, { headers: { cookie: cookieOf(who) } })).json()).handle;
+    await postgres.q(`insert into lines_account ("id", "accountId", "providerId", "userId", "updatedAt") values ('ag', '1234', 'github', 'a', now())`);
+    await postgres.q(`insert into lines_user ("id", "name", "email", "emailVerified", "role") values ('e', 'Made Up Code', 'made-up-code@example.com', true, 'member')`);
+    await postgres.q(`insert into lines_session ("id", "expiresAt", "token", "updatedAt", "userId") values ('se', now() + interval '1 hour', 'made-up-e', now(), 'e')`);
+    const codeKey = (await press(base, "made-up-e", { do: "make-key", name: "One who came by a code" })).said?.key;
+    // Person a came by GitHub, and has a key and an application that signed in. Person e came by a code, and has a key.
+    for (const [who, id, first, way, of, bearers] of [
+      ["made-up-a", "a", "github", "google", "One who came by GitHub", [[KEYED, key], [MCP, token]]],
+      ["made-up-a", "a", "github", "email", "One who came by GitHub", [[KEYED, key], [MCP, token]]],
+      ["made-up-e", "e", "", "github", "One who came by a code", [[KEYED, codeKey]]],
+      ["made-up-e", "e", "", "google", "One who came by a code", [[KEYED, codeKey]]],
+    ]) {
+      // Each is asked and answered by the model, so it is the person who is read, and not a list that anyone may see.
+      const heard = async () => (await Promise.all(bearers.map(([path, bearer]) => at(path, bearer, ask(rule))))).map((got) => (got.status === 200 && got.text === answers[0].text ? "answered" : `HTTP ${got.status}`)).join();
+      const [well, as, kept] = [bearers.map(() => "answered").join(), await named(who), await callers()];
+      const before = await heard();
+      const refresh = id === "a" ? await elsewhere(`other-${way}`) : null;
+      const wrong = await add(who, way);
+      // While that browser is signed in, the refresh works: so what comes after the remove is the remove's doing.
+      const earlier = refresh === null ? null : await renew(refresh);
+      const held = refresh === null ? null : await beside(`other-${way}`);
+      const added = [await has(id), await heard(), await named(who), (await callers()) === kept];
+      const gone = await wayPress(who, { do: "remove", way });
+      const removed = [await has(id), await heard(), await named(who), (await callers()) === kept];
+      const both = [first, way].filter(Boolean).toSorted().join();
+      check(`${of}: ${bearers.length === 2 ? "a key and an application that signed in" : "a key"}, made before ${way} is added, ask after it is added, and after it is removed`, before === well && wrong === null && gone.ok && as !== null && JSON.stringify([added, removed]) === JSON.stringify([[both, well, as, true], [first, well, as, true]]), wrong ?? JSON.stringify({ before, added, remove: gone.status, removed }));
+      if (refresh === null) continue;
+      // Removing a way ends the person's other sessions. The application signed in by one of those goes on, by its refresh.
+      const ended = await beside(`other-${way}`);
+      const after = await renew(earlier.next);
+      check(`and removing ${way} ends their other browser's sign-in, while the application signed in there gets a new token by its refresh, before and after, and asks`, JSON.stringify([held, ended]) === JSON.stringify([[`other-${way}`, as], ["", null]]) && earlier.said === "answered" && after.said === "answered", JSON.stringify({ before: [...held, earlier.said], after: [...ended, after.said] }));
+      await postgres.q("delete from lines_oauth_refresh_token");
+    }
+    check("and no address or code of those ways is in the app's log", tried(mail).length === 1 && !/made-up-(added|google|code)@/.test(log()) && !log().includes(/\b\d{6}\b/.exec(tried(mail)[0] ?? "")?.[0] ?? "\0"));
+
     const ended = await press(base, "made-up-a", { do: "end-key", id: made.id });
     const refused = await script(base, key, rule, "x");
-    check("Disconnect ends a key at its next call, and the script says where to look", ended.status === 200 && (await at(KEYED, key, LIST)).status === 401 && refused.code !== 0 && refused.said.includes("Lines refused the key") && !refused.said.includes(key), `HTTP ${ended.status}`);
+    check("Disconnect ends a key at its next call, and the script says where to look", ended.status === 200 && (await at(KEYED, key, LIST)).status === 401 && refused.code !== 0 && refused.said.includes("Lines refused the key. Look for it in Settings, Integrations, Applications.") && !refused.said.includes(key), `HTTP ${ended.status}`);
     const member = (await press(base, "made-up-m", { do: "make-key", name: "A member's" })).said?.key;
     const letIn = async () => (await at(KEYED, member, LIST)).status;
     const is = [await letIn()];
@@ -196,13 +277,13 @@ export async function proveKeys(asProduction, signIn) {
     check("A member's key works; set back to waiting, it is refused; let in again, it works; taken off, it is refused", is.join() === "200,401,200,401", is.join(" "));
     // Past its first ten characters, which the page shows, no part of a key may be anywhere the app writes.
     const partOf = (one) => [10, 25, 40, 55].some((i) => log().includes(one.slice(i, i + 15)));
-    check("No key, nor a part of one past its first characters, is in the app's log, nor a token, nor a word of what was asked", log().length > 0 && ![key, member].some(partOf) && !log().includes(token.slice(-40)) && !log().includes(WORD));
+    check("No key, nor a part of one past its first characters, is in the app's log, nor a token, nor a word of what was asked", log().length > 0 && ![key, member, codeKey].some(partOf) && !log().includes(token.slice(-40)) && !log().includes(WORD));
     check("and nothing left this machine", out().length === 0, out().join(", "));
   });
   await postgres.close();
 
   // A database from before this phase, whose role may make no table: the app cannot make the new ones either.
-  const old = await peopled((statement) => NEW.test(statement));
+  const old = await peopled(signIn.BETTER_AUTH_SECRET, (statement) => NEW.test(statement));
   await old.q("create role app");
   await old.q("grant select, insert, update, delete on all tables in schema public to app");
   await old.q("grant usage on all sequences in schema public to app");
@@ -211,7 +292,7 @@ export async function proveKeys(asProduction, signIn) {
   await asProduction("without-its-tables", { ...settings, DATABASE_URL: old.url }, async (base) => {
     const token = tokenFor(base);
     const was = await asItWas(base, token);
-    check("On a database without the new tables, and none may be made, /eve/v1/mcp answers as it was", was.differ.length === 0, was.differ.join("; "));
+    check("On a database without the new tables, nor the ways' new column, and none may be made, /eve/v1/mcp answers as it was", was.differ.length === 0, was.differ.join("; "));
     const rule = /The rules signed and on: ([^,.]+)/.exec((await whole(base, "POST", MCP, { bearer: token, body: LIST })).text)?.[1] ?? "";
     const got = await whole(base, "POST", MCP, { bearer: token, body: ask(rule) });
     check("and a signed-in agent is still answered", got.told?.result?.structuredContent?.status !== undefined && got.told.result.isError !== true, got.text.replace(/\s+/g, " ").slice(0, 160));

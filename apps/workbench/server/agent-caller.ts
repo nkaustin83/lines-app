@@ -7,6 +7,7 @@
 // agents/brief, as sign-in.ts's plugins are. The workbench server is built into the Brief, where only the Brief's own packages are.
 import { agentSignIn, mayConnect } from "./agent-access.ts";
 import type { PeoplePool } from "./people.ts";
+import { personOf } from "./person.ts";
 import { type Outside, roleOf, type Role, signerOf } from "./sign-in.ts";
 
 export type AgentCaller = { userId: string; handle: string; role: Role; clientId: string };
@@ -50,7 +51,7 @@ export async function agentCaller(request: Request, outside: Pick<Outside, "env"
     const clientId = typeof payload["azp"] === "string" ? payload["azp"] : typeof payload["client_id"] === "string" ? payload["client_id"] : null;
     if (!userId || !clientId) return null;
     if (!(await (deps.allowed ?? consentStands(deps.pool))(userId, clientId))) return null;
-    const [user] = (await deps.pool().query(`select "id", "login", "githubId", "name", "email", "emailVerified", "role" from "lines_user" where "id" = $1`, [userId])).rows;
+    const user = await personOf(deps.pool(), userId);
     if (!user) return null;
     const role = roleOf(outside as Outside, user);
     const handle = signerOf(user);

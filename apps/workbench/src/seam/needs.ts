@@ -123,7 +123,7 @@ export function needViews(now: ShellNow): (p: Pointer) => EntityView | null {
     if (p.app !== APP) return null;
     if (p.type === "people" && p.id === REFS.people.id) {
       const rows = (now.waiting ?? []).map((w) => ({ label: w.name, value: `waits since ${when(w.since)}`, opens: REFS.people }));
-      return view(REFS.people, rows.length ? "People waiting for your yes" : "No one waits for your yes", rows, "Lines' accounts", "Rules, then People at its top: Member, Admin, or No on each row.");
+      return view(REFS.people, rows.length ? "People waiting for your yes" : "No one waits for your yes", rows, "Lines' accounts", "Settings, People: Member, Admin, or No on each row.");
     }
     if (p.type === "sent") {
       const d = (now.sent ?? []).find((x) => x.key === p.id);

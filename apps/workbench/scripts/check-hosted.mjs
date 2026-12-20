@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 const dist = resolve(process.argv[2] ?? fileURLToPath(new URL("../dist", import.meta.url)));
 /** No page built may hold one. */
 const EVERYWHERE = [
-  [/\/eve\/v1(?!\/lines\/(?:rules|race|race\/missed|running|labels|who|people|chat|drafts|kept|comments|agents|auth\/oauth2\/consent|auth\/oauth2\/authorize|sign-in\?another|sign-in\?create|sign-in\?with=google&create|sign-in\?with=google|sign-in\/code|sign-in\/enter|link\/github|unlink\/github|app-key|brief-today|setup\/repos|setup\/channels|setup|sign-in\?create&then=setup|sign-in\?with=google&create&then=setup|sign-in|sign-out)(?=["'`])|\/mcp(?:-key)?(?=["'`]))/, "a route it may not ask"],
+  [/\/eve\/v1(?!\/lines\/(?:rules|race|race\/missed|running|labels|who|people|chat|drafts|kept|comments|agents|auth\/oauth2\/consent|auth\/oauth2\/authorize|sign-in\?another|sign-in\?create|sign-in\?with=google&create|sign-in\?with=google|sign-in\/code|sign-in\/enter|ways|app-key|brief-today|setup\/repos|setup\/channels|setup|sign-in\?create&then=setup|sign-in\?with=google&create&then=setup|sign-in|sign-out)(?=["'`])|\/mcp(?:-key)?(?=["'`]))/, "a route it may not ask"],
   [/eve\/client/, "eve's client"],
   [/sessions\.create/, "eve's client"],
   [/127\.0\.0\.1:4328/, "the agent's dev port"],

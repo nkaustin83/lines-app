@@ -3,7 +3,7 @@
 import { Button, Notice, Tag } from "@wxbase/ui";
 import { useState, useSyncExternalStore } from "react";
 
-import { type PeopleDoor, type Person, type Press, waitingIn } from "./people-door.ts";
+import { type PeopleDoor, type Person, type Press, removingThem, waitingIn, waysSaid } from "./people-door.ts";
 
 const ROLE = { owner: "Owner", admin: "Admin", member: "Member", waiting: "Waiting" } as const;
 
@@ -54,9 +54,9 @@ function Row({ p, door, onDone }: { p: Person; door: PeopleDoor; onDone: (words:
         ) : (
           <>
             <Tag>{ROLE[p.role]}</Tag>
-            {p.named ? null : (
+            {p.role === "owner" ? null : (
               <>
-                {p.role === "member" ? a("Make admin", "admin", `${nameOf(p)} is an admin.`) : a("Make member", "member", `${nameOf(p)} is a member.`)}
+                {p.named ? null : p.role === "member" ? a("Make admin", "admin", `${nameOf(p)} is an admin.`) : a("Make member", "member", `${nameOf(p)} is a member.`)}
                 <Button disabled={busy} aria-expanded={sure} aria-label={`Remove: ${nameOf(p)}`} onClick={() => setSure(true)}>
                   Remove
                 </Button>
@@ -65,10 +65,11 @@ function Row({ p, door, onDone }: { p: Person; door: PeopleDoor; onDone: (words:
           </>
         )}
       </div>
+      {waysSaid(p) ? <p data-their-ways="" className="m-0 text-sm text-text-2">{waysSaid(p)}</p> : null}
       {p.named && p.role !== "owner" ? <p className="m-0 text-sm text-text-2">In by LINES_ADMINS, which is changed on Vercel.</p> : null}
       {sure ? (
         <div className="flex flex-wrap items-center gap-2">
-          <p className="m-0 text-sm text-text-2">{nameOf(p)} is signed out everywhere, and would have to ask again.</p>
+          <p className="m-0 text-sm text-text-2">{removingThem(p, nameOf(p))}</p>
           {a("Remove them", "remove", `${nameOf(p)} is removed, and signed out everywhere.`)}
           <Button tone="quiet" onClick={() => setSure(false)}>
             Cancel

@@ -14,6 +14,7 @@ import { getMigrations } from "better-auth/db/migration";
 import { emailOTP } from "better-auth/plugins";
 
 import { build } from "./build.ts";
+import { inSettings } from "./settings-at.ts";
 import { hostedRoutes, type Rules } from "../server/hosted.ts";
 import { CLIENT_SECRET, madeUpAuth, madeUpGitHub } from "../server/made-up-auth.mjs";
 import type { PeoplePool } from "../server/people.ts";
@@ -89,7 +90,7 @@ test.beforeAll(async () => {
   Object.assign(env, { BETTER_AUTH_URL: address, BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: "ana, dana@example.com", ...WAYS.google, ...WAYS.email });
   made = await madeUpAuth({ betterAuth, getMigrations, PGlite, signInOptions: (e: Env, pool: unknown) => signInOptions(e, pool, { emailOTP: emailOTP as never }) }, env as Env);
   auth = made.auth;
-  await made.db.query(/create table if not exists "lines_codes"[^;]*;/.exec(SQL)![0]);
+  for (const one of [/create table if not exists "lines_codes"[^;]*;/, /create table if not exists "lines_kept"[^;]*;/, /create unique index if not exists "lines_account_email"[^;]*;/, /create unique index if not exists "lines_account_one_email"[^;]*;/]) await made.db.query(one.exec(SQL)![0]);
 });
 test.afterAll(() => {
   globalThis.fetch = realFetch;
@@ -265,23 +266,144 @@ test("by GitHub, as before: an admin goes straight in", async ({ browser }) => {
   await expect(page.locator("[data-ruleset]")).toHaveCount(1, { timeout: 15_000 });
 });
 
-test("Your account: one who came by a code links GitHub by a press, sees it linked, and unlinks it", async ({ browser }) => {
+/** Integrations, open: the ways in. */
+const account = async (page: Page) => {
+  await expect(page.locator("[data-ruleset]")).toHaveCount(1, { timeout: 15_000 });
+  await inSettings(page, "integrations");
+  await expect(page.locator("[data-ways] [data-way]").first()).toBeVisible();
+  return page.locator("[data-ways]");
+};
+const said = (page: Page) => page.locator("[data-ways]").getByRole("status");
+
+test("Ways in: one who came by a code adds GitHub, sees it added on the way back, and removes it", async ({ browser }) => {
   const page = await fresh(browser);
   await page.goto(`${address}/admin.html`);
   await askCode(page, "dana@example.com");
   await giveCode(page, codeFor("dana@example.com"));
-  await expect(page.locator("[data-ruleset]")).toHaveCount(1, { timeout: 15_000 });
-  await button(page, "Your account").click();
-  const panel = page.locator("[data-account]");
-  await expect(panel.locator('[data-github="none"]')).toBeVisible();
+  const ways = await account(page);
+  const gitHub = ways.locator('[data-way="github"]');
+  await expect(gitHub).toContainText("Not added. Add it to change rules with your own GitHub account");
+  // The address they came by stays, and there is none to add.
+  await expect(ways.locator('[data-way="email"]')).toContainText("You came in this way");
+  await expect(ways.getByRole("button")).toHaveText(["Add GitHub", "Add Google"]);
   await shot(page, "ways-6-account");
   signsIn.says = { login: "dana-gh", id: 4242, name: "Dana on GitHub", email: "dana@example.com", verified: true, expires: 28800 };
-  await button(page, "Link GitHub").click();
-  await expect(page).toHaveURL(/\/admin\.html/);
-  await expect(page.locator("[data-ruleset]")).toHaveCount(1, { timeout: 15_000 });
-  await button(page, "Your account").click();
-  await expect(panel.locator('[data-github="linked"]')).toContainText("dana-gh");
-  await button(page, "Unlink GitHub").click();
-  await button(page, "Your account").click();
-  await expect(panel.locator('[data-github="none"]')).toBeVisible();
+  await button(page, "Add GitHub").click();
+  // Back in Integrations, which says so once: the address bar no longer does.
+  await expect(said(page)).toHaveText("GitHub is added. From now on it opens this account.");
+  await expect(page).toHaveURL(/\/admin\.html\?layout=canvas&settings=integrations$/);
+  await expect(gitHub).toContainText("dana-gh");
+  await expect(gitHub).toContainText("Added ");
+  await button(page, "Remove GitHub").click();
+  await expect(gitHub).toContainText("your changes to rules go by Lines' own GitHub App. Everywhere else you are signed in is signed out. Your keys and applications stay.");
+  await shot(page, "ways-7-remove");
+  await button(page, "Keep it").click();
+  await expect(gitHub).toContainText("Added ");
+  await button(page, "Remove GitHub").click();
+  await button(page, "Remove it").click();
+  await expect(said(page)).toHaveText("GitHub is removed. Everywhere else you were signed in is signed out.");
+  await expect(button(page, "Add GitHub")).toBeVisible();
+});
+
+for (const scheme of ["light", "dark"] as const)
+  test(`Ways in, ${scheme}: one who came by GitHub adds Google and an email address; a wrong code, and one that is another's, add nothing`, async ({ browser }) => {
+    const taken = await fresh(browser);
+    await taken.goto(`${address}/admin.html?create`);
+    await taken.getByLabel("Your name").fill("Someone Else");
+    await askCode(taken, "taken@home.example");
+    await giveCode(taken, codeFor("taken@home.example"), "Create my account");
+    await expect(taken.getByRole("heading", { name: "Your account is made" })).toBeVisible();
+    await made.db.query(`delete from "lines_rate_limit"`);
+
+    signsIn.says = { login: "ana", id: 7, name: "Ana", email: "ana@example.com", verified: true, expires: 28800 };
+    const page = await fresh(browser, scheme);
+    await page.goto(`${address}/admin.html`);
+    await button(page, "Sign in with GitHub").click();
+    const ways = await account(page);
+    await expect(ways.locator('[data-way="github"]')).toContainText(/ana.*You came in this way, \w+ \d+\. It stays\./);
+    await expect(ways.getByRole("button")).toHaveText(["Add Google", "Add an email address"]);
+    await shot(page, `ways-8-${scheme}`);
+    google = { ...google, email: "ana@at-google.example" };
+    await button(page, "Add Google").click();
+    await expect(said(page)).toHaveText("Google is added. From now on it opens this account.");
+    await expect(ways.locator('[data-way="google"]')).toContainText("ana@at-google.example");
+
+    // An address, by the keyboard alone: its field has the focus, and so has the code's.
+    const email = ways.locator('[data-way="email"]');
+    const ask = async (address: string) => {
+      await page.keyboard.type(address);
+      const before = mail.length;
+      await page.keyboard.press("Enter");
+      await expect(email.locator('[data-add-address="code"]:not([data-busy])')).toBeVisible();
+      await expect.poll(() => mail.length).toBe(before + 1);
+    };
+    await button(page, "Add an email address").click();
+    await expect(email.getByLabel("Your email address")).toBeFocused();
+    await ask("taken@home.example");
+    await expect(email.getByLabel("The code")).toBeFocused();
+    await page.keyboard.type("000000");
+    await page.keyboard.press("Enter");
+    await expect(email.getByRole("alert")).toContainText("That code is not right");
+    await shot(page, `ways-9-wrong-${scheme}`);
+    await email.getByLabel("The code").fill(codeFor("taken@home.example"));
+    await button(page, "Add it").click();
+    await expect(email.getByRole("alert")).toContainText("That address already has its own Lines account here.");
+    await button(page, "Use another address").click();
+    await email.getByLabel("Your email address").fill("");
+    await ask("ana@home.example");
+    await email.getByLabel("The code").fill(codeFor("ana@home.example"));
+    await button(page, "Add it").click();
+    await expect(said(page)).toHaveText("Your email address is added. From now on it opens this account.");
+    await expect(email).toContainText("ana@home.example");
+    await shot(page, `ways-10-all-${scheme}`);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await ways.scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await shot(page, `ways-11-phone-${scheme}`);
+
+    // Signed out, and in by the address: the same person.
+    const again = await fresh(browser);
+    await again.goto(`${address}/admin.html`);
+    await askCode(again, "ana@home.example");
+    await giveCode(again, codeFor("ana@home.example"));
+    await account(again);
+    await expect(again.locator("[data-account]")).toContainText("Signed in as Ana");
+  });
+
+test("only the ways that are on are shown; and the sign-in page says in one line what one with an account does, but not where there is one way", async ({ browser }) => {
+  const line = "Have an account already? Sign in the way you made it, then add other ways in Settings, Integrations.";
+  const page = await fresh(browser);
+  await page.goto(`${address}/admin.html`);
+  await expect(page.getByText(line)).toBeVisible();
+  await shot(page, "ways-12-sign-in");
+  await button(page, "Sign in with Google").click();
+  await expect(page.getByRole("heading", { name: "Ask the owner" })).toBeVisible();
+  await expect(page.getByText(line)).toBeVisible();
+  await shot(page, "ways-13-no-account");
+  for (const n of [...Object.keys(WAYS.google), ...Object.keys(WAYS.email)]) env[n] = undefined;
+  await page.goto(`${address}/admin.html`);
+  await expect(button(page, "Sign in with GitHub")).toBeVisible();
+  await expect(page.getByText(line)).toHaveCount(0);
+  signsIn.says = { login: "ana", id: 7, name: "Ana", email: "ana@example.com", verified: true, expires: 28800 };
+  await button(page, "Sign in with GitHub").click();
+  const ways = await account(page);
+  await expect(ways.locator("[data-way]")).toHaveCount(1);
+  await expect(ways.getByRole("button")).toHaveCount(0);
+});
+
+test("a Google that is another account's: a page says what to do, and the person is still signed in", async ({ browser }) => {
+  const theirs = await fresh(browser);
+  await theirs.goto(`${address}/admin.html?create`);
+  await button(theirs, "Create with Google").click();
+  await expect(theirs.getByRole("heading", { name: "Your account is made" })).toBeVisible();
+  signsIn.says = { login: "ana", id: 7, name: "Ana", email: "ana@example.com", verified: true, expires: 28800 };
+  const page = await fresh(browser);
+  await page.goto(`${address}/admin.html`);
+  await button(page, "Sign in with GitHub").click();
+  await account(page);
+  await button(page, "Add Google").click();
+  await expect(page.getByText(/That Google account already has its own Lines account here\. (The owner|You) can remove that account in Settings, People\. Then add it here\. Nothing changed\./)).toBeVisible();
+  await shot(page, "ways-14-taken");
+  await page.goto(`${address}/admin.html?layout=canvas`);
+  await expect((await account(page)).locator('[data-way="google"]')).toContainText("Not added.");
 });

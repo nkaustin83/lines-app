@@ -150,7 +150,7 @@ else {
   // Its own store, so nothing of his own drafts in this browser is read or changed.
   const store = { getItem: (k: string) => sessionStorage.getItem(`lines-walk:${k}`), setItem: (k: string, v: string) => sessionStorage.setItem(`lines-walk:${k}`, v) };
   const door = signedIn
-    ? rulesDoor({ built, me, owner, store, host: hostedPlace({ handle: owner, fetch: ask, go, races: true, wait: () => new Promise((r) => setTimeout(r, 2000)) }), drafter: `${owner}, by hand` })
+    ? rulesDoor({ built, me, owner, store, host: hostedPlace({ fetch: ask, go, races: true, wait: () => new Promise((r) => setTimeout(r, 2000)) }), drafter: `${owner}, by hand` })
     : readOnlyDoor({ built, owner, store, person: me.id, signIn: () => show("sign-in") });
   if (signedIn && !sessionStorage.getItem("lines-walk-draft")) {
     sessionStorage.setItem("lines-walk-draft", "made");
@@ -158,6 +158,7 @@ else {
   }
   const seam = seamOver(door, owner, "on GitHub");
   const plug = thinkingPort(seam, async () => ({ says: "No agent is plugged in here." }), { plug: "lines", generated: false, unread: "No agent is plugged in here." });
-  mountWorkbench({ door, seam, plug, me });
+  const here = signedIn ? { name: owner, under: `GitHub: ${owner}`, out: async () => (go("/"), null) } : { name: me.name, under: "Not signed in.", signIn: () => show("sign-in") };
+  mountWorkbench({ door, seam, plug, me, shell: { here } });
 }
 mountGuide();

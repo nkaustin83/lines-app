@@ -13,6 +13,7 @@ import { newRule } from "./new-rule.ts";
 
 import { build } from "./build.ts";
 import { looksAt } from "./looks-at.ts";
+import { inSettings, openMenu, signOut } from "./settings-at.ts";
 import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 import { jwt } from "better-auth/plugins";
@@ -198,14 +199,14 @@ test("before anyone signs in, the admin's page is the one to sign in on, and no 
 test("the owner signs in, writes a rule, converts it, and it is a commit in their repo", async ({ page }) => {
   await signIn(page);
   await inRules(page);
-  await expect(tags(page)).toHaveText([owner, `${owner}/lines`, "main"]);
+  await expect(tags(page)).toHaveText([`${owner}/lines`, "main"]);
   await expect(row(page, "type").getByRole("button", { name: "Race", exact: true })).toBeVisible();
   await write(page);
   await button(page, "Convert").click();
   await expect(row(page, "stale")).toContainText("Accepted");
   await expect(page.getByRole("status")).toContainText("Deploy. The rule is in Rules, and Vercel is building it.");
   await expect(page.getByRole("link", { name: "The commit" })).toHaveAttribute("href", new RegExp(`^https://github\\.com/${owner}/lines/commit/[a-f0-9]{40}$`));
-  await expect(tags(page)).toHaveText([owner, `${owner}/lines`, "main", "Deploying"]);
+  await expect(tags(page)).toHaveText([`${owner}/lines`, "main", "Deploying"]);
   expect(gitHub.messages()).toHaveLength(2);
   expect(JSON.parse(file("rules/yeses.json")).yeses.slice(4).map((y: any) => [y.kind, y.rule, y.by])).toEqual([["accept", "stale", owner]]);
   expect(JSON.parse(file("rules/stale/rule.json")).acceptedBy).toBe(owner);
@@ -313,7 +314,7 @@ test("rules kept in another repo: Rules, New rule, the form and Applications eac
     await expect(page.locator("[data-ruleset]")).not.toContainText(/is updating|can ask it now/);
     await expect(tags(page)).not.toContainText(["Deploying"]);
     await looksAt(page, "4-converted", page.locator("[data-ruleset]"));
-    await button(page, "Your account").click();
+    await inSettings(page, "integrations");
     await expect(applications(page)).toContainText("Your rules are kept in another repo, and an application can ask only the rules in this Lines' own.");
     await expect(button(page, "Connect an application")).toBeVisible();
     await looksAt(page, "5-applications", applications(page));
@@ -338,12 +339,12 @@ test("off and on are commits, and another admin may look and change nothing", as
   await expect(row(page, "type").getByText("Off", { exact: true })).toBeVisible();
   expect(JSON.parse(file("rules/yeses.json")).yeses.at(-1)).toMatchObject({ kind: "off", rule: "type", by: owner });
   const writes = gitHub.messages().length;
-  await button(page, "Sign out").click();
+  await signOut(page);
   await expect(page).toHaveURL(`${address}/`);
   signsInAs("ana", 8);
   await signIn(page);
   await inRules(page);
-  await expect(tags(page).first()).toHaveText("ana");
+  await expect(page.locator("[data-rail-who]")).toContainText("ana");
   await expect(row(page, "type").getByText("Off", { exact: true })).toBeVisible();
   // An admin who is not the owner accepts nothing: their draft goes to the owner by Send to owner.
   await write(page);
@@ -366,7 +367,7 @@ test("someone with no account is told so, and is not let in", async ({ page }) =
   signsInAs(owner, 7);
   await button(page, "Try another account").click();
   await expect(bar(page)).toBeVisible();
-  await button(page, "Sign out").click();
+  await signOut(page);
   await expect(page).toHaveURL(`${address}/`);
   await page.goto(`${address}/admin.html?refused`);
   await button(page, "Back to Lines").click();
@@ -380,7 +381,7 @@ test("with pull requests, a yes says it counts once merged, and the draft stays"
   via = "pr";
   await signIn(page);
   await inRules(page);
-  await expect(tags(page)).toHaveText([owner, `${owner}/lines`, "main", "by pull request"]);
+  await expect(tags(page)).toHaveText([`${owner}/lines`, "main", "by pull request"]);
   await write(page);
   await button(page, "Convert").click();
   await expect(page.locator("[data-lap-words]")).toContainText("Waits for your merge. Merge it on GitHub with a merge commit, not squashed, and it counts.");
@@ -431,6 +432,8 @@ test("a press over rules that moved since is refused, and what moved is kept", a
 // Accounts and the chat. Nate's words, Dec 11: "The user needs to have the ability to chat about what's going on in Lines and
 // iterate with the agent to craft the rules they want. I also noticed we don't have a create account portal or method".
 const SHOTS = process.env["LINES_SHOTS"];
+/** The whole page as it is, where LINES_PHASE_H names a folder. */
+const whole = async (page: Page, name: string) => { const to = process.env["LINES_PHASE_H"]; if (to) await page.screenshot({ path: join(to, `${name}.png`) }); };
 const shot = async (page: Page, name: string) => void (SHOTS && (await page.screenshot({ path: join(SHOTS, `${name}.png`) })));
 const ask = async (page: Page, words: string) => {
   await page.getByLabel("Ask or direct the work").fill(words);
@@ -455,8 +458,9 @@ test("a person creates an account and waits, the owner says yes, and they are in
   signsInAs(owner, 7);
   await signIn(page);
   await inRules(page);
-  await expect(tags(page)).toHaveText([owner, `${owner}/lines`, "main"]);
-  await page.getByRole("button", { name: "People 1 waiting" }).click();
+  await expect(tags(page)).toHaveText([`${owner}/lines`, "main"]);
+  await expect(page.locator("[data-rail-who]")).toHaveAttribute("aria-label", /1 person waits for your yes/);
+  await inSettings(page, "people");
   const people = page.locator("[data-people]");
   await expect(people.getByRole("region", { name: "Waiting for your yes: 1" })).toContainText("mallory");
   await shot(page, "accounts-3-people");
@@ -468,9 +472,14 @@ test("a person creates an account and waits, the owner says yes, and they are in
 
   await button(theirs, "Look again").click();
   await expect(bar(theirs)).toBeVisible();
-  await expect(tags(theirs)).toHaveText(["mallory", "member"]);
+  await expect(tags(theirs)).toHaveText(["member"]);
   await expect(row(theirs, "type")).toBeVisible();
-  await expect(theirs.getByRole("button", { name: /^People/ })).toHaveCount(0);
+  // People is the owner's: a member's Settings has no row for it, and its address opens nothing.
+  await (await openMenu(theirs)).getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(theirs.locator("[data-settings-row]")).toHaveText([/Integrations/]);
+  await theirs.goto(`${address}/admin.html?layout=canvas&settings=people`);
+  await expect(bar(theirs)).toBeVisible();
+  await expect(theirs.locator("[data-settings-page]")).toHaveCount(0);
   await shot(theirs, "accounts-4-member");
   // They write a draft, and send it to the owner: the orchestrator's call, Dec 11, B. Their own copy stays.
   await write(theirs);
@@ -480,6 +489,7 @@ test("a person creates an account and waits, the owner says yes, and they are in
   await expect(row(theirs, "stale")).toContainText("Sent to the owner");
   expect(gitHub.messages()).toHaveLength(1);
   // The owner sees it, with who sent it, takes it as a draft of their own, and converts it by the one press.
+  await button(page, "Back to Rules").click();
   await page.reload();
   await expect(row(page, "stale")).toContainText("Sent by mallory");
   await shot(page, "accounts-5-sent");
@@ -490,7 +500,7 @@ test("a person creates an account and waits, the owner says yes, and they are in
   expect(JSON.parse(file("rules/stale/rule.json")).acceptedBy).toBe(owner);
   expect((await made.db.query(`select * from "lines_drafts"`)).rows).toEqual([]);
   await expect(row(theirs, "stale")).toContainText("Draft");
-  await page.getByRole("button", { name: /^People/ }).click();
+  await inSettings(page, "people");
 
   await people.getByRole("button", { name: "Remove: mallory" }).click();
   await people.getByRole("button", { name: "Remove them: mallory" }).click();
@@ -510,7 +520,7 @@ test("a no leaves nothing of them", async ({ browser, page }) => {
   signsInAs(owner, 7);
   await signIn(page);
   await inRules(page);
-  await page.getByRole("button", { name: /^People/ }).click();
+  await inSettings(page, "people");
   await page.getByRole("button", { name: "No: mallory" }).click();
   await expect(page.locator("[data-people]").getByRole("status")).toContainText("You said no to mallory");
   expect((await made.rows("lines_user")).map((u) => u["login"])).toEqual([owner]);
@@ -697,8 +707,8 @@ test("pins, notes and Suggested follow the person to another device, are theirs 
   await expect(ana.getByRole("region", { name: "Pinned" })).not.toContainText("type");
   await expect(row(ana, "priority").getByRole("button", { name: /^Has a note/ })).toHaveCount(0);
   await ana.context().close();
-  // Forget what I kept here, in Your account: asked once more, then gone, on the server and here.
-  await button(two, "Your account").click();
+  // Forget what I kept here, in Integrations: asked once more, then gone, on the server and here.
+  await inSettings(two, "integrations");
   const kept = two.locator("[data-kept-here]");
   await expect(kept).toContainText("Only you see them.");
   for (const scheme of ["light", "dark"] as const) {
@@ -798,9 +808,9 @@ test("a rule's comments: the owner names a member, it is in their Needs you, the
 });
 
 // G2 redone: an agent asks to connect. Signed out, the person signs in first and comes back to the same request; the Allow page names
-// the agent as it names itself, where it came from, and where its access goes; Allow sends the code to the agent; Your account lists
+// the agent as it names itself, where it came from, and where its access goes; Allow sends the code to the agent; Integrations lists
 // it, and Disconnect ends it.
-test("an agent connects: sign in first and come back, Allow, it is listed in Your account, and Disconnect ends it; light, dark, and a phone", async ({ browser }) => {
+test("an agent connects: sign in first and come back, Allow, it is listed in Integrations, and Disconnect ends it; light, dark, and a phone", async ({ browser }) => {
   test.setTimeout(90_000);
   agentFetches = [];
   const resource = `${address}/eve/v1/mcp`;
@@ -844,7 +854,7 @@ test("an agent connects: sign in first and come back, Allow, it is listed in You
   // Applications lists it; Disconnect asks once more, then ends it.
   await page.goto(`${address}/admin.html?layout=canvas`);
   await expect(bar(page)).toBeVisible();
-  await button(page, "Your account").click();
+  await inSettings(page, "integrations");
   const panel = page.locator("[data-applications]");
   await expect(panel.locator(`[data-application="${AGENT_ID}"]`)).toContainText(/Made-up Agent\s*signed in/);
   await expect(panel.locator(`[data-application="${AGENT_ID}"]`)).toContainText("It has not asked yet.");
@@ -888,7 +898,7 @@ const back = (page: Page) => applications(page).getByRole("button", { name: "Bac
 const account = async (page: Page) => {
   await page.goto(`${address}/admin.html?layout=canvas`);
   await expect(bar(page)).toBeVisible();
-  await button(page, "Your account").click();
+  await inSettings(page, "integrations");
   await expect(applications(page)).toContainText(/Nothing is connected\.|Disconnect/);
 };
 /** One ask by a key, as the ask tool makes it: who it is, whether it may, and the row kept. Null: let in by no one. */
@@ -982,13 +992,13 @@ test("by keyboard alone: pick Claude Code, name it, copy its one block, and the 
   await context.close();
 });
 
-test("a key that is shown is never lost without a word: Back, Sign in instead, and Your account each ask first, and Stay here keeps the very same key", async ({ page }) => {
+test("a key that is shown is never lost without a word: Back, Sign in instead, People, the way back and Sign out each ask first, and Stay here keeps the very same key", async ({ page }) => {
   await signIn(page);
   await account(page);
   const panel = applications(page);
   const key = await makesKey(page);
-  for (const away of ["Back", "Sign in instead", "Your account", "Back to Rules"]) {
-    await (away === "Back" ? back(page) : button(page, away)).click();
+  for (const away of ["Back", "Sign in instead", "People", "Back to Rules", "Sign out"]) {
+    await (away === "Back" ? back(page).click() : away === "People" ? page.locator('[data-settings-row="people"]').click() : away === "Sign out" ? signOut(page) : button(page, away).click());
     await expect(panel.locator("[data-leaving]"), away).toContainText("This key is shown only now. If you leave, it stays in your list, but you cannot see it again.");
     await expect(panel.locator("[data-block]")).toBeHidden();
     await button(page, "Stay here").click();
@@ -1002,10 +1012,10 @@ test("a key that is shown is never lost without a word: Back, Sign in instead, a
   // Leave goes where it was asked to, and the key stays in the list, unseen.
   const second = await makesKey(page);
   await expect(panel).toContainText("Claude Code, laptop 2: its key is in this.");
-  await button(page, "Your account").click();
+  await button(page, "Back to Rules").click();
   await button(page, "Leave").click();
   await expect(panel).toHaveCount(0);
-  await button(page, "Your account").click();
+  await inSettings(page, "integrations");
   await expect(panel.locator('[data-way="key"]')).toHaveCount(2);
   await expect(panel).not.toContainText("You left while");
   expect(await page.content()).not.toContain(second.slice(10));
@@ -1189,7 +1199,7 @@ test("Applications, every state as a person meets it; nothing past the side, and
   await theirs.getByRole("button", { name: "Needs you" }).first().click();
   await expect(applications(theirs)).toHaveCount(0);
   await theirs.getByRole("button", { name: "Rules" }).first().click();
-  await button(theirs, "Your account").click();
+  await inSettings(theirs, "integrations");
   await expect(applications(theirs)).toContainText("You left while the key for Claude Code, laptop was shown.");
   await looksAt(theirs, "26-left-and-came-back", applications(theirs));
   await theirs.context().close();
@@ -1222,7 +1232,7 @@ test("Applications, every state as a person meets it; nothing past the side, and
   await late.goto(`${address}/admin.html?layout=canvas`);
   await expect(bar(late)).toBeVisible();
   down = true;
-  await button(late, "Your account").click();
+  await inSettings(late, "integrations");
   await expect(applications(late)).toContainText("This Lines could not reach its database, so your applications could not be read. What is connected has not changed.");
   await looksAt(late, "24-list-not-read", applications(late));
   down = false;
@@ -1249,7 +1259,7 @@ test("Needs you shows what waits on the owner: a person waiting and a draft sent
     await shot(page, `shell-0-needs-${scheme}-${width}`);
     if (width === 1280 && scheme === "light") {
       await page.getByRole("button", { name: "Open it" }).first().click();
-      await expect(page.getByRole("dialog").first()).toContainText("Rules, then People at its top");
+      await expect(page.getByRole("dialog").first()).toContainText("Settings, People");
     }
     await page.context().close();
   }
@@ -1386,4 +1396,292 @@ test("At a glance: waiting, rules signed, the last race, and the last Brief, eac
     await page.emulateMedia({ colorScheme: scheme });
     await shot(page, `shell-2-glance-${scheme}`);
   }
+});
+
+// The rail's foot, and Settings' own pages: Nate's words of Dec 19. "We need a section in the rail like Vercel's Sidebar Footer User Menu."
+// And: "Your Account needs to be named "Integrations" and moved into settings. People also needs to be moved into settings."
+
+/** mallory has asked to join, and the owner is in Rules. */
+const ownerWithOneWaiting = async (browser: import("@playwright/test").Browser, size = { width: 1280, height: 800 }) => {
+  const theirs = await (await browser.newContext()).newPage();
+  signsInAs("mallory", 9);
+  await theirs.goto(`${address}/admin.html?refused`);
+  await button(theirs, "Create an account").click();
+  await expect(theirs.getByRole("heading", { name: "Your account is made" })).toBeVisible();
+  await theirs.context().close();
+  const page = await (await browser.newContext({ viewport: size })).newPage();
+  signsInAs(owner, 7);
+  await signIn(page);
+  await inRules(page);
+  return page;
+};
+const who = (page: Page) => page.locator("[data-rail-who]");
+const settingsPage = (page: Page) => page.locator("[data-settings-page]");
+
+test("the README's way, on a wide screen: the name at the rail's foot, the gear, then People, and Integrations with Connect an application", async ({ browser }) => {
+  const page = await ownerWithOneWaiting(browser);
+  // Seen with nothing opened: how many wait.
+  await expect(who(page)).toHaveAttribute("aria-label", `${owner}. Your menu. 1 person waits for your yes`);
+  // And the name is read whole beside it.
+  expect(await who(page).locator("span.truncate").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await whole(page, "1-rail-wide-light");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // The foot is at the rail's foot, whole, with nothing under it.
+  const [rail, at] = [await page.locator('[data-region="rail"]').boundingBox(), await page.locator("[data-rail-foot]").boundingBox()];
+  expect(Math.abs(rail!.y + rail!.height - (at!.y + at!.height))).toBeLessThanOrEqual(1);
+  await who(page).click();
+  const menu = page.locator("[data-rail-menu]");
+  await expect(menu.locator("button, a")).toHaveText(["", "1 person waits for your yes", "", "", "", "Home page", "Docs", "Sign out"]);
+  await expect(menu.locator("[data-menu-under]")).toHaveText(`Account made with GitHub: ${owner}`);
+  for (const [name, to] of [["Home page", "https://www.p-lines.co/"], ["Docs", "https://www.p-lines.co/docs"]] as const) await expect(menu.getByRole("link", { name })).toHaveAttribute("href", to);
+  await whole(page, "2-menu-wide-light");
+  await menu.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(page.locator("[data-settings-row]")).toHaveText([/Integrations/, /People.*1 waiting/]);
+  await page.locator('[data-settings-row="people"]').click();
+  await expect(settingsPage(page)).toContainText("mallory");
+  await expect(settingsPage(page)).toBeFocused();
+  await expect(page.locator('[data-region="top"]')).toContainText("Lines / Settings / People");
+  // What else the README names in People, by the page's own words.
+  for (const name of ["Admin: mallory", "Member: mallory", "No: mallory", "Keep this key"]) await expect(settingsPage(page).getByRole("button", { name, exact: true })).toHaveCount(1);
+  await expect(settingsPage(page).getByRole("heading", { name: "Lines' GitHub App key" })).toHaveCount(1);
+  await expect(settingsPage(page)).toContainText("Own tokens only");
+  await whole(page, "3-people-wide-light");
+  await page.locator('[data-settings-row="integrations"]').click();
+  const integrations = settingsPage(page);
+  await expect(integrations.getByRole("heading", { name: "Integrations" })).toBeVisible();
+  await expect(integrations.getByRole("heading", { name: "Ways in" })).toBeVisible();
+  await expect(integrations.getByRole("heading", { name: "Applications" })).toBeVisible();
+  await expect(integrations.getByRole("button", { name: "Connect an application" })).toBeVisible();
+  await whole(page, "4-integrations-wide-light");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await whole(page, "4-integrations-wide-dark");
+  await who(page).click();
+  await whole(page, "2-menu-wide-dark");
+  await page.keyboard.press("Escape");
+  // Nothing of either, nor of Sign out, is left in Rules.
+  await button(page, "Back to Rules").click();
+  await expect(settingsPage(page)).toHaveCount(0);
+  await expect(page.locator("[data-ruleset]").getByRole("button", { name: /Your account|^People|Sign out/ })).toHaveCount(0);
+  await page.context().close();
+});
+
+test("the README's way on a phone: the rail's corner first; each page covers the place and not the bottom row; Sign out is the third press", async ({ browser }) => {
+  const page = await ownerWithOneWaiting(browser, { width: 390, height: 844 });
+  // With the rail shut, the owner is told that something needs them, on the first tab.
+  await expect(page.locator('[data-tab="needs"]')).toContainText(/\d/);
+  // "with the square button at the bottom left", as the README says it.
+  const corner = (await page.locator("[data-phone-rail]").boundingBox())!;
+  expect(Math.abs(corner.width - corner.height)).toBeLessThanOrEqual(1);
+  expect([corner.x < 40, corner.y + corner.height > 844 - 40]).toEqual([true, true]);
+  await page.locator("[data-phone-rail]").click();
+  await expect(who(page)).toBeInViewport({ ratio: 1 });
+  await whole(page, "5-rail-phone-light");
+  await who(page).click();
+  const menu = page.locator("[data-rail-menu]");
+  await expect(menu).toBeInViewport({ ratio: 1 });
+  await whole(page, "6-menu-phone-light");
+  // Esc shuts the menu and leaves the rail; again, and the rail goes.
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(who(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(who(page)).toBeHidden();
+  for (const [which, says] of [["people", "mallory"], ["integrations", "Ways in"]] as const) {
+    await page.locator("[data-phone-rail]").click();
+    await who(page).click();
+    await menu.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(page.locator(`[data-settings-row="${which}"]`)).toBeInViewport({ ratio: 1 });
+    if (which === "people") await whole(page, "7-settings-phone-light");
+    await page.locator(`[data-settings-row="${which}"]`).click();
+    // The rail goes as the page comes.
+    await expect(who(page)).toBeHidden();
+    await expect(settingsPage(page)).toContainText(says);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await whole(page, `8-${which}-phone-${scheme}`);
+    }
+    await page.emulateMedia({ colorScheme: "light" });
+    // The place's own tab takes a person back to it.
+    await page.locator('[data-tab][aria-current="page"]').click();
+    await expect(settingsPage(page)).toHaveCount(0);
+  }
+  // Find, on a phone, to the very place under the page.
+  await page.locator("[data-phone-rail]").click();
+  await page.locator("[data-rail-settings]").click();
+  await page.locator('[data-settings-row="people"]').click();
+  await expect(settingsPage(page)).toBeVisible();
+  await page.locator("[data-find-open]").click();
+  await page.keyboard.type("Rules");
+  await whole(page, "16-find-over-people-phone-light");
+  await page.locator('[data-find-row="go"]').filter({ hasText: "Rules" }).first().click();
+  await expect(settingsPage(page)).toHaveCount(0);
+  await expect(page.locator("[data-ruleset]")).toBeVisible();
+  await whole(page, "17-after-find-phone-light");
+  // The menu's own line for who waits opens People, and the rail goes there too.
+  await page.locator("[data-phone-rail]").click();
+  await who(page).click();
+  await menu.getByRole("button", { name: "1 person waits for your yes" }).click();
+  await expect(settingsPage(page)).toContainText("mallory");
+  await expect(who(page)).toBeHidden();
+  // Three presses: the corner, the name, Sign out.
+  await page.locator("[data-phone-rail]").click();
+  await who(page).click();
+  await menu.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(`${address}/`);
+  await page.context().close();
+});
+
+test("with the rail hidden: who waits is still said, and Sign out is the third press", async ({ browser }) => {
+  const page = await ownerWithOneWaiting(browser);
+  await page.locator("[data-rail-toggle]").click();
+  await page.mouse.move(900, 400);
+  await expect(who(page)).toBeHidden();
+  await expect(page.locator("[data-rail-toggle]")).toHaveAttribute("aria-label", /^Show the rail\. \d/);
+  await whole(page, "9-rail-hidden-wide-light");
+  await page.locator("[data-rail-toggle]").click();
+  await who(page).click();
+  await page.locator("[data-rail-menu]").getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(`${address}/`);
+  await page.context().close();
+});
+
+test("by the keyboard alone: the menu opens, the arrows and Tab step through it, Esc gives the focus back, and a page opens and closes", async ({ browser }) => {
+  const page = await ownerWithOneWaiting(browser);
+  const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent ?? "");
+  await who(page).focus();
+  await page.keyboard.press("Enter");
+  expect(await focused()).toBe("Settings");
+  await page.keyboard.press("ArrowDown");
+  expect(await focused()).toBe("1 person waits for your yes");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  expect(await focused()).toBe("Sign out");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-rail-menu]")).toHaveCount(0);
+  await expect(who(page)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(page.locator('[data-settings-page="people"]')).toBeFocused();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(settingsPage(page)).toHaveCount(0);
+  // A Tab past the menu's end shuts it, so it never lies open behind a person.
+  await who(page).focus();
+  await page.keyboard.press("Enter");
+  for (let i = 0; i < 12 && (await page.locator("[data-rail-menu]").count()); i++) await page.keyboard.press("Tab");
+  await expect(page.locator("[data-rail-menu]")).toHaveCount(0);
+  await page.context().close();
+});
+
+test("the theme in the menu is the one in Settings, it stays after a reload, and System follows the device", async ({ browser }) => {
+  const page = await ownerWithOneWaiting(browser);
+  const mode = () => page.evaluate(() => document.documentElement.dataset["mode"]);
+  const pick = (name: string) => page.locator("[data-rail-menu]").getByRole("button", { name, exact: true });
+  await who(page).click();
+  await expect(pick("System")).toHaveAttribute("aria-pressed", "true");
+  await pick("Dark").click();
+  expect(await mode()).toBe("dark");
+  await pick("Settings").click();
+  await expect(page.locator('[data-setting="Mode"]').getByRole("button", { name: "Dark" })).toHaveAttribute("aria-pressed", "true");
+  await page.locator('[data-setting="Mode"]').getByRole("button", { name: "Light" }).click();
+  await who(page).click();
+  await expect(pick("Light")).toHaveAttribute("aria-pressed", "true");
+  await page.reload();
+  await inRules(page);
+  expect(await mode()).toBe("light");
+  await who(page).click();
+  await pick("System").click();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect.poll(mode).toBe("dark");
+  await page.context().close();
+});
+
+test("a page of Settings is left by every way there is to go: a place, Find, the rail, Back; a reload keeps it; and Back finds it again", async ({ browser }) => {
+  // Every way there is, one after another, each with its own look.
+  test.setTimeout(120_000);
+  const page = await ownerWithOneWaiting(browser);
+  const opens = async () => {
+    await inSettings(page, "people");
+    await expect(settingsPage(page)).toBeVisible();
+  };
+  const gone = async (on: string) => {
+    await expect(settingsPage(page), on).toHaveCount(0);
+    expect(page.url(), on).not.toContain("settings=");
+  };
+  await opens();
+  await page.reload();
+  await expect(settingsPage(page)).toContainText("mallory");
+  await page.goBack();
+  await gone("the browser's Back");
+  await page.goForward();
+  await expect(settingsPage(page)).toContainText("mallory");
+  await page.locator("[data-rail-back]").click();
+  await gone("Back to the rail");
+  await opens();
+  await page.locator("[data-place-back]").click();
+  await gone("the rail's own Back");
+  await opens();
+  await page.locator("[data-find-open]").click();
+  await page.keyboard.type("Needs you");
+  await page.locator("[data-find-row]").filter({ hasText: "Needs you" }).first().click();
+  await gone("Find");
+  await expect(page.locator('[data-layout="brief"]')).toBeVisible();
+  // Back from that place finds the page where it was, over Rules.
+  await page.goBack();
+  await expect(settingsPage(page)).toContainText("mallory");
+  // Find, to the very place that is under it.
+  await page.locator("[data-find-open]").click();
+  await page.keyboard.type("Rules");
+  await page.locator("[data-find-row]").filter({ hasText: "Rules" }).first().click();
+  await gone("Find, to the place under it");
+  await opens();
+  await page.locator("[data-find-open]").click();
+  await page.keyboard.type("Rules");
+  await expect(page.locator('[data-find-row="go"][aria-selected="true"]')).toContainText("Rules");
+  await page.keyboard.press("Enter");
+  await gone("Find, by Enter, to the place under it");
+  await expect(page.locator("[data-ruleset]")).toBeVisible();
+  // With the chat on the stage, a page still shows, and the chat is there after it.
+  await page.locator("[data-region=dock]").getByRole("button", { name: /^Chat/ }).click();
+  await opens();
+  await whole(page, "10-people-with-chat-wide-light");
+  await button(page, "Back to Rules").click();
+  await gone("with the chat open");
+  // Swapped, the chat is on the stage: a page takes the stage over it, and gives it back.
+  await page.locator('[data-trade="side"]').first().click();
+  await expect(page.locator("[data-chat-at]")).toHaveCount(1);
+  await opens();
+  await whole(page, "12-people-with-chat-swapped-wide-light");
+  await page.locator("[data-settings-page]").getByRole("button", { name: /^Back to / }).click();
+  await gone("with the chat swapped");
+  await expect(page.locator("[data-chat-at]")).toHaveCount(1);
+  await page.context().close();
+});
+
+test("a long name and a count at the foot: the name is cut and whole in the menu, and the count is not taken for Needs you's, by eye or by ear", async ({ browser }) => {
+  const page = await ownerWithOneWaiting(browser);
+  const long = "Alexandria Montgomery-Fitzgerald of Lines";
+  await made.db.query(`update "lines_user" set "name" = $1 where "login" = $2`, [long, owner]);
+  await page.reload();
+  await inRules(page);
+  const rail = page.locator('[data-region="rail"]');
+  // What a screen reader hears for each: the foot's says whose menu it is and who waits. Needs you's says what needs you.
+  await expect(rail.getByRole("button", { name: `${long}. Your menu. 1 person waits for your yes`, exact: true })).toBeVisible();
+  await expect(rail.getByRole("button", { name: /^Needs you 1 thing needs you$/ })).toBeVisible();
+  // Cut, with its end marked, and never pushing the count or the dots out of the rail.
+  for (const part of [who(page).locator(".wx-count"), who(page).locator("svg")]) await expect(part).toBeInViewport({ ratio: 1 });
+  expect(await rail.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await whole(page, `14-long-name-wide-${scheme}`);
+    await who(page).click();
+    await expect(page.locator("[data-menu-name]")).toHaveText(long);
+    expect(await page.locator("[data-menu-name]").evaluate((el) => el.scrollWidth <= el.clientWidth && getComputedStyle(el).textOverflow !== "ellipsis")).toBe(true);
+    await whole(page, `15-long-name-menu-wide-${scheme}`);
+    await page.keyboard.press("Escape");
+  }
+  await page.context().close();
 });

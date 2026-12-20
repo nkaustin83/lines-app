@@ -4,6 +4,7 @@
 //
 // It imports nothing that is not node's own: packages/rules is handed to it, by the channel that serves it in agents/brief.
 import type { Admin, Env, Outside } from "./sign-in.ts";
+import { wayRoutes } from "./ways.ts";
 import { draftRoutes } from "./drafts.ts";
 import { agentRoutes, type RulesOn } from "./agent-routes.ts";
 import { agentAuthRoutes } from "./agent-sign-in.ts";
@@ -16,7 +17,7 @@ import { type RaceKit, raceRoutes } from "./race.ts";
 import { behindOf, runningRoutes } from "./running.ts";
 import { setupRoutes } from "./setup/hosted-setup.ts";
 import type { SettingsPool } from "./settings.ts";
-import { admin, AT, callback, member, enterCode, linkGitHub, refused, ROUTES, sendCode, signIn, signOut, unlinkGitHub, who } from "./sign-in.ts";
+import { admin, AT, callback, member, enterCode, refused, ROUTES, sendCode, signIn, signOut, who } from "./sign-in.ts";
 
 /** What packages/rules gives, as docs/lanes/engine.md says it. */
 export type Texts = Readonly<Record<string, string>>;
@@ -55,6 +56,8 @@ export function ownRepoOf(env: Env): string | null {
   const [owner, repo] = [env["VERCEL_GIT_REPO_OWNER"], env["VERCEL_GIT_REPO_SLUG"]];
   return owner && repo && /^[A-Za-z0-9._-]+$/.test(owner) && /^[A-Za-z0-9._-]+$/.test(repo) ? `${owner}/${repo}` : null;
 }
+/** The branch that goes live, as Vercel says it of the build that is live: nothing but a production build knows. */
+export const liveBranchOf = (env: Env): string | null => (env["VERCEL_ENV"] === "production" ? env["VERCEL_GIT_COMMIT_REF"] || null : null);
 /**
  * Where the rules are kept in a repo that is not this Lines' own: then it runs none of them, since it runs the rules it was built with. Null
  * where they are one, whatever the letters' size, as GitHub reads them, and where it is not known which is its own.
@@ -76,7 +79,7 @@ export function repoOf(env: Env): { owner: string; repo: string; branch: string;
 
 const NOT_SET = "This Lines does not know which GitHub repo its rules are in. Its owner sets LINES_RULES_REPO and LINES_RULES_BRANCH, or LINES_RULES_VIA, on Vercel. Nothing changed.";
 const SIGN_IN_AGAIN = "Your GitHub sign-in has ended. Sign in again. Nothing changed.";
-const NO_GITHUB = "You have no GitHub linked, and this Lines does not write for you through its own GitHub App: its owner keeps no key for it, or set own tokens only. Link GitHub in Your account, or ask the owner. Nothing changed.";
+const NO_GITHUB = "GitHub is not a way into your account, and this Lines does not write for you through its own GitHub App: its owner keeps no key for it, or set own tokens only. Add GitHub in Settings, Integrations, or ask the owner. Nothing changed.";
 const GITHUB = "GitHub could not do that. Check that your GitHub App is installed on the repo your rules are in, and that you can write to it.";
 const MOVED = "The rules changed since this page read them, so nothing was saved. Look again, then press again.";
 
@@ -251,13 +254,13 @@ export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number
     { method: "GET", path: ROUTES.backGoogle, handler: (r) => callback(r, outside) },
     { method: "POST", path: ROUTES.code, handler: (r) => sendCode(r, signing) },
     { method: "POST", path: ROUTES.enter, handler: (r) => enterCode(r, signing) },
-    { method: "POST", path: ROUTES.link, handler: (r) => linkGitHub(r, signing) },
-    { method: "POST", path: ROUTES.unlink, handler: (r) => unlinkGitHub(r, signing) },
     { method: "GET", path: ROUTES.refused, handler: async () => refused() },
     { method: "POST", path: ROUTES.out, handler: (r) => signOut(r, outside) },
     { method: "GET", path: ROUTES.who, handler: (r) => who(r, outside) },
     { method: "GET", path: RULES, handler: read },
     { method: "POST", path: RULES, handler: press },
+    // The ways a person may come in by, and the presses that add one or take it off: Phase K.
+    ...(pool ? wayRoutes(pool, outside) : []),
     ...(pool ? peopleRoutes(pool, outside) : []),
     ...(pool ? draftRoutes(pool, outside) : []),
     // The applications a person connected, a key for one, and Disconnect: Phase J.

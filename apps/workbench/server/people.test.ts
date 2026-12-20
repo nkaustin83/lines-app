@@ -65,7 +65,9 @@ test("the owner sees everyone: who is in, how, and who waits", async () => {
   const { status, body } = await ana.call("GET");
   assert.equal(status, 200);
   assert.deepEqual(body.people!.map(({ login, name, role, named }) => [login, name, role, named]), [["ana", "ana of Lines", "owner", true], ["mallory", "mallory of Lines", "waiting", false]]);
-  assert.deepEqual(Object.keys(body.people![0]!).sort(), ["email", "id", "login", "name", "named", "role", "since"]);
+  assert.deepEqual(Object.keys(body.people![0]!).sort(), ["email", "id", "login", "name", "named", "role", "since", "ways"]);
+  // How each may come in, and since when: never an address.
+  assert.deepEqual(body.people!.map((p) => ((p as unknown as Record<string, unknown>)["ways"] as { way: string; at: string }[]).map((w) => [w.way, Object.keys(w).sort().join(), Number.isNaN(Date.parse(w.at))])), [[["github", "at,way", false]], [["github", "at,way", false]]]);
   // A GitHub account's address is GitHub's own, which reaches no one: it is not shown.
   assert.deepEqual(body.people!.map((p) => p["email"]), [null, null]);
 });
@@ -111,15 +113,18 @@ test("no one but the owner sees anyone or says yes: not a visitor, one who waits
   assert.equal(await m.role(), "admin");
 });
 
-test("someone LINES_ADMINS names is not changed here, the owner least of all", async () => {
+test("the role of someone LINES_ADMINS names is not changed here, and the owner's own account is neither changed nor removed; the other is removed", async () => {
   const ana = await someone("ana", 7);
   await someone("bo", 8, "in");
-  for (const login of ["ana", "bo"]) {
-    for (const what of ["member", "remove"]) {
-      const { status, body } = await ana.call("POST", { do: what, id: await idOf(login) });
-      assert.deepEqual([status, body.why], [409, `${login} is in by LINES_ADMINS, which is changed on Vercel. Nothing changed.`]);
-    }
+  for (const what of ["member", "remove"]) {
+    const { status, body } = await ana.call("POST", { do: what, id: await idOf("ana") });
+    assert.deepEqual([status, body.why], [409, "That is the owner's own account. It is not removed or changed here. Nothing changed."]);
   }
+  const { status, body } = await ana.call("POST", { do: "member", id: await idOf("bo") });
+  assert.deepEqual([status, body.why], [409, "bo is in by LINES_ADMINS, which is changed on Vercel. Nothing changed."]);
+  // Their account may go, Phase K: it may be the owner's own second one.
+  const gone = await ana.call("POST", { do: "remove", id: await idOf("bo") });
+  assert.deepEqual([gone.status, gone.body.people?.map((p) => p.login)], [200, ["ana"]]);
   assert.equal(await ana.role(), "owner");
 });
 

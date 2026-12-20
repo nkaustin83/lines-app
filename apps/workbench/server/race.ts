@@ -68,6 +68,8 @@ export function atMostEvery(ms: number, write: (at: number) => void, { now, late
   };
 }
 
+/** How much of a repo's closed issues was read, as packages/race says it. */
+type HowMuchRead = { readonly issues: number; readonly of: number | null; readonly more: boolean; readonly again?: number };
 type State = { id: string; rule: unknown; state: "draft" | "accepted" | "signed"; lines?: readonly { evidence?: { measuredAt?: string } }[] };
 type Said = { why: string };
 /** Another rule's race, as these cases came from it: how many of its cases could not be read again. The rest is the engine's own. */
@@ -90,7 +92,9 @@ export function readAs(plan: Plan): Readonly<Record<string, string>> | null {
 export type RaceKit = {
   listModels(): Promise<readonly Model[]>;
   /** Newest first, at most `most`. GitHub lists pull requests among them, so fewer is fewer pages to read. */
-  closedIssues(repo: string, reader: { token: string }, most?: number): Promise<CaseFile>;
+  closedIssues(repo: string, reader: { token: string }, most?: number): Promise<CaseFile & { readonly read?: HowMuchRead }>;
+  /** How much of the closed issues was read, in words: the same on the web and at the command line. With none handed in, a race goes on and says nothing of it: prove:owner holds that the Brief does. */
+  readWords?(read: HowMuchRead): string;
   casesFor(file: CaseFile, rule: never, labels: never): { id: string }[];
   planRace(of: { rule: unknown; cases: never; from: CaseFile["from"]; models: never; exceptions: Record<string, string>; sameAs?: never }): { plan: Plan } | Said;
   runRace(plan: never, how: { capUsd: number; ask: never; report: string; signal: AbortSignal; onRow?: (row: Row) => void }): Promise<{ run: Raced } | Said>;
@@ -203,7 +207,13 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
       const rulesAt = repoOf(outside.env);
       const isRules = rulesAt !== null && `${rulesAt.owner}/${rulesAt.repo}`.toLowerCase() === repo.toLowerCase();
       if (a.github !== null || !refused || isRules) throw e;
-      const again = await kit.closedIssues(repo, { token: "" }, most).catch(() => null);
+      const again = await kit.closedIssues(repo, { token: "" }, most).catch((second: unknown) => {
+        // With no token GitHub lets only so much be read at a time. That it is spent, and when to try again, is something a person can use:
+        // the first refusal, which they can do nothing about, is not. Any other second refusal says less than the first.
+        const { name, message } = (second ?? {}) as { name?: unknown; message?: unknown };
+        if (name === "IssuesError" && typeof message === "string" && /read only so much at a time/.test(message)) throw second;
+        return null;
+      });
       if (!again || again.from !== "public") throw e;
       return again;
     }
@@ -268,7 +278,7 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
   };
 
   /** What a race would ask, and about what it costs. It calls no model. */
-  const plan = async (a: Admin, w: Wanted): Promise<{ plan: Plan } | Response> => {
+  const plan = async (a: Admin, w: Wanted): Promise<{ plan: Plan; read?: string } | Response> => {
     const repo = await at(a);
     if (repo instanceof Response) return repo;
     const token = await a.token();
@@ -301,7 +311,8 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
     }
     if (w.from !== "taps" && !of) return no(409, "This Lines does not know which repo's issues to race on. Its owner sets LINES_CASES_REPO, or LINES_REPO, on Vercel.");
     if (w.from === "taps" && !kit.taps) return no(409, "There are no taps here to race on.");
-    const file = w.from === "taps" ? await kit.taps!(token) : await casesOf(a, of ?? "", token);
+    // How much was read is no part of a cases file, whose shape is strict: it is told, and the file goes on without it.
+    const { read, ...file }: Awaited<ReturnType<RaceKit["closedIssues"]>> = w.from === "taps" ? await kit.taps!(token) : await casesOf(a, of ?? "", token);
     // A person's own labels, from Lines' own store, on that repo's closed issues: each one's answer for this rule is theirs.
     if (w.from === "labels") {
       const given = new Map((await query(`select "subject", "label" from "lines_labels" where "rule" = $1`, [w.rule])).map((r) => [String(r["subject"]), String(r["label"])]));
@@ -311,11 +322,12 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
     const models = await listed();
     if (models instanceof Response) return models;
     const cases = kit.casesFor(file, state.rule as never, labelsOf(files, w.rule) as never).slice(0, w.most);
-    return planned(kit.planRace({ rule: state.rule, cases: cases as never, from: file.from, models: models as never, exceptions: exceptionsOf(files, w.rule, set.owner) }));
+    const got = planned(kit.planRace({ rule: state.rule, cases: cases as never, from: file.from, models: models as never, exceptions: exceptionsOf(files, w.rule, set.owner) }));
+    return got instanceof Response || !read || !kit.readWords ? got : { ...got, read: kit.readWords(read) };
   };
   // Its type and its options in order, since a record puts levels named 3, 2, 1 in number order. And, from another rule's race, how many
   // of its cases could not be read again, so they are left out.
-  const told = ({ plan: p }: { plan: Plan }) => ({ cases: p.cases.length, ...(p.rule?.form ? { form: p.rule.form } : {}), ...(p.rule ? { options: p.rule.options.map((o) => o.id) } : {}), ...(p.sameAs ? { leftOut: p.sameAs.left } : {}), byOption: p.byOption, models: p.models.map(({ id, calls, usd }) => ({ id, calls, usd })), calls: p.calls, estimateUsd: p.estimateUsd, dropped: leftOf(p) });
+  const told = ({ plan: p, read }: { plan: Plan; read?: string }) => ({ cases: p.cases.length, ...(read ? { read } : {}), ...(p.rule?.form ? { form: p.rule.form } : {}), ...(p.rule ? { options: p.rule.options.map((o) => o.id) } : {}), ...(p.sameAs ? { leftOut: p.sameAs.left } : {}), byOption: p.byOption, models: p.models.map(({ id, calls, usd }) => ({ id, calls, usd })), calls: p.calls, estimateUsd: p.estimateUsd, dropped: leftOf(p) });
 
   /** A race as a page may read it: its numbers, and none of its rows, which name each case. */
   const asRead = ({ id, rule, by, started_at, ended_at, why, run, progress }: Record<string, unknown>) => {

@@ -12,6 +12,7 @@
 import { answer, bodyOf, no, type Route } from "./hosted.ts";
 import { rowOf } from "./kept.ts";
 import type { PeoplePool } from "./people.ts";
+import { everyone } from "./person.ts";
 import { AT, member, type Outside, roleOf, sameSigner, signerOf } from "./sign-in.ts";
 
 export const COMMENTS = `${AT}/comments`;
@@ -77,7 +78,7 @@ export function commentRoutes(pool: () => PeoplePool, outside: Outside): Route[]
   const query = async (sql: string, values: unknown[] = []) => (await pool().query(sql, values)).rows;
   /** Everyone in this Lines a line may name: each person the owner said yes to, written as Lines writes who did something. */
   const people = async (): Promise<Person[]> =>
-    (await query(`select "id", "login", "githubId", "name", "email", "role" from "lines_user" order by "createdAt", "id"`)).flatMap((r) => {
+    (await everyone(pool())).flatMap((r) => {
       // As the server reads their role: the owner, an admin by the list, or one the owner said yes to. One who waits is no one yet.
       const role = roleOf(outside, r);
       const id = signerOf(r);

@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renam
 import { basename, isAbsolute, join, relative } from "node:path";
 
 import { PostgresStore, TicketStore, type LabeledCase } from "@eve-lines/lane";
-import { caseFileOf, casesFor, casesOfRace, closedIssues, issuesByNumber, fromTaps, gatewayAsk, gitHubIssue, listModels, MOCK_MODEL, mockAsk, parseRaceRun, planRace, runRace, type Case, type CaseFile, type RaceModel, type RaceRun, type SameAs } from "@eve-lines/race";
+import { caseFileOf, casesFor, casesOfRace, closedIssues, issuesByNumber, fromTaps, gatewayAsk, gitHubIssue, listModels, MOCK_MODEL, mockAsk, parseRaceRun, planRace, readWords, runRace, type Case, type CaseFile, type RaceModel, type RaceRun, type SameAs } from "@eve-lines/race";
 import { exceptionsOf, readRuleset, type RuleState, type Ruleset } from "@eve-lines/rules";
 import { diskRepo } from "@eve-lines/rules/disk";
 import { parseCaseLabels } from "@eve-lines/shapes";
@@ -76,7 +76,8 @@ export async function cases(io: Io, flags: Flags, [how, what]: readonly string[]
     if (what === undefined) throw new Stop("Say which repo: lines cases from <owner/repo>.");
     const most = flags.most === undefined ? 1000 : Number(flags.most);
     if (!Number.isInteger(most) || most < 1) throw new Stop("--most is a whole number.");
-    const file = await closedIssues(what, gitHub(io), most);
+    const { read, ...file } = await closedIssues(what, gitHub(io), most);
+    io.say(readWords(read));
     await count(io, file, keep(io, `${what.replace("/", "-")}.json`, file));
     return 0;
   }

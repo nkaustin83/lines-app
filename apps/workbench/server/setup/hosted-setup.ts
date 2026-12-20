@@ -17,7 +17,7 @@ import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 
 import config from "../../../../config/owner.json" with { type: "json" };
 
 import { appJwt, appKeyOf, installationToken, seal, unseal } from "../app-token.ts";
-import { answer, bodyOf, no, ownRepoOf, type Route, type Rules } from "../hosted.ts";
+import { answer, bodyOf, elsewhereOf, liveBranchOf, no, ownRepoOf, type Route, type Rules } from "../hosted.ts";
 import { forgetSetting, loadSettings, saveFirst, savedSetting, saveSetting, type Saved, secretIsMade, type SettingsPool } from "../settings.ts";
 import { account, addressOf, AT, atHome, codeCounted, type Env, fromAnother, fromHere, kept, keeps, type Outside, sameSigner, waysOn } from "../sign-in.ts";
 import { hostedAppName, manifestFor } from "./manifest.ts";
@@ -170,7 +170,7 @@ export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
       secretMade: secretIsMade(base),
       email: Boolean(e["RESEND_API_KEY"] && e["LINES_EMAIL_FROM"]),
       app: app ?? (e["LINES_GITHUB_CLIENT_ID"] ? { slug: null, installUrl: null } : null),
-      repos: { rules: e["LINES_RULES_REPO"] ?? null, brief: e["LINES_REPO"] ?? null, own: ownRepoOf(e) },
+      repos: { rules: e["LINES_RULES_REPO"] ?? null, brief: e["LINES_REPO"] ?? null, own: ownRepoOf(e), branch: liveBranchOf(e) },
       slack: { link: linkFor(address), token: Boolean(e["SLACK_BOT_TOKEN"]), secret: Boolean(e["SLACK_SIGNING_SECRET"]), channel: channelIdOf(e["LINES_BRIEF_CHANNEL"]) },
       slackOwner: Boolean(e["LINES_OWNER"]),
       // The morning Brief, and the time zone its 8 o'clock is in: a Vercel variable, since eve fixes a schedule's zone at build.
@@ -289,7 +289,15 @@ export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
         if (what === "repo") {
           const repos = await reposOf();
           if (!repos) return no(502, WORDS.github);
-          const rules = repos.find((x) => x.name === b?.["rules"]);
+          // A Lines runs only the rules in its own repo, on the branch that goes live, so it offers nothing else: planning's answer in Nate's
+          // order of Dec 19, item 21. A copy that keeps them elsewhere already is left as it is, and only the Brief's repo is picked. Where
+          // Vercel does not say which repo is its own, as on a deploy from a folder, the owner says it, as before.
+          const own = ownRepoOf(env());
+          const at = elsewhereOf(env())?.kept ?? own ?? (typeof b?.["rules"] === "string" ? b["rules"] : "");
+          const same = (x: string, y: unknown) => typeof y === "string" && x.toLowerCase() === y.toLowerCase();
+          if (b?.["rules"] !== undefined && !same(at, b["rules"])) return no(400, `Your rules are kept in ${at}, and this page keeps them nowhere else. Nothing was kept.`);
+          const found = repos.find((x) => same(x.name, at));
+          const rules = found && { ...found, branch: own && same(own, at) ? (liveBranchOf(env()) ?? found.branch) : (elsewhereOf(env()) && env()["LINES_RULES_BRANCH"]) || found.branch };
           const brief = b?.["brief"] === undefined ? rules : repos.find((x) => x.name === b?.["brief"]);
           if (!rules || !brief) return no(400, "Pick a repo the App is installed on. Nothing was kept.");
           // What lines init does, the page does here, D4: the rules repo names its owner, so their yes counts there. Read first; a
