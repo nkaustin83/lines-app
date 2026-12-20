@@ -2,6 +2,7 @@
 import { labelFor, linesOf, loadLines, type FlagLines, type Job, type Line, type LoadedLines, type Ticket } from "@eve-lines/lane";
 import type { Experimental_DecisionModel as DecisionModel } from "ai";
 
+import { settingOf } from "../../../../apps/workbench/server/setting-of.ts";
 import { asActed } from "./act";
 import { briefLines, rulesOwners } from "./brief-rules.generated.ts";
 import { allJobs, jobs, ruleDoes } from "./jobs";
@@ -31,7 +32,7 @@ export interface Asking {
  * model with no network, and `off` asks none. A spike's lines are made up, as its rules are.
  */
 export async function askingFor(job: Job, shut: ReadonlySet<string>, lines: Pick<LoadedLines, "open" | "flags"> = loaded): Promise<Asking> {
-  const choice = process.env.LINES_DECISION_MODEL;
+  const choice = settingOf(process.env, "LINES_DECISION_MODEL");
   if (choice === "off") return { model: null, line: null };
   if (choice === "mock") return { model: await mockDecisionModel(), line: asActed(spikeLine(job, MOCK_MODEL_ID), shut) };
   const line = process.env.LINES_SPIKE === "1" ? spikeLine(job, "made-up/model-1") : linesOf(lines, job.id);

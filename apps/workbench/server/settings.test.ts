@@ -7,7 +7,10 @@ import { PGlite } from "@electric-sql/pglite";
 
 import { unseal } from "./app-token.ts";
 import { poolOver } from "./made-up-auth.mjs";
-import { forgetSettings, loadSettings, saveFirst, saveSetting, secretIsMade, settingsEnv, settingsVersion, type SettingsPool, withSettings } from "./settings.ts";
+import { repoOf } from "./hosted.ts";
+import { forgetSettings, loadSettings, saveFirst, SAVED, saveSetting, secretIsMade, settingOf, settingsEnv, settingsVersion, type SettingsPool, withSettings } from "./settings.ts";
+import { settingOf as alone } from "./setting-of.ts";
+import { addressOf, signInOptions } from "./sign-in.ts";
 
 const SECRET = "a made-up Secret 4 the tests, long enough";
 /** A made-up bot token, made at run time: no file of Lines holds a token's shape, so the public cut's scan stays strict. */
@@ -47,6 +50,67 @@ test("a Vercel variable that is set always wins over a saved one: a copy that ke
   assert.equal(settingsEnv(base)["LINES_RULES_REPO"], "nate/lines");
   // An empty one is not set.
   assert.equal(settingsEnv({ ...base, LINES_RULES_REPO: "" })["LINES_RULES_REPO"], "someone/else");
+});
+
+// The engine found it, Dec 19: .env.example lists every name with nothing after it, and Vercel lets a person save an empty value. By the
+// orchestrator's order, blank and spaces alone are missing, said in one place. Each name here broke something when it was blank.
+const VERCEL = { VERCEL_PROJECT_PRODUCTION_URL: "lines-copy.example", VERCEL_GIT_REPO_OWNER: "dana", VERCEL_GIT_REPO_SLUG: "lines", VERCEL_GIT_COMMIT_REF: "main" };
+const BLANKS = ["", " ", "   ", "\t", "\n"];
+test("a blank BETTER_AUTH_URL goes on to Vercel's own address, so sign-in stays on for everyone", () => {
+  const ways = { BETTER_AUTH_SECRET: SECRET, LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: "made-up" };
+  for (const blank of BLANKS) {
+    const env = settingsEnv({ ...VERCEL, ...ways, BETTER_AUTH_URL: blank });
+    assert.equal(addressOf(env), "https://lines-copy.example", JSON.stringify(blank));
+    assert.ok(signInOptions(env, {}), JSON.stringify(blank));
+  }
+  assert.equal(addressOf(settingsEnv({ ...VERCEL, BETTER_AUTH_URL: "https://lines.example" })), "https://lines.example");
+});
+
+test("a blank LINES_RULES_REPO, LINES_RULES_BRANCH or LINES_RULES_VIA leaves Lines knowing its repo, as with none", () => {
+  const none = repoOf(settingsEnv(VERCEL));
+  assert.deepEqual(none, { owner: "dana", repo: "lines", branch: "main", via: "commit" });
+  for (const blank of BLANKS) {
+    for (const name of ["LINES_RULES_REPO", "LINES_RULES_BRANCH", "LINES_RULES_VIA"]) assert.deepEqual(repoOf(settingsEnv({ ...VERCEL, [name]: blank })), none, `${name} ${JSON.stringify(blank)}`);
+    assert.deepEqual(repoOf(settingsEnv({ ...VERCEL, LINES_RULES_REPO: blank, LINES_RULES_BRANCH: blank, LINES_RULES_VIA: blank })), none);
+  }
+});
+
+test("every name .env.example lists reads the same blank as left out, with nothing saved and with a saved one, which then counts", async () => {
+  const names = [...readFileSync(new URL("../../../agents/brief/.env.example", import.meta.url), "utf8").matchAll(/^([A-Z][A-Z0-9_]+)=/gm)].map((m) => m[1]!);
+  assert.ok(names.length > 30, `${names.length} names`);
+  for (const name of new Set([...names, ...SAVED])) {
+    for (const blank of BLANKS) {
+      assert.equal(settingOf({ [name]: blank }, name), undefined, name);
+      const env = settingsEnv({ [name]: blank });
+      assert.deepEqual([env[name], name in env, Object.keys(env).includes(name)], [undefined, false, false], `${name} ${JSON.stringify(blank)}`);
+    }
+  }
+  const base = { BETTER_AUTH_SECRET: SECRET };
+  for (const name of SAVED) await saveSetting(pool, base, name, `saved ${name}`);
+  for (const name of SAVED) for (const blank of BLANKS) assert.equal(settingsEnv({ ...base, [name]: blank })[name], `saved ${name}`);
+  // The whole example file pasted into Vercel as it is: just what Vercel itself says, and the secret Lines makes.
+  forgetSettings();
+  await db.query(`delete from "lines_settings"`);
+  const pasted = { ...Object.fromEntries(names.map((n) => [n, ""])), ...VERCEL };
+  await loadSettings(pool, pasted);
+  assert.deepEqual(Object.keys(settingsEnv(pasted)).sort(), [...Object.keys(VERCEL), "BETTER_AUTH_SECRET"].sort());
+});
+
+test("a setting the page saved as nothing on purpose stays nothing, and is not taken for missing: the morning, switched off", async () => {
+  const base = { BETTER_AUTH_SECRET: SECRET };
+  await saveSetting(pool, base, "LINES_MORNING", "");
+  for (const on of [base, { ...base, LINES_MORNING: "" }, { ...base, LINES_MORNING: "  " }]) assert.deepEqual([settingsEnv(on)["LINES_MORNING"], "LINES_MORNING" in settingsEnv(on)], ["", true]);
+  assert.equal(settingsEnv({ ...base, LINES_MORNING: "1" })["LINES_MORNING"], "1", "one set on Vercel still wins");
+});
+
+test("settingOf imports nothing, so a visitor's route may read by it and load nothing else", () => {
+  assert.doesNotMatch(readFileSync(new URL("./setting-of.ts", import.meta.url), "utf8"), /^\s*(import|export .* from)\b|\bimport\(|\brequire\(/m);
+  assert.equal(settingOf, alone);
+});
+
+test("a value comes back as it was set, spaces around it and all", () => {
+  assert.equal(settingOf({ X: " a b " }, "X"), " a b ");
+  assert.equal(settingOf({}, "X"), undefined);
 });
 
 test("with no secret on Vercel, one is made the first time, kept, and the same in every copy; one set on Vercel wins", async () => {

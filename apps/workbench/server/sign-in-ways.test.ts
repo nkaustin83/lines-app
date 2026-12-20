@@ -403,6 +403,86 @@ test("one who came by a code links GitHub by a press: they are written as before
   assert.equal((await b.link()).r.status, 409);
 });
 
+// Nate's order of Dec 19, Phase K, part 0: a way that was added opens the account, and never changes who it is. Until Dec 19 the first
+// sign-in by a GitHub that was linked wrote GitHub's made-up address and name over the person's own.
+const whoTheyAre = async () => {
+  const [row] = await rows("lines_user");
+  return [row!["id"], row!["email"], row!["emailVerified"], row!["name"], signerOf(row!)];
+};
+
+test("one who came by a code and linked GitHub signs in by GitHub: the same account, address, name, role and signer, and a code still opens it", async () => {
+  const b = browser();
+  await b.enter("dana@example.com", (await b.code("dana@example.com")).code!, { name: "Dana D" });
+  const before = await b.account();
+  assert.equal(before?.role, "admin");
+  const row = await whoTheyAre();
+  gitHub.says = { ...gitHub.says, login: "Dana-gh", id: 4242, name: "Dana on GitHub" };
+  await b.link();
+  assert.deepEqual(await whoTheyAre(), row);
+  // Signed out, and in again by GitHub, whose login and name have changed since.
+  gitHub.says = { ...gitHub.says, login: "Dana-new", name: "Another Name" };
+  const c = browser();
+  assert.equal((await c.github()).status, 302);
+  assert.deepEqual(await whoTheyAre(), row);
+  assert.deepEqual(await c.account(), { ...before, github: "Dana-new" });
+  // A second time too, and then by a code to their own address: one account, all along.
+  await browser().github();
+  const d = browser();
+  const { code } = await d.code("dana@example.com");
+  assert.deepEqual((await d.enter("dana@example.com", code!)).r.status, 200);
+  assert.deepEqual(await d.account(), { ...before, github: "Dana-new" });
+  assert.equal((await rows("lines_user")).length, 1);
+  // GitHub is still a way they added, so they may take it off, and then it opens nothing.
+  assert.equal((await d.unlink()).r.status, 200);
+  assert.deepEqual(await d.account(), before);
+  const e = browser();
+  await e.github();
+  assert.equal(await e.account(), null);
+});
+
+test("an owner kept as their Lines account is the owner still, after they sign in by the GitHub they linked", async () => {
+  const b = await byCode();
+  const signer = (await b.account())?.handle ?? "";
+  const outside = outsideOf({ ...ENV, LINES_OWNER_ACCOUNT: signer });
+  gitHub.says = { ...gitHub.says, login: "Dana-gh", id: 4242, name: "Dana on GitHub" };
+  await b.link();
+  const c = browser(outside);
+  await c.github();
+  const a = await c.account();
+  assert.deepEqual([a?.role, a?.handle], ["owner", signer]);
+});
+
+test("one who came by Google and linked GitHub signs in by GitHub, and by Google after: nothing of who they are changes", async () => {
+  const b = browser();
+  await b.google(true);
+  await made.db.query(`update "lines_user" set "role" = 'member'`);
+  const before = await b.account();
+  const row = await whoTheyAre();
+  gitHub.says = { ...gitHub.says, login: "Gale-gh", id: 4343, name: "Gale on GitHub" };
+  await b.link();
+  const c = browser();
+  await c.github();
+  assert.deepEqual(await whoTheyAre(), row);
+  assert.deepEqual(await c.account(), { ...before, github: "Gale-gh" });
+  const d = browser();
+  await d.google();
+  assert.deepEqual(await d.account(), { ...before, github: "Gale-gh" });
+  assert.equal((await rows("lines_user")).length, 1);
+});
+
+test("one who came by GitHub is as before: a changed login and name are taken up at the next sign-in", async () => {
+  const b = browser();
+  gitHub.says = { ...gitHub.says, login: "ana", id: 7, name: "Ana" };
+  await b.github();
+  gitHub.says = { ...gitHub.says, login: "ana-new", name: "Ana New" };
+  const c = browser();
+  await c.github();
+  const a = await c.account();
+  assert.deepEqual([a?.handle, a?.github, a?.name, a?.id], ["ana-new", "ana-new", "Ana New", "7"]);
+  const [row] = await rows("lines_user");
+  assert.deepEqual([row!["email"], row!["name"]], ["7@users.noreply.github.com", "Ana New"]);
+});
+
 test("a GitHub account that is another Lines account's is not linked to a second", async () => {
   const theirs = browser();
   gitHub.says = { ...gitHub.says, login: "ana", id: 7 };

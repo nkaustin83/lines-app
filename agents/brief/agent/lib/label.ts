@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 
 import type { Ticket } from "@eve-lines/lane";
 
+import { settingOf } from "../../../../apps/workbench/server/setting-of.ts";
 import { addLabel, takeLabel } from "./github";
 import { addsLabel, labelOf } from "./lane";
 import { gitHubIsOpen } from "./outside";
@@ -19,7 +20,7 @@ export async function labelIssue(ticket: Ticket, kind: "add-label" | "take-label
   if (process.env.LINES_SPIKE !== "1" || gitHubIsOpen()) await (kind === "add-label" ? addLabel(ticket.subject, label) : takeLabel(ticket.subject, label));
   if (process.env.LINES_SPIKE !== "1") return;
   const { appendFileSync } = await import("node:fs");
-  const dir = resolve(process.env.LINES_STORE_DIR ?? ".lines");
+  const dir = resolve(settingOf(process.env, "LINES_STORE_DIR") ?? ".lines");
   appendFileSync(
     resolve(dir, "effects.jsonl"),
     `${JSON.stringify({ at: new Date().toISOString(), kind, subject: ticket.subject, label, ticket: ticket.id })}\n`,

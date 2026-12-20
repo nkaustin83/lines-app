@@ -45,7 +45,7 @@ test("the spike's way to run a tool is shut on Vercel, whatever is set there, by
 
 test(".env.example names every variable the Brief reads, and holds no value", () => {
   const example = readFileSync(here(".env.example"), "utf8");
-  const read = new Set([...agent.matchAll(/\benv(?:\(\))?\.([A-Z][A-Z_]+)/g)].map((m) => m[1]!));
+  const read = new Set([...agent.matchAll(/\benv(?:\(\))?(?:\.|, ")([A-Z][A-Z_]+)/g)].map((m) => m[1]!));
   // Its server, folders and all: the setup page's routes are in setup/.
   for (const file of readdirSync(new URL("../../../apps/workbench/server/", import.meta.url), { recursive: true, encoding: "utf8" }).map((f) => f.replace(/\\/g, "/")).filter((f) => /^(?:[\w-]+\/)*[\w-]+(?<!\.test)\.ts$/.test(f))) {
     for (const [, name] of readFileSync(new URL(`../../../apps/workbench/server/${file}`, import.meta.url), "utf8").matchAll(/\benv(?:\(\))?\["([A-Z][A-Z_]+)"\]/g)) read.add(name!);

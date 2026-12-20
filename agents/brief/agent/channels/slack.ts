@@ -1,5 +1,6 @@
 import { defaultSlackAuth, slackChannel } from "eve/channels/slack";
 
+import { settingOf } from "../../../../apps/workbench/server/setting-of.ts";
 import { answerTo, briefChannel, keepSetting, linesEnv, linesEnvFresh, slackFetch } from "../lib/outside";
 import { answerMention, mayApply, ONLY_OWNER_TALKS } from "../lib/owner";
 import { answerClaim, keepClaim, typingOnceKept, verifySlack } from "../lib/slack-in";
@@ -47,7 +48,7 @@ export default slackChannel({
       channelId: message.channelId,
       briefChannel: channel,
       // A channel set on Vercel always wins over a kept one, so with one set there, even one that is not an id, none is picked.
-      mayPick: !process.env.LINES_BRIEF_CHANNEL,
+      mayPick: settingOf(process.env, "LINES_BRIEF_CHANNEL") === undefined,
       owner: env.LINES_OWNER,
       kept: env.LINES_OWNER_CLAIM,
       now: Date.now(),

@@ -537,16 +537,36 @@ for (const kind of KINDS) {
     // Rules kept in another repo: accepted and signed there, and read by nothing here, since this Lines runs the rules it was built with, its
     // own repo's. The orchestrator asked to see it on the built app, Dec 19.
     if (COPY_OWN(kind) !== RULES_REPO) {
+      let key = "";
       await step(`${FLAG} is accepted and signed in a repo that is not the copy's own, so an ask by key hears that it is not on, and no model is called`, async () => {
         // The model calls alone: the list of models is read from the same stand-in.
         const calls = () => lines(join(dir, "gateway.jsonl")).filter((l) => String(l).includes("decision-model")).length;
         const before = calls();
         const says = await page.locator("[data-rules-elsewhere]").textContent();
-        const { key = "" } = await page.evaluate(async () => (await fetch("/eve/v1/lines/agents", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ do: "make-key", name: "The walk" }) })).json());
+        ({ key = "" } = await page.evaluate(async () => (await fetch("/eve/v1/lines/agents", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ do: "make-key", name: "The walk" }) })).json()));
         const { status, body } = await mcp(base, key, "tools/call", { name: "ask", arguments: { rule: FLAG, title: "Made-up issue", body: "[[yes]]" } }, "/eve/v1/mcp-key");
         const told = JSON.parse(body.result?.content?.[0]?.text ?? "{}");
         const state = JSON.parse(repo()[`rules/${FLAG}/lines.json`] ?? repo()["rules/lines.json"] ?? "null");
         return [key !== "" && status === 200 && told.status === "not on" && calls() === before && (says ?? "").startsWith("Nothing runs these rules."), `${status}: ${JSON.stringify(told).slice(0, 200)}; signed there: ${state ? "yes" : "no file found"}; the page says: ${(says ?? "nothing").slice(0, 60)}`];
+      });
+      // Rules says it as a fact: "Where <own> has a rule of the same name, that one answers." So the copy's own repo is given this very rule, as
+      // its owner signed it, and the copy is deployed from it. Then they turn it off in the other repo, on the page, and the ask is still answered:
+      // by the one that is on, the copy's own. Nothing here is taken from what the copy came with, so it holds in any copy.
+      await step(`${FLAG} is in both repos, signed in the copy's own and turned off in the other, and an ask is answered by the copy's own`, async () => {
+        const { briefRulesSource, readRuleset } = await import(pathToFileURL(join(root, "packages", "rules", "src", "index.ts")).href);
+        const own = repo();
+        stop();
+        await start(buildCopy(`own-${kind}`, { ...own, [BRIEF_LIST]: await briefRulesSource(own) }));
+        await page.goto(`${base}/admin.html?layout=canvas`);
+        await row(page, FLAG).getByRole("button", { name: /Turn off/ }).first().click();
+        await page.waitForTimeout(600);
+        await button(page, "Turn it off").click();
+        await row(page, FLAG).getByText(/\bOff\b/).first().waitFor({ timeout: 30_000 });
+        offed = true;
+        const there = (await readRuleset(repo())).rules.find((r) => r.id === FLAG);
+        const { status, body } = await mcp(base, key, "tools/call", { name: "ask", arguments: { rule: FLAG, title: "Made-up issue", body: "[[yes]]" } }, "/eve/v1/mcp-key");
+        const told = JSON.parse(body.result?.content?.[0]?.text ?? "{}");
+        return [status === 200 && told.status === "answered" && told.answer === "yes" && there?.off === true, `${status}: ${JSON.stringify(told).slice(0, 220)}; in the other repo it is ${there?.off === true ? "off" : `not off: ${there?.state}`}`];
       });
     }
     if (COPY_OWN(kind) === RULES_REPO) {

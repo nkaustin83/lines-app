@@ -2,6 +2,7 @@ import { defineTool } from "eve/tools";
 import { z } from "zod";
 
 import { keepAsk, mayAsk } from "../../../../apps/workbench/server/asks.ts";
+import { settingOf } from "../../../../apps/workbench/server/setting-of.ts";
 import { shutFor } from "../lib/act";
 import { askRules } from "../lib/ask-rules";
 import { type Asks, oneAsk } from "../lib/asks";
@@ -35,7 +36,7 @@ export default defineTool({
       }
       // A real model is asked in the production deployment alone, as the race and the chat are. A preview, whose address the same
       // sign-in may reach, spends nothing. LINES_DECISION_MODEL is for tests: a mock, or none.
-      if (whyNotReal(process.env) !== null && process.env.LINES_DECISION_MODEL === undefined) return await askRule(found.job, { title, body }, { model: null, line: null }, undefined, ended);
+      if (whyNotReal(process.env) !== null && settingOf(process.env, "LINES_DECISION_MODEL") === undefined) return await askRule(found.job, { title, body }, { model: null, line: null }, undefined, ended);
       // A file line the undo guard shut asks again here too, as in the Brief. Only this rule's last filings are read for it.
       const shut = await shutFor(found.job.id, await theStore());
       return await askRule(found.job, { title, body }, await askingFor(found.job, shut), ctx.abortSignal, ended);

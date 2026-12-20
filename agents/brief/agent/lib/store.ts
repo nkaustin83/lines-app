@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { PostgresStore, TicketStore, type Sql, type Store } from "@eve-lines/lane";
 import pg from "pg";
 
+import { settingOf } from "../../../../apps/workbench/server/setting-of.ts";
 import { makeLinesTables, once, tablesFirst } from "./tables.ts";
 import { FileTries, PostgresTries, type Tries } from "./tries.ts";
 import { whyNotReal, type Env } from "./where.ts";
@@ -59,8 +60,9 @@ export function thePool(env: Env = process.env): pg.Pool {
 }
 
 function databaseOf(env: Env): string {
-  if (!env.DATABASE_URL) throw new StoreError("DATABASE_URL is not set, so there is nowhere to keep a Brief.");
-  return env.DATABASE_URL;
+  const url = settingOf(env, "DATABASE_URL");
+  if (url === undefined) throw new StoreError("DATABASE_URL is not set, so there is nowhere to keep a Brief.");
+  return url;
 }
 
 /**
@@ -96,7 +98,7 @@ export interface Keep {
  */
 export async function openKeep(env: Env, connect: (url: string) => Promise<Sql> = connectTo): Promise<Keep> {
   if (whyNotReal(env) !== null) {
-    const dir = resolve(env.LINES_STORE_DIR ?? ".lines");
+    const dir = resolve(settingOf(env, "LINES_STORE_DIR") ?? ".lines");
     return { store: new TicketStore(dir), tries: new FileTries(dir) };
   }
   const sql = await connect(databaseOf(env));

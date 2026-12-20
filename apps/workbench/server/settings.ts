@@ -15,6 +15,9 @@ import { randomBytes } from "node:crypto";
 
 import { seal, unseal } from "./app-token.ts";
 import type { Env } from "./sign-in.ts";
+import { settingOf } from "./setting-of.ts";
+
+export { settingOf };
 
 export type SettingsPool = { query(sql: string, values?: unknown[]): Promise<{ rows: Record<string, unknown>[] }> };
 
@@ -44,14 +47,8 @@ const TTL_MS = 30_000;
 type Held = { at: number; secret: string | null; values: ReadonlyMap<Saved, string>; version: number };
 let held: Held = { at: 0, secret: null, values: new Map(), version: 0 };
 
-/** A Vercel variable counts when it is set to something. */
-const set = (base: Env, name: string): string | undefined => {
-  const v = base[name];
-  return typeof v === "string" && v !== "" ? v : undefined;
-};
-
 /** The secret everything is sealed and signed with: Vercel's, else the one made and kept here. */
-const secretOf = (base: Env): string | null => set(base, "BETTER_AUTH_SECRET") ?? held.secret;
+const secretOf = (base: Env): string | null => settingOf(base, "BETTER_AUTH_SECRET") ?? held.secret;
 
 /**
  * Reads the saved settings, at most once in 30 seconds unless `fresh`. With no BETTER_AUTH_SECRET on Vercel, it makes one the
@@ -60,12 +57,12 @@ const secretOf = (base: Env): string | null => set(base, "BETTER_AUTH_SECRET") ?
 export async function loadSettings(pool: SettingsPool, base: Env, { fresh = false, now = Date.now } = {}): Promise<void> {
   if (!fresh && held.at && now() - held.at < TTL_MS) return;
   let made = held.secret;
-  if (!set(base, "BETTER_AUTH_SECRET")) {
+  if (!settingOf(base, "BETTER_AUTH_SECRET")) {
     await pool.query(`insert into "lines_settings" ("name", "value") values ($1, $2) on conflict ("name") do nothing`, [MADE_SECRET, randomBytes(32).toString("base64url")]);
     const [row] = (await pool.query(`select "value" from "lines_settings" where "name" = $1`, [MADE_SECRET])).rows;
     made = typeof row?.["value"] === "string" ? row["value"] : null;
   }
-  const secret = set(base, "BETTER_AUTH_SECRET") ?? made;
+  const secret = settingOf(base, "BETTER_AUTH_SECRET") ?? made;
   const values = new Map<Saved, string>();
   if (secret) {
     for (const row of (await pool.query(`select "name", "value" from "lines_settings" where "name" <> $1`, [MADE_SECRET])).rows) {
@@ -117,14 +114,15 @@ export async function forgetSetting(pool: SettingsPool, base: Env, name: Saved):
 export const settingsVersion = (): number => held.version;
 
 /** Whether this copy's secret was made by Lines and kept beside the data, rather than set on Vercel. The setup page says so. */
-export const secretIsMade = (base: Env): boolean => !set(base, "BETTER_AUTH_SECRET");
+export const secretIsMade = (base: Env): boolean => !settingOf(base, "BETTER_AUTH_SECRET");
 
 /**
- * The one Env everything reads: a Vercel variable that is set, else a saved setting, else the made secret. Reading it never waits:
- * loadSettings, by withSettings, has read the settings before each request.
+ * The one Env everything reads: a Vercel variable that is set, else a saved setting, else the made secret. One left blank on Vercel reads as
+ * missing, so no reader has to think of it. One the setup page saved as "" stays "": LINES_MORNING, where that is off. Reading it never
+ * waits: loadSettings, by withSettings, has read the settings before each request.
  */
 export function settingsEnv(base: Env): Env {
-  const read = (name: string): string | undefined => set(base, name) ?? (name === "BETTER_AUTH_SECRET" ? (held.secret ?? undefined) : isSaved(name) ? held.values.get(name) : undefined) ?? base[name];
+  const read = (name: string): string | undefined => settingOf(base, name) ?? (name === "BETTER_AUTH_SECRET" ? (held.secret ?? undefined) : isSaved(name) ? held.values.get(name) : undefined);
   return new Proxy({} as Record<string, string | undefined>, {
     get: (_t, name) => (typeof name === "string" ? read(name) : undefined),
     has: (_t, name) => typeof name === "string" && read(name) !== undefined,

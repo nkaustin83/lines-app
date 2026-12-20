@@ -102,6 +102,16 @@ type Person = Record<string, unknown>;
 /** Made by GitHub: a whole GitHub account, and the made-up address Lines gives one. A row read with no address is taken as one. */
 const cameByGitHub = ({ login, githubId, email }: Person): boolean => isAccount(login, githubId) && (typeof email !== "string" || NOREPLY.test(email));
 
+/**
+ * Whether the account a GitHub number opens was made by GitHub, read from its row as it is before an update. The hook for an update is
+ * given what changes and not whose row it is, so this asks as Better Auth does, by the number. No answer is no: then who they are stays.
+ */
+async function githubMade(ctx: unknown, githubId: unknown): Promise<boolean> {
+  type Finds = { context?: { internalAdapter?: { findAccountOwnerByKey?(key: { providerId: string; accountId: string }): Promise<{ user?: Person } | null> } } };
+  const found = await (ctx as Finds | null | undefined)?.context?.internalAdapter?.findAccountOwnerByKey?.({ providerId: "github", accountId: String(githubId) });
+  return found?.user ? cameByGitHub(found.user) : false;
+}
+
 function isAdmin(env: Env, person: Person): boolean {
   const { login, githubId } = person;
   if (typeof login === "string" && login) {
@@ -291,9 +301,10 @@ export function signInOptions<D, P = never>(env: Env, database: D, kit: SignInKi
         return { error: NO_ACCOUNT, errorDescription: "" };
       },
     },
-    // A link writes GitHub's login and number on the person's row, and leaves their own name: how they are written, by
-    // signerOf, holds their name, and a link never changes it. In 1.7.30 a link's update is the one with no address in it
-    // (oauth2/link-account.mjs, applyUpdateUserInfoOnLink); a sign-in's always has one.
+    // A way that was added never changes who the person is. GitHub says its login, its number, its name and its made-up address
+    // at a link, and again at every sign-in by it (overrideUserInfoOnSignIn, oauth2/link-account.mjs). Only one who came by GitHub
+    // takes all of it. For anyone else the login and the number are kept, and their own name, address and whether it is proved stay:
+    // signerOf and roleOf read them. Until Dec 19 a sign-in wrote over all four. Nate's order of Dec 19, Phase K.
     databaseHooks: {
       // Google's ID token holds a person's name, address, Google number, and picture, and Lines needs it only while they sign in.
       // 1.7.30 keeps it as Google sent it, unsealed (oauth2/link-account.mjs), so it is never kept: every account row is written
@@ -304,10 +315,10 @@ export function signInOptions<D, P = never>(env: Env, database: D, kit: SignInKi
       },
       user: {
         update: {
-          before: async (data: Record<string, unknown>) => {
-            if (!("githubId" in data) || "email" in data) return undefined;
+          before: async (data: Record<string, unknown>, ctx?: unknown) => {
+            if (!("githubId" in data) || (await githubMade(ctx, data["githubId"]))) return undefined;
             // 1.7.30 lays what this gives over the update, so a field is left as it was by giving it as undefined.
-            return { data: { ...data, name: undefined, image: undefined } };
+            return { data: { ...data, name: undefined, image: undefined, email: undefined, emailVerified: undefined } };
           },
         },
       },

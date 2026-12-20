@@ -5,6 +5,7 @@ import { decide, doesNothing, type CallLogEntry, type Store } from "@eve-lines/l
 import { createGateway, type Experimental_DecisionModel as DecisionModel } from "ai";
 import { z } from "zod";
 
+import { settingOf } from "../../../../apps/workbench/server/setting-of.ts";
 import { askingFor, signedRules, type Asking } from "./lane";
 import { refusalOf, watching } from "./refused";
 import { theStore, theTries } from "./store";
@@ -82,16 +83,23 @@ function forSite(response: Response, request: Request, env: Env, preflight = fal
  * How a visitor's try asks a rule: of the model its signed line names, paid for by LINES_TRY_KEY alone, the Gateway
  * key that carries the monthly budget. With no such key there is no try: it never falls back to the Brief's own
  * sign-in, which that budget does not cover.
+ *
+ * This is the second guard on the owner's money, behind canPay, by the orchestrator's order of Dec 19, and it holds alone: with no
+ * key it gives no model, since a gateway made with none, or a model given by its name, would pay with the owner's own.
  */
-async function tryAsking(rule: Parameters<typeof askingFor>[0], env: Env): Promise<Asking> {
+export async function tryAsking(rule: Parameters<typeof askingFor>[0], env: Env): Promise<Asking> {
   const asking = await askingFor(rule, new Set());
-  if (asking.line === null || env.LINES_SPIKE === "1") return asking;
-  return { model: createGateway({ apiKey: env.LINES_TRY_KEY }).decisionModel(asking.line.model), line: asking.line };
+  if (asking.line === null) return asking;
+  // A spike's mock is a model in this process. Any model by its name is not.
+  if (env.LINES_SPIKE === "1") return typeof asking.model === "string" ? { model: null, line: null } : asking;
+  const apiKey = settingOf(env, "LINES_TRY_KEY");
+  if (apiKey === undefined) return { model: null, line: null };
+  return { model: createGateway({ apiKey }).decisionModel(asking.line.model), line: asking.line };
 }
 
 /** True when there is a way to pay for a try: its own key, or a spike's mock. */
 function canPay(env: Env): boolean {
-  return env.LINES_SPIKE === "1" ? ["mock", "off"].includes(env.LINES_DECISION_MODEL ?? "") : Boolean(env.LINES_TRY_KEY);
+  return env.LINES_SPIKE === "1" ? ["mock", "off"].includes(env.LINES_DECISION_MODEL ?? "") : settingOf(env, "LINES_TRY_KEY") !== undefined;
 }
 
 /** What a try may do with the store: log what a call cost, marked as a visitor's. It keeps no ticket. */
@@ -136,12 +144,13 @@ async function answer(request: Request, env: Env, options: TryOptions): Promise<
   if (!/^application\/json\b/i.test(request.headers.get("content-type") ?? "")) return say(415, { error: "Send JSON." });
   const typed = await typedIn(request);
   if (typed === null) return say(400, { error: "Send a title of 1 to 200 characters, and a body of at most 2,000." });
-  if (!env.LINES_TRY_SALT || (options.model === undefined && !canPay(env))) return say(503, { error: "Trying it is not set up yet." });
+  const salt = settingOf(env, "LINES_TRY_SALT");
+  if (salt === undefined || (options.model === undefined && !canPay(env))) return say(503, { error: "Trying it is not set up yet." });
 
   try {
     // Counted before any model is called.
     const hour = hourOf(now);
-    const tries = await (await theTries()).count(visitorOf(request.headers, env.LINES_TRY_SALT, hour), hour);
+    const tries = await (await theTries()).count(visitorOf(request.headers, salt, hour), hour);
     if (tries > TRIES_AN_HOUR) {
       const wait = 3600 - (now.getUTCMinutes() * 60 + now.getUTCSeconds());
       return say(429, { error: `That is ${TRIES_AN_HOUR} tries this hour. Try again when the hour is up.` }, { "retry-after": String(wait) });
