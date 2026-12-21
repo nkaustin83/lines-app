@@ -30,4 +30,5 @@ export {
   TicketRefusedError,
   TicketStore,
 } from "./tickets.ts";
+export { LAST_BRIEF_MOST, lastBrief, NO_BRIEF, type Became, type LastBrief } from "./last-brief.ts";
 export type * from "./types.ts";

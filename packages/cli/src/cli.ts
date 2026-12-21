@@ -5,6 +5,9 @@ import { parseArgs } from "node:util";
 import { brief, except, init, newRule, runsIn, sign, status, yes } from "./rules.ts";
 import { cases, models, race } from "./race.ts";
 import { setup } from "./setup.ts";
+import { connectCommand } from "./connect.ts";
+import { wall } from "./wall.ts";
+import { watch } from "./watch.ts";
 
 /** What the command needs of the place it runs in, so a test can hold it. */
 export interface Io {
@@ -14,6 +17,8 @@ export interface Io {
   say(line: string): void;
   /** True when a person is at a keyboard. A yes is theirs to type, so nothing piped in gives one. */
   readonly person: boolean;
+  /** True when what is said goes to a terminal, so a screen can be drawn there. A pipe, a file, or an agent gets words. */
+  readonly screen?: boolean;
   /** Asks the person, and returns what they typed, or null when no one is there to. A hidden answer is never shown. */
   ask(question: string, how?: { readonly hidden?: boolean }): Promise<string | null>;
   readonly now: () => Date;
@@ -51,6 +56,20 @@ Its lines
                                   What a race would cost. Add --go --cap <dollars> to run it.
   lines race <rule> --same-as <rule> --models <id,id>
                                   The same, on the very cases another rule was last raced on, side by side.
+  lines wall [--made-up]          The terminal app, four screens. 1, the pit wall: your rules by today's asks, and each ask
+                                  as it lands. 2, Sign: what waits for your yes, and the page where you give it. 3, the
+                                  last Brief. 4, Connect: what lets a coding agent here ask your rules. No key gives a yes.
+                                  It reads the database at DATABASE_URL, or with c your Lines on the web, once you press
+                                  Allow there. Add --made-up for a day that ships with Lines, --look paper or night, and
+                                  --still for less motion.
+  lines watch [<rule>]            Watch its last race again, drawn in your terminal. No model is called. With no rule, a
+                                  made-up race. Add --look paper, or --look night, and --still for less motion. It is
+                                  drawn in braille's dots. B switches to squares as it runs, and --blocks starts there.
+                                  Squares are half-blocks in two colours and octants, so they need a font with octants.
+                                  Lines Grid Mono, in packages/watch/fonts, has them, and dots with no band between
+                                  rows. If you see boxes, press B again. --braille, the dots, is the default now, and
+                                  is still taken.
+  lines watch --check-font        Shows how this terminal's font draws the dots and the squares. No race is started.
   lines except <rule> --model <id>
                                   Let a model that keeps what it is sent race it, on public or made-up cases only.
   lines sign <rule> [--model <id>]
@@ -79,6 +98,13 @@ const OPTIONS = {
   cap: { type: "string" },
   most: { type: "string" },
   check: { type: "boolean" },
+  look: { type: "string" },
+  still: { type: "boolean" },
+  braille: { type: "boolean" },
+  blocks: { type: "boolean" },
+  "check-font": { type: "boolean" },
+  "made-up": { type: "boolean" },
+  home: { type: "string" },
 } as const;
 
 export type Flags = ReturnType<typeof parse>["values"];
@@ -133,6 +159,12 @@ export async function runCli(argv: readonly string[], io: Io): Promise<number> {
         return await models(io);
       case "race":
         return await race(io, flags, one());
+      case "watch":
+        return await watch(io, flags, rest);
+      case "connect":
+        return await connectCommand(io, flags, rest);
+      case "wall":
+        return await wall(io, flags, rest);
       case "brief":
         return await brief(io, flags);
       default:

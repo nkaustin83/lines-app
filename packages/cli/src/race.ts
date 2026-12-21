@@ -4,14 +4,13 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renam
 import { basename, isAbsolute, join, relative } from "node:path";
 
 import { PostgresStore, TicketStore, type LabeledCase } from "@eve-lines/lane";
-import { caseFileOf, casesFor, casesOfRace, closedIssues, issuesByNumber, fromTaps, gatewayAsk, gitHubIssue, listModels, MOCK_MODEL, mockAsk, parseRaceRun, planRace, readWords, runRace, type Case, type CaseFile, type RaceModel, type RaceRun, type SameAs } from "@eve-lines/race";
+import { caseFileOf, casesFor, casesOfRace, cents, closedIssues, issuesByNumber, fromTaps, gatewayAsk, gitHubIssue, listModels, MOCK_MODEL, mockAsk, parseRaceRun, planRace, readWords, reportOf, runRace, type Case, type CaseFile, type RaceModel, type RaceRun, type SameAs } from "@eve-lines/race";
 import { exceptionsOf, readRuleset, type RuleState, type Ruleset } from "@eve-lines/rules";
 import { diskRepo } from "@eve-lines/rules/disk";
 import { parseCaseLabels } from "@eve-lines/shapes";
 
 import { Stop, type Flags, type Io } from "./cli.ts";
 
-const cents = (usd: number) => `${(usd * 100).toFixed(2)} cents`;
 const mock = (io: Io) => io.env.LINES_DECISION_MODEL === "mock";
 const gitHub = (io: Io) => ({ token: io.env.GITHUB_TOKEN, ...(io.send ? { send: io.send } : {}) });
 
@@ -55,20 +54,25 @@ function keep(io: Io, name: string, file: CaseFile): string {
   return `cases/${name}`;
 }
 
-/** Every case the owner's taps labeled, from wherever the Brief keeps them. */
-async function taps(io: Io): Promise<LabeledCase[]> {
-  if (!io.env.DATABASE_URL) return new TicketStore(join(io.root, io.env.LINES_STORE_DIR ?? "agents/brief/.lines")).labeledCases();
+/** Asks the owner's own database, at DATABASE_URL, and closes it. */
+export async function database<T>(io: Io, ask: (query: (text: string, params?: readonly unknown[]) => Promise<Record<string, unknown>[]>) => Promise<T>): Promise<T> {
   const { default: pg } = await import("pg");
   const client = new pg.Client({ connectionString: io.env.DATABASE_URL });
   try {
     await client.connect();
-    return await new PostgresStore({ query: (text, params) => client.query(text, params as unknown[]) }).labeledCases();
+    return await ask(async (text, params = []) => (await client.query(text, params as unknown[])).rows as Record<string, unknown>[]);
   } catch (error) {
     // Its name alone: a message can hold the address, and the address holds a password.
     throw new Stop(`The database at DATABASE_URL could not be read (${error instanceof Error ? error.name : "unknown"}).`);
   } finally {
     await client.end().catch(() => {});
   }
+}
+
+/** Every case the owner's taps labeled, from wherever the Brief keeps them. */
+async function taps(io: Io): Promise<LabeledCase[]> {
+  if (!io.env.DATABASE_URL) return new TicketStore(join(io.root, io.env.LINES_STORE_DIR ?? "agents/brief/.lines")).labeledCases();
+  return await database(io, (query) => new PostgresStore({ query: async (text, params) => ({ rows: await query(text, params) }) }).labeledCases());
 }
 
 export async function cases(io: Io, flags: Flags, [how, what]: readonly string[]): Promise<number> {
@@ -130,6 +134,12 @@ export async function modelList(io: Io): Promise<RaceModel[]> {
 
 const RACES = "cases/race";
 
+/** The newest, and a real one before the mock's: a try with no model never stands in for a race. */
+export function newest<T extends { readonly run: RaceRun }>(found: readonly T[]): T | null {
+  const mocked = (f: T) => f.run.models.every((m) => m.id === MOCK_MODEL.id);
+  return [...found].sort((a, b) => Number(mocked(a)) - Number(mocked(b)) || Date.parse(b.run.ranAt) - Date.parse(a.run.ranAt))[0] ?? null;
+}
+
 /** A rule's newest race, or the one named. */
 export function latestRun(io: Io, id: string, named?: string): { run: RaceRun; path: string } | null {
   const dir = join(io.root, RACES);
@@ -154,40 +164,12 @@ export function latestRun(io: Io, id: string, named?: string): { run: RaceRun; p
       const run = read(join(dir, f));
       return run ? [{ run, path: `${RACES}/${f}` }] : [];
     });
-  // The newest, and a real one before the mock's: a try with no model never stands in for a race.
-  const mocked = (f: { run: RaceRun }) => f.run.models.every((m) => m.id === MOCK_MODEL.id);
-  return found.sort((a, b) => Number(mocked(a)) - Number(mocked(b)) || Date.parse(b.run.ranAt) - Date.parse(a.run.ranAt))[0] ?? null;
-}
-
-/** How long one model's calls took, from the race's own rows: the call at the middle, and all of them added up. */
-export function timeOf(run: Pick<RaceRun, "rows">, model: string): string {
-  const ms = run.rows.filter((r) => r.model === model).map((r) => r.ms).sort((a, b) => a - b);
-  if (ms.length === 0) return "No call was timed.";
-  const s = (n: number) => `${(n / 1000).toFixed(1)} s`;
-  return `A call took ${s(ms[Math.floor(ms.length / 2)] ?? 0)} at the middle, and ${s(ms.reduce((a, b) => a + b, 0))} in all.`;
+  return newest(found);
 }
 
 /** A finished race, in words. */
 function report(io: Io, run: RaceRun): void {
-  for (const m of run.models) {
-    const how = m.rightRate === null ? "no answer" : `right ${m.right} of ${m.asked - m.failed}, ${(100 * m.rightRate).toFixed(1)}%, and no lower than ${(100 * (m.lowestRate ?? 0)).toFixed(1)}%`;
-    io.say(`  ${m.id}: ${how}${m.failed ? `, ${m.failed} failed` : ""}. ${cents(m.spentUsd)}. ${timeOf(run, m.id)}`);
-    if (m.misses) {
-      const { oneLow, oneHigh, moreLow, moreHigh } = m.misses;
-      io.say(`    Of its wrong ones: ${oneLow} one level low, ${oneHigh} one level high, ${moreLow + moreHigh} two or more (${moreLow} low, ${moreHigh} high).`);
-    }
-    const beside = run.sameAs?.models.find((x) => x.id === m.id);
-    if (beside) io.say(`    On the ${beside.cases} cases both answered, it was right on ${beside.right}, and ${run.sameAs?.rule} was right on ${beside.wasRight}.`);
-    if (m.sides) {
-      for (const answer of ["yes", "no"] as const) {
-        const s = m.sides[answer];
-        io.say(`    On ${answer}: right ${s.right} of ${s.cases}${s.lowestRate === null ? "" : `, and no lower than ${(100 * s.lowestRate).toFixed(1)}%`}. ${s.line === null ? `No lines: ${s.why}` : `It would suggest at ${s.line.call}${s.line.file !== null ? `, and ${answer === "yes" ? "file" : "do nothing, without asking,"} at ${s.line.file}` : s.fileWants ? `. A file line needs about ${s.fileWants} more it answers ${answer}` : ""}.`}`);
-      }
-      if (m.letPast !== null && m.letPast !== undefined) io.say(`    A sure no would have let ${m.letPast} real ${m.letPast === 1 ? "yes" : "yeses"} past.`);
-      continue;
-    }
-    io.say(m.line === null ? `    No lines: ${m.why}` : `    It would suggest at ${m.line.call}${m.line.file === null ? ", and file nothing" : `, and file at ${m.line.file}`}.`);
-  }
+  for (const line of reportOf(run)) io.say(line);
 }
 
 type Row = RaceRun["rows"][number];

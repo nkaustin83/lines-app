@@ -215,6 +215,50 @@ Each says whether it is sure or likely, which model answered, and what the call 
 
 `pnpm lines help` lists every command. [`agents/brief/.env.example`](agents/brief/.env.example) names every variable. [`SECURITY.md`](SECURITY.md) says what Lines can and cannot reach.
 
+## Watch a race in your terminal
+
+```sh
+pnpm lines watch
+pnpm lines watch size
+```
+
+The first plays a made-up race that comes with Lines. The second plays your rule's last race again. Neither calls a model, and nothing is spent. Not at a terminal, such as in a pipe, it says the race's result in words instead.
+
+It starts on the director, the camera that cuts between shots by itself. The keys:
+
+- **Space** pauses and plays. At the finish, it plays the race again.
+- **R** starts again, on the next circuit.
+- **C** changes the camera: the director, the circuit, the chase, and focus.
+- **D** or **Escape** goes back to the director. The race starts there, so D changes nothing until you pick another camera.
+- **P** jumps to just before the next pass.
+- **1**, **2**, **3**, and on, follow that model. Its number again goes back to the director. **Up** and **Down** follow the model above or below.
+- **=** goes faster and **-** slower, from half speed to double.
+- **Left** and **Right** change the circuit.
+- **L** changes the look, paper or night. **M** changes the motion, as `--still` does. **T** changes the layout. **B** switches between dots and squares.
+- **Q** quits.
+
+Dots are the default. `--blocks` starts in squares, `--still` with less motion, and `--look paper` or `--look night` in that look. With `NO_COLOR` set, it draws in no colour, and keeps the shapes and each model's name.
+
+### The font
+
+The dots are braille, and in most fonts braille leaves a thin dark band between rows. The squares are half-blocks in two colours, and octants, and many fonts have no octants. Lines Grid Mono has both, with no band. It is in `packages/watch/fonts`, made from Microsoft's Cascadia Mono, under the SIL Open Font License. [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) says more.
+
+To install it:
+
+- **Windows:** select both `.ttf` files, right-click, and Install.
+- **macOS:** open each in Font Book, and press Install.
+- **Linux:** copy both to `~/.local/share/fonts`, and run `fc-cache -f`.
+
+Then choose Lines Grid Mono in your terminal, with no added line spacing:
+
+- **Windows Terminal:** Settings, your profile, Appearance, Font face, Lines Grid Mono, and Line height 1.
+- **WezTerm:** `font = wezterm.font('Lines Grid Mono')`, `line_height = 1`, and `custom_block_glyphs = false`.
+- **Any other terminal:** choose Lines Grid Mono, and no added line spacing.
+
+`pnpm lines watch --check-font` shows how your terminal draws the dots and the squares. It starts no race.
+
+**What was tried:** Windows Terminal, on Windows, only. A Mac and Linux are not tried yet. If squares show as boxes, press B for dots.
+
 ## How it sits beside EVE's `auto()`
 
 [EVE](https://eve.dev) already has an approval helper called `auto()`. It asks a decision model to review one tool call. A `clear` runs, and a `caution` goes to a person. Lines does not replace it. Keep using it to guard your tools.

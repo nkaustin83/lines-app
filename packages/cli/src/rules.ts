@@ -248,6 +248,22 @@ function pickForFlag(run: RaceRun): string | undefined {
     .sort((a, b) => score(b)[0] - score(a)[0] || score(b)[1] - score(a)[1] || score(b)[2] - score(a)[2])[0]?.id;
 }
 
+/**
+ * What a yes to this race would sign: the model the owner named, or the one the race speaks for, and each line it drew. Null where it drew
+ * none. The command signs by this, and the terminal app's Sign screen shows it, so the two never say different lines.
+ */
+export function offerOf(run: RaceRun, { model: named, side }: { readonly model?: string | undefined; readonly side?: string | undefined } = {}): ({ readonly model: string } & Extract<ReturnType<typeof linesToSign>, { lines: unknown }>) | { readonly why: string } | null {
+  const flag = run.form === "flag";
+  const proposed = run.models.flatMap((m) => (m.line === null ? [] : [{ id: m.id, lines: { ...m.line, aboveCall: m.line.evidence.aboveCall, aboveFile: m.line.evidence.aboveFile, heldCall: { cases: 0, right: 0 }, heldFile: null } }]));
+  const model = named ?? (flag ? pickForFlag(run) : pickModel(proposed)?.id);
+  if (model === undefined) return null;
+  const raced = run.models.find((m) => m.id === model);
+  // With no side named, every side the race drew a line for, and the screen says which are left out.
+  const sides: readonly Answer[] = !flag ? [] : side === "yes" || side === "no" ? [side] : side === "both" ? ["yes", "no"] : (["yes", "no"] as const).filter((s) => raced?.sides?.[s].line);
+  const got = linesToSign(run, model, sides);
+  return "why" in got ? got : { model, ...got };
+}
+
 /** One side of a Flag, as the owner reads it before they sign: what its lines do and what they were measured on, or that it is left out, and why. */
 function saySide(io: Io, run: RaceRun, model: string, answer: Answer, line: { readonly call: number; readonly file: number | null; readonly evidence: SignedLine["evidence"] } | undefined): void {
   const side = run.models.find((m) => m.id === model)?.sides?.[answer];
@@ -277,17 +293,14 @@ export async function sign(io: Io, flags: Flags, id: string): Promise<number> {
   const flag = run.form === "flag";
   if (flags.side !== undefined && !flag) throw new Stop(`${id} has one pair of lines, and no sides. Leave out --side.`);
   if (flags.side !== undefined && !["yes", "no", "both"].includes(flags.side)) throw new Stop("--side is yes, no, or both.");
-  const proposed = run.models.flatMap((m) => (m.line === null ? [] : [{ id: m.id, lines: { ...m.line, aboveCall: m.line.evidence.aboveCall, aboveFile: m.line.evidence.aboveFile, heldCall: { cases: 0, right: 0 }, heldFile: null } }]));
-  const model = flags.model ?? (flag ? pickForFlag(run) : pickModel(proposed)?.id);
-  if (model === undefined) {
+  const got = offerOf(run, flags);
+  if (got === null) {
     for (const m of run.models) io.say(`${m.id}: ${m.sides ? `${m.sides.yes.why} ${m.sides.no.why}` : m.why}`);
     throw new Stop(`${path} proposes no lines for ${id}, so there are none to sign. It keeps asking.`);
   }
-  const raced = run.models.find((m) => m.id === model);
-  // With no side named, every side the race drew a line for, and the screen says which are left out.
-  const sides: readonly Answer[] = !flag ? [] : flags.side === "yes" || flags.side === "no" ? [flags.side] : flags.side === "both" ? ["yes", "no"] : (["yes", "no"] as const).filter((s) => raced?.sides?.[s].line);
-  const got = linesToSign(run, model, sides);
   if ("why" in got) throw new Stop(got.why);
+  const { model } = got;
+  const raced = run.models.find((m) => m.id === model);
   const line = got.lines[0] as (typeof got.lines)[number];
   const give = (name: string) => giveYes(files, { kind: "sign", rule: id, lines: got.lines }, { by: owner, at: localTime(io.now()), typed: name });
   const could = await give(id);

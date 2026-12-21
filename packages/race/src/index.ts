@@ -7,4 +7,5 @@ export { ANSWERS_ONLY, listModels, mayRace, trains, wayFor, type RaceModel } fro
 export { above, clears, GRID, linesFor, lowestClearing, pickModel, pointsOf, TARGETS, type Point, type Reading, type Targets } from "./propose.ts";
 export { planRace, runRace, type Ask, type Plan } from "./run.ts";
 export { besideOf, casesOfRace, raceCases, type ReadIssues, type SameAs } from "./same.ts";
-export { linesToSign, lineToSign, missedYesesOf, parseRaceRun, RaceRunSchema, type RaceRun, type Raced } from "./shape.ts";
+export { isRight, linesToSign, lineToSign, missedYesesOf, parseRaceRun, RaceRunSchema, type RaceRun, type Raced } from "./shape.ts";
+export { cents, middleCall, proposes, reportOf, timeOf } from "./words.ts";

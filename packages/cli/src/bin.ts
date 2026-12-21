@@ -41,6 +41,7 @@ process.exitCode = await runCli(process.argv.slice(2), {
   env: process.env,
   // LINES_SPIKE is for tests alone, on stand-ins.
   person: process.stdin.isTTY === true || process.env.LINES_SPIKE === "1",
+  screen: process.stdout.isTTY === true && process.env.TERM !== "dumb",
   say: (line) => console.log(line),
   ask: async (question, how) => {
     process.stdout.write(`${question} `);

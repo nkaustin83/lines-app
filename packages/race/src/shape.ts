@@ -146,11 +146,14 @@ interface Asked {
   readonly askedAs?: AskedAs | undefined;
 }
 
+/** Whether a row's model was right. A call that failed was neither right nor wrong. A race's totals and its replay count by this. */
+export const isRight = (r: Pick<RaceRun["rows"][number], "error" | "pick" | "truth">): boolean => r.error === null && r.pick === r.truth;
+
 /** How one model did, from its rows: the numbers, and the lines they propose. Made the same from a run read back. */
 export function readRows(run: Omit<RaceRun, "models">, model: Asked, report: string): Raced {
   const rows = run.rows.filter((r) => r.model === model.id);
   const answered = rows.filter((r) => r.error === null);
-  const right = answered.filter((r) => r.pick === r.truth).length;
+  const right = answered.filter(isRight).length;
   const points: Point[] = answered.flatMap((r) => (r.pick !== null && r.p !== null ? [{ p: r.p, right: r.pick === r.truth, files: !run.askOnly.includes(r.pick) }] : []));
   const base = {
     id: model.id,

@@ -601,6 +601,8 @@ test("what it cannot do, it says in one line, and exits 1; help names every comm
   const help = (await c.lines("")).said;
   for (const command of ["init", "status", "accept", "sign", "except", "off", "on", "reopen", "delete", "brief", "cases", "race", "setup", "undo", "models", "new", "runs"]) assert.match(help, new RegExp(`lines .*${command}`), command);
   assert.doesNotMatch(help, /\bjob/i);
+  for (const screen of ["the pit wall", "Sign", "Brief", "Connect"]) assert.match(/lines wall [\s\S]*?lines watch/.exec(help)![0], new RegExp(screen), `the wall says ${screen}`);
+  assert.ok(help.split("\n").every((l) => l.length <= 124), "no line is longer than the rest of it");
 });
 
 test("the command itself runs, and takes what is piped in at each question", () => {
@@ -615,7 +617,7 @@ test("the command itself runs, and takes what is piped in at each question", () 
 });
 
 test("a race says how long each model's calls took, at the middle and in all, from its own rows", async () => {
-  const { timeOf } = await import("../src/race.ts");
+  const { timeOf } = await import("@eve-lines/race");
   const row = (model: string, ms: number) => ({ case: "1", model, truth: "a", pick: "a", p: 1, usd: 0, ms, answeredBy: model, error: null });
   const rows = [row("x/one", 300), row("x/one", 100), row("x/one", 2000), row("x/two", 50)];
   assert.equal(timeOf({ rows }, "x/one"), "A call took 0.3 s at the middle, and 2.4 s in all.");

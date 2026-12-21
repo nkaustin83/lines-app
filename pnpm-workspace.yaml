@@ -9,3 +9,9 @@ allowBuilds:
 ignoredOptionalDependencies:
   - "@mongodb-js/zstd"
   - "node-liblzma"
+
+# The terminal framework that draws `lines watch`, packages/watch, names a compiler it needs only to make a program of an app: 550 MB, for
+# nothing Lines does. The orchestrator, Dec 19, 2026: it is left out for everyone, so no install of Lines ever fetches it.
+# packages/watch/test/copied.test.ts holds the lockfile to it.
+overrides:
+  "tui>scriptc": "-"

@@ -20,9 +20,11 @@
     "@eve-lines/race": "workspace:*",
     "@eve-lines/rules": "workspace:*",
     "@eve-lines/shapes": "workspace:*",
+    "@eve-lines/watch": "workspace:*",
     "pg": "8.23.1"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.3",
     "@types/node": "^24.0.0",
     "@types/pg": "8.23.1",
     "typescript": "7.0.2"

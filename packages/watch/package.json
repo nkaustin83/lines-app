@@ -1,0 +1,29 @@
+{
+  "name": "@eve-lines/watch",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A race that was already run, replayed in the terminal. It calls no model and writes nothing.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/app.ts",
+    "./wall": "./src/wall/index.ts",
+    "./wall-app": "./src/wall/app.ts",
+    "./font": "./src/font-check.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "test": "node --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "@eve-lines/race": "workspace:*",
+    "tui": "0.5.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
