@@ -47,15 +47,19 @@ export type Ways = { github: boolean; google: boolean; email: boolean };
 const NO_WAYS: Ways = { github: false, google: false, email: false };
 /** A server from before Phase C says nothing of ways: then GitHub is its one way, when it is set up. */
 const waysIn = (w: unknown, setUp: boolean): Ways => (w && typeof w === "object" ? { github: (w as Ways).github === true, google: (w as Ways).google === true, email: (w as Ways).email === true } : { ...NO_WAYS, github: setUp });
+/** What the one who runs this Lines sets on Vercel, when a setting names this person's GitHub handle and no number is known for it: numberToSet, server/sign-in.ts. */
+export type ToSet = { readonly setting: string; readonly entry: string };
+const isToSet = (v: unknown): v is ToSet => !!v && typeof v === "object" && typeof (v as ToSet).setting === "string" && typeof (v as ToSet).entry === "string";
+
 /**
  * Who is signed in, what they may do, and whether anyone could be. No answer reads as no sign-in here. `handle` is how they are
  * written where Lines keeps who did something; `name` is what to show: with no GitHub, the handle is their Lines account's.
  */
-export async function whoIsIn(get: typeof fetch): Promise<{ setUp: boolean; ways: Ways; handle: string | null; name?: string; github?: string | null; role?: Role; by?: CameBy; running?: string; cameAs?: string }> {
+export async function whoIsIn(get: typeof fetch): Promise<{ setUp: boolean; ways: Ways; handle: string | null; name?: string; github?: string | null; role?: Role; by?: CameBy; running?: string; cameAs?: string; toSet?: ToSet }> {
   try {
     const res = await get(AT.who, { headers: { accept: "application/json" } });
-    const b = (await res.json()) as { setUp?: unknown; ways?: unknown; handle?: unknown; name?: unknown; github?: unknown; role?: unknown; by?: unknown; running?: unknown; cameAs?: unknown };
-    return res.ok ? { setUp: b.setUp === true, ways: waysIn(b.ways, b.setUp === true), handle: typeof b.handle === "string" ? b.handle : null, ...(typeof b.name === "string" ? { name: b.name } : {}), ...(cameBy(b.by) ? { by: cameBy(b.by)! } : {}), ...(typeof b.github === "string" || b.github === null ? { github: b.github } : {}), ...(ROLES.includes(b.role) ? { role: b.role as Role } : {}), ...(typeof b.running === "string" ? { running: b.running } : {}), ...(typeof b.cameAs === "string" ? { cameAs: b.cameAs } : {}) } : { setUp: false, ways: NO_WAYS, handle: null };
+    const b = (await res.json()) as { setUp?: unknown; ways?: unknown; handle?: unknown; name?: unknown; github?: unknown; role?: unknown; by?: unknown; running?: unknown; cameAs?: unknown; toSet?: unknown };
+    return res.ok ? { setUp: b.setUp === true, ways: waysIn(b.ways, b.setUp === true), handle: typeof b.handle === "string" ? b.handle : null, ...(typeof b.name === "string" ? { name: b.name } : {}), ...(cameBy(b.by) ? { by: cameBy(b.by)! } : {}), ...(typeof b.github === "string" || b.github === null ? { github: b.github } : {}), ...(ROLES.includes(b.role) ? { role: b.role as Role } : {}), ...(typeof b.running === "string" ? { running: b.running } : {}), ...(typeof b.cameAs === "string" ? { cameAs: b.cameAs } : {}), ...(isToSet(b.toSet) ? { toSet: b.toSet } : {}) } : { setUp: false, ways: NO_WAYS, handle: null };
   } catch {
     return { setUp: false, ways: NO_WAYS, handle: null };
   }

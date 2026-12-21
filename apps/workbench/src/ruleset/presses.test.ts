@@ -23,12 +23,14 @@ const YESES = "rules/yeses.json";
 const kept = (kind: string, rule: string, at: string | undefined, question: string, words?: string) => ({ kind, rule, by: "nate", at, ...(words ? { words } : {}), answer: { question, choice: kind, sha256: `sha256:${"0".repeat(64)}` } });
 const pause = (ms = 520) => new Promise((r) => setTimeout(r, ms));
 
+/** A made-up lines file, measured on the rule's own words, as any line the lane opens is. */
+const onItsWords = (file: unknown, words: string): unknown => ({ ...(file as object), lines: (file as { lines: { evidence: object }[] }).lines.map((l) => ({ ...l, evidence: { ...l.evidence, questionFingerprint: words } })) });
 const setUp = async (how: { refuses?: (p: string) => boolean; me?: { kind: "person"; id: string; name: string }; folder?: boolean; line?: object | null; reopens?: boolean } = {}) => {
   const at = madeUpFolder(
     {
       "rules/kept/rule.json": JSON.stringify(OLD),
       "rules/kept/labels.json": LABELS,
-      ...(how.line === undefined ? {} : { "rules/kept/lines.json": JSON.stringify(how.line) }),
+      ...(how.line === undefined ? {} : { "rules/kept/lines.json": JSON.stringify(onItsWords(how.line, await wordsFingerprint(OLD))) }),
       "sheets/data/answers.json": JSON.stringify({ kind: "lines-answers", about: "", answers: [] }),
       [YESES]: JSON.stringify({ kind: "lines-yeses", version: 1, yeses: [kept("accept", "kept", OLD.acceptedAt, "accept-kept", await wordsFingerprint(OLD))] }),
     },
@@ -217,7 +219,7 @@ test("a folder's name is a rule's id or nothing is taken out", async () => {
 const made = JSON.parse(readFileSync(new URL("../../../../packages/shapes/examples/lines.made-up.json", import.meta.url), "utf8"));
 const lineOf = (file: boolean, more = {}) => {
   const [l] = made.lines as [any];
-  const line = { ...l, rule: "kept", signedBy: "nate", call: 0.5, file: file ? 0.9 : null, evidence: { ...l.evidence, aboveFile: file ? { cases: 50, right: 50 } : null } };
+  const line = { ...l, rule: "kept", signedBy: "nate", call: 0.5, file: file ? 0.9 : null, evidence: { ...l.evidence, aboveFile: file ? { cases: 100, right: 100 } : null } };
   return { version: 1, lines: [line], ...more };
 };
 

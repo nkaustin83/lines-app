@@ -82,6 +82,12 @@ export const DOORS = [
   { name: "The App's repos, from a page on another site", path: "/eve/v1/lines/setup/repos", method: "GET", refuses: [403, 404] },
   { name: "The page for one not let in", path: "/eve/v1/lines/refused", method: "GET", refuses: [400, 403] },
   { name: "A name for one who is not signed in", path: "/eve/v1/lines/who", method: "GET", refuses: [200], says: (text) => visitorWho(text) },
+  // What an application that only reads may read, Nate's Pick 2 of Dec 20: the rules, the last Brief and the asks, by GET alone. One
+  // word for everyone else, so a stranger learns nothing from it. 404 while sign-in is not set up.
+  ...["rules", "brief", "asks"].flatMap((part) => {
+    const door = { name: `The ${part}, for an application that only reads`, path: `/eve/v1/lines/read/${part}`, method: "GET", refuses: [404, 401], says: endedOnly };
+    return [door, { ...door, name: `${door.name}, asked with no token`, asServer: true }, { ...door, name: `${door.name}, asked with a made-up one`, asServer: true, bearer: WRONG_KEYS[1] }, { name: `A press on ${part}, where one may only read`, path: door.path, body: {}, refuses: gone }];
+  }),
   // The owner's signed rules over MCP, G2, and Phase J's address for a key. A stranger's page is refused by eve's own look at where
   // it came from, 403, before any token or key is looked for. So each is tried as a server asks too, `asServer`, with no page
   // behind it, which is how an application asks: 401, before any tool is listed or run.
@@ -110,6 +116,12 @@ export const DOORS = [
   { name: "Slack's address, with no signature", path: "/eve/v1/slack", body: { type: "url_verification", challenge: "x" }, refuses: shut },
 ];
 
+/** A refusal at an address for reading: "ended", and a sentence, and nothing else. Where there is no sign-in, nothing at all. */
+export function endedOnly(text, status) {
+  if (status === 404) return true;
+  const said = JSON.parse(text);
+  return Object.keys(said).toSorted().join() === "refused,why" && said.refused === "ended" && typeof said.why === "string";
+}
 /** A 401 that offers no sign-in, for the address that takes a key. */
 export function noOffer(said) {
   return said === null || said === "Bearer";
@@ -167,7 +179,7 @@ export async function checkDeploy(base, send = fetch, { tryOn = false } = {}) {
     const text = method === "GET" && says === undefined && tells === undefined ? (await response.body?.cancel(), "") : await response.text();
     let safe = ((tryOn ? whileOn : undefined) ?? refuses).includes(response.status);
     try {
-      safe &&= says === undefined || says(text);
+      safe &&= says === undefined || says(text, response.status);
       safe &&= challenge === undefined || challenge(response.headers.get("www-authenticate"), new URL(base).origin, signsIn);
       if (tells !== undefined && response.status === 200) safe = tells(JSON.parse(text), new URL(base).origin) === true;
     } catch {

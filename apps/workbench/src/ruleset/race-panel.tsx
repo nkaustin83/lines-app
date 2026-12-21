@@ -2,7 +2,7 @@
 // words, Dec 10: "They definitely need to be able race and sign lines." It calls nothing until the cost is read and Race is
 // pressed, and it signs nothing until the owner types the rule's name.
 import { Button, cx, Notice } from "@wxbase/ui";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import type { Rule } from "@eve-lines/shapes";
 
@@ -11,10 +11,16 @@ import { raceWaitsUntil, type Updating } from "./live.ts";
 import { Pick } from "./pick.tsx";
 import { CostWait, gridOf, Left, type RaceProgress, RaceTrack, trackOf } from "./race-track.tsx";
 import { Beside, FoundModel } from "./race-report.tsx";
-import { capToBegin, dollars, lastOf, money, type Race, type RaceDoor, type RaceLook, type RacePlan, type RaceWant, measuredFirst, neverSure, readAsWords, saysYes } from "./race.ts";
+import { bestToSign, capToBegin, dollars, lastOf, linesOfModel, money, type Race, type RaceDoor, type RaceLook, type RacePlan, type RaceWant, measuredFirst, neverSure, readAsWords, saysYes } from "./race.ts";
 import type { SignedLine } from "./ruleset.ts";
+import { NO_LINES, NO_RACE, ONLY_OWNER, SIGNED_ALREADY } from "./sign-at.ts";
 import { TYPE_WORDS, typeOf } from "./types.ts";
 
+/** Whether every line the race's best model proposes is signed as it is. A side of a Flag left out is still there to sign. */
+const isSigned = (race: Race, signed: readonly SignedLine[] | undefined): boolean => {
+  const best = bestToSign(race.run?.models ?? []);
+  return best !== null && linesOfModel(best).every((l) => signed?.some((s) => s.model === best.id && s.answer === l.answer && s.call === l.call && s.file === l.file));
+};
 const FIELD = "rounded-sm border border-border-2 bg-bg px-2 py-1 text-sm text-text";
 const reveal = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
 
@@ -32,9 +38,9 @@ export const EVERY_MS = 500;
 const running = (races: readonly Race[], rule: string) => races.find((r) => r.rule === rule && r.endedAt === null) ?? null;
 /** A line needs about this many cases above it, as a race finds one. A Flag's are counted on each side. */
 const ENOUGH = 35;
-type Props = { /** The rule, as Rules has it now. */ rule: Rule; /** It runs only when asked, so its lines read as what they do there. */ asked?: boolean; /** The newest change the running Lines does not have yet, of any rule: a race's start waits for it, for a while. */ updating?: Updating | null | undefined; /** Told which rule is racing here, and null once it is not. */ onRacing?: ((rule: string | null) => void) | undefined; /** Its signed lines now. */ signed?: readonly SignedLine[] | undefined; race: RaceDoor; onDone: () => void; onSaid: (words: string) => void };
+type Props = { /** The rule, as Rules has it now. */ rule: Rule; /** It runs only when asked, so its lines read as what they do there. */ asked?: boolean; /** The newest change the running Lines does not have yet, of any rule: a race's start waits for it, for a while. */ updating?: Updating | null | undefined; /** Told which rule is racing here, and null once it is not. */ onRacing?: ((rule: string | null) => void) | undefined; /** Its signed lines now. */ signed?: readonly SignedLine[] | undefined; /** The page was opened to sign this rule: the last race opens at its sign box, and nothing is pressed. */ toSign?: boolean; race: RaceDoor; onDone: () => void; onSaid: (words: string) => void };
 
-export function RacePanel({ rule: whole, asked = false, updating = null, signed, race, onRacing, onDone, onSaid }: Props) {
+export function RacePanel({ rule: whole, asked = false, updating = null, signed, toSign = false, race, onRacing, onDone, onSaid }: Props) {
   const rule = whole.id;
   const [look, setLook] = useState<RaceLook | null>(null);
   const [step, setStep] = useState<Step>({ at: "wait" });
@@ -102,17 +108,22 @@ export function RacePanel({ rule: whole, asked = false, updating = null, signed,
     };
   }, [racing, cameBack, race, rule]);
 
+  // Opened to sign, and why there is no box to sign in, where there is none.
+  const last = look ? lastOf(look.races, rule) : null;
+  const toSayOfSigning = !toSign || !look ? null : look.owner !== true ? ONLY_OWNER : !last ? NO_RACE(rule) : isSigned(last, signed) ? SIGNED_ALREADY : last.run && !bestToSign(last.run.models) ? NO_LINES : null;
+
   return (
     <div ref={reveal} data-race-panel="" className="grid max-w-[46rem] gap-3 rounded-sm border border-border-2 bg-bg-2 p-3">
       <h4 className="m-0 text-sm font-label">
         Race models on {rule}, a {TYPE_WORDS[typeOf(whole)]}
       </h4>
+      {toSayOfSigning ? <p data-to-sign="" role="status" className="m-0 text-sm">{toSayOfSigning}</p> : null}
       {told ? <Notice kind="warning">{inWords(told)}</Notice> : null}
       {step.at === "pick" && look ? <PickRace rule={whole} look={look} onCost={seeCost} onDone={onDone} /> : null}
       {step.at === "cost" ? <Cost plan={step.plan} updating={updating} onGo={(cap, typed) => void go(step.want, step.plan, cap, typed)} onBack={() => setStep({ at: "pick" })} /> : null}
       {/* One track from the lights to the finish, so its cars drive the last stretch from where they are. The report under it waits on nothing. */}
       {step.at === "racing" ? <RaceTrack key="track" planned={step.grid} progress={step.progress} lights={step.lights} finished={false} /> : step.at === "found" && step.track ? <RaceTrack key="track" planned={step.track} progress={step.track} lights={false} finished stopped={step.race.run?.stopped ?? null} /> : null}
-      {step.at === "found" ? <Found never={neverSure(step.race.run?.askOnly, whole.wayOut, asked)} asked={asked} race={step.race} door={race} signed={signed} owner={look?.owner === true} may={look?.may !== false} onAgain={() => setStep({ at: "pick" })} onDone={onDone} onSaid={onSaid} /> : null}
+      {step.at === "found" ? <Found never={neverSure(step.race.run?.askOnly, whole.wayOut, asked)} asked={asked} race={step.race} door={race} signed={signed} toSign={toSign} owner={look?.owner === true} may={look?.may !== false} onAgain={() => setStep({ at: "pick" })} onDone={onDone} onSaid={onSaid} /> : null}
       {step.at === "wait" || step.at === "none" ? (
         <div className="flex flex-wrap items-center gap-2">
           {step.at === "none" ? <p className="m-0 flex-1 text-sm text-text-2">No race of {rule} yet. An admin starts one.</p> : told ? null : <p className="m-0 flex-1 text-sm text-text-2">Reading the models there are.</p>}
@@ -251,8 +262,12 @@ function Cost({ plan, updating, onGo, onBack }: { plan: RacePlan; updating: Upda
   );
 }
 
-function Found({ never, asked, race, door, signed, owner, may, onAgain, onDone, onSaid }: { never: string | null; asked: boolean; race: Race; door: RaceDoor; signed: readonly SignedLine[] | undefined; owner: boolean; may: boolean; onAgain: () => void; onDone: () => void; onSaid: (words: string) => void }) {
-  const [signing, setSigning] = useState<string | null>(null);
+function Found({ never, asked, race, door, signed, toSign, owner, may, onAgain, onDone, onSaid }: { never: string | null; asked: boolean; race: Race; door: RaceDoor; signed: readonly SignedLine[] | undefined; toSign: boolean; owner: boolean; may: boolean; onAgain: () => void; onDone: () => void; onSaid: (words: string) => void }) {
+  const [signing, setSigning] = useState<string | null>(() => (toSign && owner && race.run && !isSigned(race, signed) ? (bestToSign(race.run.models)?.id ?? null) : null));
+  const box = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    if (toSign) reveal(box.current?.querySelector<HTMLElement>("[data-sign]") ?? null);
+  }, [toSign]);
   if (!race.run) return null;
   const { run } = race;
   return (
@@ -260,7 +275,7 @@ function Found({ never, asked, race, door, signed, owner, may, onAgain, onDone, 
       <p className="m-0 text-sm text-text-2">
         Raced {new Date(race.startedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}, for {money(run.spentUsd)}.{run.stopped ? ` ${run.stopped}` : ""}
       </p>
-      <ul className="m-0 grid list-none gap-2 p-0">
+      <ul ref={box} className="m-0 grid list-none gap-2 p-0">
         {run.models.map((m) => (
           <FoundModel key={m.id} never={never} asked={asked} may={may} owner={owner} signed={signed} model={m} race={race} door={door} signing={signing === m.id} onSign={(on) => setSigning(on ? m.id : null)} onSaid={onSaid} />
         ))}

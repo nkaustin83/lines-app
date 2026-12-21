@@ -42,11 +42,20 @@ test("two signers are one by handle, in big or small letters, or by account id, 
 
 test("linesSigner writes the form, cleaning the name, and refuses a bad id or an empty name", () => {
   assert.equal(linesSigner("Xk3v9QmT2pLr8sWb1nYc4dHf6gJa0eZu", "Dana Reyes"), SAMPLE);
-  assert.equal(linesSigner("abc", "  Dana \t @ Reyes\u0007 "), "lines:abc Dana Reyes");
+  assert.equal(linesSigner("abc", "  Dana \t  Reyes\u0007 "), "lines:abc Dana Reyes");
   assert.equal(linesSigner("abc", "n".repeat(90)), `lines:abc ${"n".repeat(80)}`);
-  assert.equal(ok(linesSigner("abc", "dana@example.com")), true, "what is left is a name, never an address");
   assert.throws(() => linesSigner("a-b", "Dana"), /letters and digits/);
-  assert.throws(() => linesSigner("abc", " @ "), /display name/);
+  assert.throws(() => linesSigner("abc", " \t "), /display name/);
+});
+
+test("linesSigner writes no part of a name that may be an address: one with an \"@\" in it, typed, small or wide, is \"Lines account\"", () => {
+  for (const name of ["dana@example.com", "Dana @ Reyes", "Dana (dana@example.com)", "dana\uFF20example.com", "dana\uFE6Bexample.com", " @ ", `${"n".repeat(90)}@example.com`]) {
+    assert.equal(linesSigner("abc", name), "lines:abc Lines account", name);
+    assert.equal(ok(linesSigner("abc", name)), true, name);
+  }
+  // One written before this, with the "@" made a space, is still read, and is still the same person.
+  assert.equal(ok("lines:abc dana example.com"), true);
+  assert.equal(sameSigner("lines:abc dana example.com", linesSigner("abc", "dana@example.com")), true);
 });
 
 test("every field that names a signer takes both forms", () => {

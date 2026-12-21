@@ -24,7 +24,7 @@ import type { PeoplePool } from "./people.ts";
 import { type Env, signInOptions } from "./sign-in.ts";
 
 const ADDRESS = "http://localhost:3000";
-const ENV: Env = { BETTER_AUTH_URL: ADDRESS, BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: "ana" };
+const ENV: Env = { BETTER_AUTH_URL: ADDRESS, BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: "ana:7" };
 /** The plugin's own web routes, each with its method. Two have no web route in 1.7.30, and are tried all the same. */
 const WEB: [string, string][] = KEY_ROUTES_OFF.map((path) => [/get|list/.test(path) ? "GET" : "POST", path]);
 const AUTH = "/eve/v1/lines/auth";

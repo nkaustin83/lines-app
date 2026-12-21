@@ -18,8 +18,9 @@ import config from "../../../../config/owner.json" with { type: "json" };
 
 import { appJwt, appKeyOf, installationToken, seal, unseal } from "../app-token.ts";
 import { answer, bodyOf, elsewhereOf, liveBranchOf, no, ownRepoOf, type Route, type Rules } from "../hosted.ts";
-import { forgetSetting, loadSettings, saveFirst, savedSetting, saveSetting, type Saved, secretIsMade, type SettingsPool } from "../settings.ts";
-import { account, addressOf, AT, atHome, codeCounted, type Env, fromAnother, fromHere, kept, keeps, type Outside, sameSigner, waysOn } from "../sign-in.ts";
+import { forgetSetting, loadSettings, savedSetting, saveOwner, saveSetting, type Saved, secretIsMade, type SettingsPool } from "../settings.ts";
+import { account, addressOf, AT, atHome, codeCounted, type Env, fromAnother, fromHere, kept, keeps, type Outside, ownerAccount, sameSigner, waysOn } from "../sign-in.ts";
+import { ownerGitHub } from "../owner-file.ts";
 import { hostedAppName, manifestFor } from "./manifest.ts";
 
 export const SETUP = `${AT}/setup`;
@@ -97,8 +98,8 @@ export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
    */
   const closed = () => {
     const e = env();
-    const names = [outside.owner === undefined ? config.github : outside.owner, outside.ownerLines === undefined ? (config as { lines?: unknown }).lines : outside.ownerLines].filter((n): n is string => typeof n === "string" && n !== "");
-    const keptOwner = e["LINES_OWNER_ACCOUNT"];
+    const names = [outside.owner === undefined ? ownerGitHub() : outside.owner, outside.ownerLines === undefined ? (config as { lines?: unknown }).lines : outside.ownerLines].filter((n): n is string => typeof n === "string" && n !== "");
+    const keptOwner = ownerAccount(e);
     const named = names.length > 0 && !(keptOwner && names.every((n) => sameSigner(n, keptOwner)));
     return !e["LINES_SETUP_CODE"] || named || Boolean((e["LINES_ADMINS"] ?? "").trim());
   };
@@ -219,10 +220,10 @@ export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
     return made;
   };
 
-  /** The first to sign in from the page, holding the code, becomes the owner, by a single insert: a second is refused. */
+  /** The first to sign in from the page, holding the code, becomes the owner, by a single insert: a second is refused. By GitHub, their number is kept with them. */
   const claim = async (who: Who): Promise<Response> => {
     if (!who.signedIn) return no(401, WORDS.signInFirst);
-    if (!(await saveFirst(pool(), base, "LINES_OWNER_ACCOUNT", who.signedIn.handle))) return no(409, WORDS.hasOwner);
+    if (!(await saveOwner(pool(), base, who.signedIn.handle, who.signedIn.handle === who.signedIn.github ? who.signedIn.id : null))) return no(409, WORDS.hasOwner);
     return answer(200, { owner: true });
   };
 
@@ -258,7 +259,7 @@ export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
    * answer to give, with nothing kept.
    */
   const ownRulesRepo = async (full: string, branch: string): Promise<Response | null> => {
-    const owner = env()["LINES_OWNER_ACCOUNT"];
+    const owner = ownerAccount(env());
     const change = kit.rules?.ownerChange;
     if (!owner || !change || !kit.rules) return no(409, "This Lines cannot write its owner into the rules repo yet, so nothing was kept.");
     const [o = "", r = ""] = full.split("/");

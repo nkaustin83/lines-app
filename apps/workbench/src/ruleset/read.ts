@@ -8,6 +8,7 @@ import { doesOf, GITHUB_HANDLE, inOrder as yesesInOrder, type Lists as ListsFile
 import { emptyRule } from "../drafts/rule-draft.ts";
 import { isOwnerForm } from "../owner-forms.ts";
 import { type ReadRule, readRules } from "../rules/read-rules.ts";
+import { type ClosedLine, closedOf, closes } from "./closed.ts";
 import { type BriefAt, FIRST_TYPES, type Labels, type Lists, noLabels, type RulesetItem, type SignedLine } from "./ruleset.ts";
 
 /** Each file by its path from the repo's root, like rules/type/rule.json. */
@@ -25,6 +26,8 @@ export type Read = {
   fileLines: readonly string[];
   /** Each signed rule's lines: one, or one for each signed side of a Flag, yes first. A race's proposed lines are compared with them. */
   linesOf?: Readonly<Record<string, readonly SignedLine[]>>;
+  /** Each accepted rule's signed lines that are not in use, and why: closed.ts. */
+  closed?: Readonly<Record<string, readonly ClosedLine[]>>;
   /** What the Brief runs: rules/brief.json. */
   briefOf?: BriefAt;
   /** Each rule with a folder, by Nate's presses, and each rule whose folder is gone. */
@@ -183,6 +186,7 @@ export async function readRuleset(files: Files, answers: Answers | null, owner: 
   const signed: string[] = [];
   const fileLines: string[] = [];
   const linesOf: Record<string, SignedLine[]> = {};
+  const closed: Record<string, ClosedLine[]> = {};
   const rulings: Record<string, Ruling> = {};
   const kept = (parse("rules/yeses.json", parseYeses)?.yeses ?? []).filter((y) => theOwner(y.by));
   const presses = [...(answers?.answers ?? []).filter(isPress), ...kept.flatMap(hostedPress)];
@@ -196,12 +200,21 @@ export async function readRuleset(files: Files, answers: Answers | null, owner: 
     if (l) labels[r.folder] = { project: l.project, workflow: l.workflow, type: doesOf(l.type), ...(l.runs ? { runs: l.runs } : {}), tags: l.tags };
     const lines = parse(`rules/${r.folder}/lines.json`, parseLines);
     const own = byYeses.get(r.folder);
-    const line: readonly LineInFile[] = !answers ? (own?.lines ?? []) : lines && !lines.madeUp ? lines.lines.filter((x) => x.rule === r.folder && theOwner(x.signedBy)) : [];
+    const words = own?.words ?? (await wordsFingerprint(r.rule));
+    // One press signs a rule's lines whole, so only the last press's are on record, as packages/rules has it.
+    const signs = yesesInOrder(kept.flatMap((y) => (y.kind === "sign" && y.rule === r.folder ? [y] : [])));
+    const last = signs.filter((y) => Date.parse(y.at) === Date.parse(signs.at(-1)?.at ?? "")).map((y) => y.line);
+    const onRecord = (x: LineInFile) => last.some((y) => y.answer === x.answer && y.model === x.model && y.call === x.call && y.file === x.file && y.words === words);
+    const not = closedOf({ rule: r.rule, text: files[`rules/${r.folder}/lines.json`], words, theOwner, ...(answers ? {} : { onRecord }) });
+    if (not.length) closed[r.folder] = not;
+    const shut = (x: LineInFile, why: (c: ClosedLine) => boolean) => not.some((c) => why(c) && c.why !== "another-rule" && (c.answer === undefined || c.answer === x.answer));
+    // Signed is what the lane would open: a line it closes signs nothing, and one whose file line it shuts never files.
+    const line = (!answers ? (own?.lines ?? []) : lines && !lines.madeUp ? lines.lines.filter((x) => x.rule === r.folder && theOwner(x.signedBy)) : []).filter((x) => !shut(x, closes)).map((x) => (shut(x, (c) => !closes(c)) ? { ...x, file: null } : x));
     if (line.length) signed.push(r.folder);
     if (line.length) linesOf[r.folder] = line.map((x) => ({ model: x.model, call: x.call, file: x.file, ...(x.answer ? { answer: x.answer } : {}), measuredAt: x.evidence.measuredAt })).sort((a, b) => Number(a.answer === "no") - Number(b.answer === "no"));
     // A sure no does nothing, so a Flag's no side files nothing to reopen.
     if (line.some((x) => x.file !== null && x.answer !== "no")) fileLines.push(r.folder);
-    if (answers) rulings[r.folder] = rulingOf(r.folder, { acceptedAt: theOwner(r.rule.acceptedBy) ? r.rule.acceptedAt : null, words: await wordsFingerprint(r.rule) }, presses, kept);
+    if (answers) rulings[r.folder] = rulingOf(r.folder, { acceptedAt: theOwner(r.rule.acceptedBy) ? r.rule.acceptedAt : null, words }, presses, kept);
     else if (own) rulings[r.folder] = ownRuling(r.folder, own, kept);
   }
   for (const id of new Set(presses.map((p) => p.rule))) {
@@ -211,7 +224,7 @@ export async function readRuleset(files: Files, answers: Answers | null, owner: 
   }
   const listsFile = parse("rules/lists.json", parseLists);
   const lists = listsFile ? { project: listsFile.projects, workflow: listsFile.workflows, type: typesOf(listsFile) } : { project: [], workflow: [], type: [...FIRST_TYPES] };
-  return { rules, labels, lists, listsFile, briefOf: parse("rules/brief.json", parseBriefOf), signed, fileLines, linesOf, rulings, yeses: yesesInOrder(kept), problems };
+  return { rules, labels, lists, listsFile, briefOf: parse("rules/brief.json", parseBriefOf), signed, fileLines, linesOf, closed, rulings, yeses: yesesInOrder(kept), problems };
 }
 
 /**
@@ -224,7 +237,7 @@ export function rulesOf(read: Read, owner: string): RulesetItem[] {
     if (!("rule" in r) || !ruling) return [];
     const rule = { ...r.rule, acceptedBy: ruling.accepted ? owner : null, acceptedAt: ruling.at };
     const state = !ruling.accepted ? "draft" : read.signed.includes(r.folder) && !ruling.uncommitted ? "signed" : "accepted";
-    return [{ key: `rule:${r.folder}`, rule, labels: read.labels[r.folder] ?? noLabels(), state, signedLines: state === "signed" ? read.linesOf?.[r.folder] : undefined, uncommitted: ruling.uncommitted, waiting: ruling.waiting || ruling.reopening, off: ruling.off && ruling.accepted, fileLine: state === "signed" && read.fileLines.includes(r.folder), converted: ruling.converted, noDelete: ruling.noDelete, madeUp: rule.madeUp === true, needs: null }];
+    return [{ key: `rule:${r.folder}`, rule, labels: read.labels[r.folder] ?? noLabels(), state, signedLines: state === "signed" ? read.linesOf?.[r.folder] : undefined, ...(state !== "draft" && read.closed?.[r.folder] ? { closedLines: read.closed[r.folder] } : {}), uncommitted: ruling.uncommitted, waiting: ruling.waiting || ruling.reopening, off: ruling.off && ruling.accepted, fileLine: state === "signed" && read.fileLines.includes(r.folder), converted: ruling.converted, noDelete: ruling.noDelete, madeUp: rule.madeUp === true, needs: null }];
   });
   const gone = Object.entries(read.rulings).flatMap(([id, ruling]): RulesetItem[] =>
     ruling.gone ? [{ key: `rule:${id}`, rule: { ...emptyRule(owner), id }, labels: noLabels(), state: "gone", uncommitted: false, waiting: false, off: false, converted: true, noDelete: ruling.noDelete, madeUp: false, needs: null }] : [],

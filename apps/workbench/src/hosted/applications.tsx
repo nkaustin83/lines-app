@@ -60,7 +60,7 @@ function Row({ a, began, busy, sure, kept, onAsk, onKeep, onEnd }: { a: Applicat
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
         <span className="flex min-h-[28px] min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-md">
           <span className="font-label wrap-anywhere">{a.name}</span>
-          <Tag>{a.way === "key" ? `${a.first ?? ""}…` : "signed in"}</Tag>
+          <Tag>{a.way === "key" ? `${a.first ?? ""}…` : a.reads ? "only reads" : "signed in"}</Tag>
         </span>
         {a.ended ? null : sure ? (
           <span className="flex gap-1">

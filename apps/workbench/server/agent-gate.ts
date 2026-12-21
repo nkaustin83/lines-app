@@ -6,7 +6,10 @@
 //      looked up. An unknown one causes no fetch.
 //   3. A client's own key set, fetched from a jwks_uri, is never fetched: Claude Code signs in as a public client and needs none.
 // It imports nothing but node's own, so it is tested apart from the plugin it is handed to.
-import { AUTH_PATH, mayConnect } from "./agent-access.ts";
+import { AUTH_PATH, mayConnect, READ_PATH } from "./agent-access.ts";
+import { BOTH_AT_ONCE, HAS_OTHER, type Kind, kindOf, SCOPE_OF, TERMINAL_ID, TERMINAL_ONLY_READS } from "./kinds.ts";
+
+export { BOTH_AT_ONCE, HAS_OTHER };
 
 /** The authorize request's own path, the one place a sign-in may bring a person back to. */
 export const AUTHORIZE_PATH = `${AUTH_PATH}/oauth2/authorize`;
@@ -61,4 +64,36 @@ export function signInFirst(request: Request, role: string | null | undefined): 
   const back = `${url.pathname}${url.search}`;
   if (!isOwnAuthorize(back, url.origin)) return null;
   return new Response(null, { status: 302, headers: { location: `${SIGN_IN_PAGE}?then=${encodeURIComponent(back)}`, "cache-control": "no-store" } });
+}
+
+/**
+ * Which kind of access an authorize request, or an Allow page's own query, is for; or null where it is for neither alone. One that names
+ * reading, by its scope or its address, names nothing else. Any other is an agent's, as it was before there was a second kind, and the
+ * plugin checks it.
+ */
+export function kindAsked(q: URLSearchParams): Kind | null {
+  const scopes = q.getAll("scope").flatMap((s) => s.split(/\s+/)).filter(Boolean);
+  const at = q.getAll("resource").map((r) => {
+    try {
+      return new URL(r).pathname.replace(/\/+$/, "");
+    } catch {
+      return r;
+    }
+  });
+  if (!scopes.includes(SCOPE_OF.read) && !at.includes(READ_PATH)) return "ask";
+  const alone = scopes.includes(SCOPE_OF.read) && scopes.every((s) => s === SCOPE_OF.read || s === "offline_access") && at.length === 1 && at[0] === READ_PATH;
+  return alone ? "read" : null;
+}
+
+/**
+ * One application, one kind of access, before the plugin sees the request: it keeps one Allow for each person and application, so a
+ * second kind would write over the first while the first one's token went on. `had` is the scopes of the Allow this person gave this
+ * application before, or null. The words to say, or null to go on.
+ */
+export function whyNotThisKind(q: URLSearchParams, had: unknown): string | null {
+  const kind = kindAsked(q);
+  if (q.getAll("client_id").includes(TERMINAL_ID) && kind !== "read") return TERMINAL_ONLY_READS;
+  if (kind === null) return BOTH_AT_ONCE;
+  const before = had === null || had === undefined ? null : kindOf(had);
+  return before !== null && before !== kind ? HAS_OTHER[kind] : null;
 }

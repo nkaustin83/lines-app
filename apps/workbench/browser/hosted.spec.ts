@@ -16,6 +16,7 @@ import { looksAt } from "./looks-at.ts";
 import { inSettings, openMenu, signOut } from "./settings-at.ts";
 import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
+import { requestToResourceInput, verifyAccessTokenRequest } from "better-auth/oauth2";
 import { jwt } from "better-auth/plugins";
 import { cimd } from "@better-auth/cimd";
 import { mcp } from "@better-auth/mcp";
@@ -59,6 +60,10 @@ let says: { status?: number; body: unknown } = { body: {} };
 const AGENT_ID = "https://agent.example/client.json";
 const AGENT_BACK = "http://localhost:53123/callback";
 const AGENT_DOC = { client_id: AGENT_ID, client_name: "Made-up Agent", redirect_uris: [AGENT_BACK], token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] };
+/** Lines' own app in the terminal, which every Lines knows, and another that reads, known by a file of its own. */
+const APP_ID = "lines-terminal";
+const READER_ID = "https://app.example/reader.json";
+const docOf = (id: string) => (id === READER_ID ? { ...AGENT_DOC, client_id: READER_ID, client_name: "Lines in the terminal" } : AGENT_DOC);
 let agentFetches: string[] = [];
 let made: Awaited<ReturnType<typeof madeUpAuth>>;
 /** The first made-up closed issue, when a check needs one of its own. */
@@ -95,7 +100,7 @@ test.beforeAll(async () => {
   } as unknown as RaceKit;
   // The last Brief, made up, as the runs lane's reader gives it: Nate's shell order, Part 2.
   const briefToday = async () => ({ at: "2026-12-16T14:02:00.000Z", filed: 3, asked: 2, items: [{ subject: "public-org/history#12", rule: "type", pick: "bug", filed: true }] });
-  const routes = hostedRoutes(rules, { env, auth: () => auth, pool: thePool, race, briefToday, rulesOn: () => rulesOn });
+  const routes = hostedRoutes(rules, { env, auth: () => auth, pool: thePool, race, briefToday, rulesOn: () => rulesOn, reads: { verify: { verifyAccessTokenRequest, requestToResourceInput } as never, build: () => ({ ruleFiles: [JSON.parse(text("rules/type/rule.json"))], briefRules: ["type"], briefLines: { lines: [] } }) } });
   routes.push({
     method: "POST",
     path: "/eve/v1/lines/chat",
@@ -129,9 +134,9 @@ test.beforeAll(async () => {
   await new Promise<void>((up) => server.listen(0, "127.0.0.1", up));
   const at = server.address();
   address = `http://localhost:${typeof at === "object" && at ? at.port : 0}`;
-  Object.assign(env, { BETTER_AUTH_URL: address, BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: `${owner},ana`, LINES_RULES_REPO: `${owner}/lines`, LINES_RULES_BRANCH: "main", LINES_CASES_REPO: "public-org/history" });
+  Object.assign(env, { BETTER_AUTH_URL: address, BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: `${owner}:7,ana:8`, LINES_RULES_REPO: `${owner}/lines`, LINES_RULES_BRANCH: "main", LINES_CASES_REPO: "public-org/history" });
   // The sign-in server for agents, G2 redone, with the real plugins; an agent's metadata comes from a stand-in that records each fetch.
-  const agents = { jwt, mcp, cimd, fetchClientMetadataResource: async (input: RequestInfo | URL) => (agentFetches.push(String(input instanceof Request ? input.url : input)), Response.json(AGENT_DOC, { headers: { "cache-control": "max-age=3600" } })) };
+  const agents = { jwt, mcp, cimd, fetchClientMetadataResource: async (input: RequestInfo | URL) => (agentFetches.push(String(input instanceof Request ? input.url : input)), Response.json(docOf(String(input instanceof Request ? input.url : input)), { headers: { "cache-control": "max-age=3600" } })) };
   made = await madeUpAuth({ betterAuth, getMigrations, PGlite, signInOptions }, env, { agents, apiKey });
   auth = made.auth;
   // Every table as tables.sql makes it, where the plugins have not.
@@ -340,7 +345,7 @@ test("off and on are commits, and another admin may look and change nothing", as
   expect(JSON.parse(file("rules/yeses.json")).yeses.at(-1)).toMatchObject({ kind: "off", rule: "type", by: owner });
   const writes = gitHub.messages().length;
   await signOut(page);
-  await expect(page).toHaveURL(`${address}/`);
+  await expect(page).toHaveURL(`${address}/?layout=canvas`);
   signsInAs("ana", 8);
   await signIn(page);
   await inRules(page);
@@ -368,10 +373,10 @@ test("someone with no account is told so, and is not let in", async ({ page }) =
   await button(page, "Try another account").click();
   await expect(bar(page)).toBeVisible();
   await signOut(page);
-  await expect(page).toHaveURL(`${address}/`);
+  await expect(page).toHaveURL(`${address}/?layout=canvas`);
   await page.goto(`${address}/admin.html?refused`);
   await button(page, "Back to Lines").click();
-  await expect(page).toHaveURL(`${address}/`);
+  await expect(page).toHaveURL(`${address}/?layout=canvas`);
   await page.goto(`${address}/admin.html`);
   await expect(button(page, "Sign in with GitHub")).toBeVisible();
   expect(await page.evaluate(async () => (await fetch("/eve/v1/lines/rules")).status)).toBe(401);
@@ -450,6 +455,8 @@ test("a person creates an account and waits, the owner says yes, and they are in
   await button(theirs, "Create an account").click();
   await expect(theirs.getByRole("heading", { name: "Your account is made" })).toBeVisible();
   await expect(theirs.getByText("Signed in as mallory")).toBeVisible();
+  // Someone no setting names is told nothing of numbers or settings.
+  await expect(theirs.locator("[data-to-set]")).toHaveCount(0);
   await shot(theirs, "accounts-2-waiting");
   await expect(theirs.locator("[data-ruleset]")).toHaveCount(0);
   expect(await theirs.evaluate(async () => [(await fetch("/eve/v1/lines/rules")).status, (await fetch("/eve/v1/lines/people")).status, (await fetch("/eve/v1/lines/chat", { method: "POST", body: "{}" })).status])).toEqual([403, 403, 403]);
@@ -732,6 +739,30 @@ test("pins, notes and Suggested follow the person to another device, are theirs 
 
 // Part 6: comments, in Nate's "now" order of Dec 17: each rule's channel, read by anyone signed in; a line that names a person in
 // their Needs you; new lines landing live, by polling; and a removed person's lines staying, named as they were.
+test("drafts kept before a change in how a name is written are there after it, and another account's on the same browser are not", async ({ page }) => {
+  signsInAs("ana", 8);
+  await signIn(page);
+  await inRules(page);
+  // Someone with no GitHub, whose name is an address: their signer had it, and the browser kept their drafts under the whole signer.
+  const id = await rowId("ana");
+  await made.db.query(`update "lines_user" set "name" = 'ana@at-google.example', "login" = null, "githubId" = null, "role" = 'member' where "id" = $1`, [id]);
+  const old = `lines:${id} ana at-google.example`;
+  const kept = (rule: string) => JSON.stringify([{ key: `k-${rule}`, rule: { ...DRAFT, id: rule }, labels: null, savedAt: "2026-12-19T10:00:00Z" }]);
+  await page.evaluate(([a, b, mine, theirs]) => {
+    localStorage.setItem(`wx.lines.ruleset-drafts.${a}`, mine!);
+    localStorage.setItem(`wx.lines.ruleset-drafts.${b}`, theirs!);
+  }, [old, "lines:someoneElse1 ana at-google.example", kept("has-steps"), kept("not-mine")]);
+  await inRules(page);
+  await expect(row(page, "has-steps")).toBeVisible();
+  await expect(row(page, "not-mine")).toHaveCount(0);
+  expect(await page.evaluate((k) => localStorage.getItem(k), `wx.lines.ruleset-drafts.${old}`)).toContain("has-steps");
+  // Deleted, it stays deleted, though the older copy is there.
+  await page.evaluate((k) => localStorage.setItem(k, "[]"), `wx.lines.ruleset-drafts.lines:${id} Lines account`);
+  await inRules(page);
+  await expect(row(page, "type")).toBeVisible();
+  await expect(row(page, "has-steps")).toHaveCount(0);
+});
+
 test("a rule's comments: the owner names a member, it is in their Needs you, their reply lands live, and a removed member's lines stay; light, dark, and a phone", async ({ browser }) => {
   test.setTimeout(120_000);
   const writes = gitHub.messages().length;
@@ -807,6 +838,115 @@ test("a rule's comments: the owner names a member, it is in their Needs you, the
   await page.context().close();
 });
 
+// Nate's Pick 2 of Dec 20: "The terminal app may read my hosted Lines by an Allow in the browser, with a grant that only reads. It cannot
+// ask a rule, give a yes, or change anything. It ends in Settings, Integrations."
+test("an application that only reads: the Allow page says what it sees, what it cannot do and what it costs; it reads; and Disconnect in Settings ends it at the next read", async ({ browser }) => {
+  test.setTimeout(90_000);
+  const resource = `${address}/eve/v1/lines/read`;
+  const asked = (more: Record<string, string> = {}) =>
+    `${address}/eve/v1/lines/auth/oauth2/authorize?${new URLSearchParams({ response_type: "code", client_id: APP_ID, redirect_uri: AGENT_BACK, code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", code_challenge_method: "S256", scope: "lines.read offline_access", state: "s1", resource, ...more })}`;
+  const page = await (await browser.newContext()).newPage();
+  let landed = "";
+  await page.route("http://localhost:53123/**", async (r) => {
+    landed = r.request().url();
+    await r.fulfill({ body: "The terminal app got its code." });
+  });
+  await page.goto(asked());
+  await button(page, "Sign in with GitHub").click();
+  const allow = page.locator("[data-allow]");
+  const words = [
+    "Lines in the terminal asks to read your Lines: the rules that are on, the last Brief, and every ask made here, but never what was asked.",
+    "It cannot ask a rule, give a yes, or change anything.",
+    "Any program on this computer can use that name. Allow only if you just opened Lines in your terminal.",
+    "Allow sends access to this computer, to the application that opened this page.",
+    "Reading spends nothing from the owner's AI Gateway. While it reads, it uses this Lines' hosting and database. It stops by itself after 5 minutes with nothing new. It asks you again here each time it connects anew, such as on another computer. Disconnect, in Settings, Integrations, ends it on all of them.",
+  ];
+  await expect(page.getByRole("heading", { name: "Allow an application to read" })).toBeVisible({ timeout: 15_000 });
+  for (const w of words) await expect(allow).toContainText(w);
+  await expect(allow).not.toContainText(/agent|own word for itself|It came from/i);
+  await expect(allow.locator("[data-not-ours]")).toHaveCount(0);
+  agentFetches = [];
+  for (const [size, viewport] of [["wide", { width: 1280, height: 800 }], ["phone", { width: 390, height: 844 }]] as const)
+    for (const scheme of ["light", "dark"] as const) {
+      await page.setViewportSize(viewport);
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.reload();
+      await expect(allow).toContainText(words[0]!);
+      await expect(allow.getByRole("button", { name: "Don't allow" })).toBeInViewport();
+      expect(await allow.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await shot(page, `read-1-allow-${size}-${scheme}`);
+    }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await allow.getByRole("button", { name: "Allow", exact: true }).click();
+  await expect.poll(() => landed, { timeout: 15_000 }).toContain("code=");
+  const form = new URLSearchParams({ grant_type: "authorization_code", code: new URL(landed).searchParams.get("code")!, redirect_uri: AGENT_BACK, client_id: APP_ID, code_verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk", resource });
+  const { access_token } = (await (await realFetch(`${address}/eve/v1/lines/auth/oauth2/token`, { method: "POST", body: form })).json()) as { access_token: string };
+  const reads = async () => (await realFetch(`${resource}/rules`, { headers: { authorization: `Bearer ${access_token}` } })).status;
+  expect(await reads()).toBe(200);
+  expect(agentFetches, "no file is fetched for it").toEqual([]);
+  // Something else asked for in its name: refused on a page of its own.
+  await page.goto(asked({ scope: "lines.ask offline_access", resource: `${address}/eve/v1/mcp` }));
+  await expect(page.getByText("Lines in the terminal only reads, and this request in its name asked for something else, so Lines gave nothing.")).toBeVisible();
+  await shot(page, "read-2-only-reads-wide-dark");
+  // Another application may read too, by a file of its own. It calls itself the same, and the page says where that name came from.
+  await page.goto(asked({ client_id: READER_ID }));
+  await expect(allow).toContainText("That name is the application's own word for itself. It came from app.example.", { timeout: 15_000 });
+  await expect(allow).not.toContainText(/Any program on this computer|stops by itself/);
+  await expect(allow).toContainText("It may read as often as it likes until you disconnect it.");
+  await expect(allow.locator(":scope > *").first()).toHaveText("This is not Lines' own terminal app. It only uses the same name.");
+  await expect(allow.getByRole("button", { name: "Allow", exact: true })).toBeEnabled();
+  for (const [size, viewport] of [["wide", { width: 1280, height: 800 }], ["phone", { width: 390, height: 844 }]] as const)
+    for (const scheme of ["light", "dark"] as const) {
+      await page.setViewportSize(viewport);
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.reload();
+      await expect(allow.locator("[data-not-ours]")).toBeInViewport();
+      await expect(allow.getByRole("button", { name: "Don't allow" })).toBeInViewport();
+      expect(await allow.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await shot(page, `read-5-another-${size}-${scheme}`);
+    }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`${address}/admin.html?layout=canvas`);
+  await expect(bar(page)).toBeVisible();
+  await inSettings(page, "integrations");
+  const panel = page.locator("[data-applications]");
+  const mine = panel.locator(`[data-application="${APP_ID}"]`);
+  await expect(mine).toContainText(/Lines in the terminal\s*only reads/);
+  await expect(mine).toContainText(/You allowed it \w+ \d+, /);
+  await expect(mine).toContainText("It only reads. It cannot ask a rule, give a yes, or change anything. It asks you again each time it connects anew, such as on another computer. Disconnect ends it on all of them.");
+  await expect(mine).not.toContainText("Named by");
+  await expect(mine).not.toContainText("It has not asked yet.");
+  for (const [size, viewport] of [["wide", { width: 1280, height: 800 }], ["phone", { width: 390, height: 844 }]] as const)
+    for (const scheme of ["light", "dark"] as const) {
+      await page.setViewportSize(viewport);
+      await page.emulateMedia({ colorScheme: scheme });
+      await mine.scrollIntoViewIfNeeded();
+      await shot(page, `read-3-settings-${size}-${scheme}`);
+    }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await panel.getByRole("button", { name: "Disconnect Lines in the terminal" }).click();
+  await expect(mine).toContainText("If you disconnect it, its next read is refused.");
+  await shot(page, "read-4-disconnect-wide-light");
+  expect(await reads()).toBe(200);
+  await panel.getByRole("button", { name: "Disconnect it" }).click();
+  await expect(panel).toContainText("Nothing is connected.");
+  expect(await reads()).toBe(401);
+  await page.context().close();
+});
+
+// The terminal app opens /admin.html?sign=<rule>. Signed out, the person signs in first and comes back to it, once.
+test("an address that opens a rule to sign is kept across a sign-in, opens that rule, and is not asked again", async ({ page }) => {
+  await page.goto(`${address}/admin.html?sign=type`);
+  await expect(button(page, "Sign in with GitHub")).toBeVisible();
+  expect(new URL(page.url()).search).toBe("");
+  await button(page, "Sign in with GitHub").click();
+  await expect(row(page, "type").locator("[data-race-panel]")).toBeInViewport({ timeout: 15_000 });
+  expect(new URL(page.url()).search).not.toContain("sign");
+  await page.reload();
+  await expect(page.locator("[data-ruleset]:not([data-reading])")).toBeVisible();
+  await expect(page.locator("[data-race-panel]")).toHaveCount(0);
+});
+
 // G2 redone: an agent asks to connect. Signed out, the person signs in first and comes back to the same request; the Allow page names
 // the agent as it names itself, where it came from, and where its access goes; Allow sends the code to the agent; Integrations lists
 // it, and Disconnect ends it.
@@ -851,6 +991,13 @@ test("an agent connects: sign in first and come back, Allow, it is listed in Int
   await allow.getByRole("button", { name: "Allow", exact: true }).click();
   await expect.poll(() => landed, { timeout: 15_000 }).toContain("code=");
   expect(new URL(landed).searchParams.get("state")).toBe("s1");
+  // It connects anew while that Allow stands, and does not ask for the page: the page is shown, and no code is sent without a press.
+  landed = "";
+  const anew = new URL(authorize);
+  anew.searchParams.delete("prompt");
+  await page.goto(anew.href);
+  await expect(allow).toContainText("Made-up Agent asks to use your Lines");
+  expect(landed).toBe("");
   // Applications lists it; Disconnect asks once more, then ends it.
   await page.goto(`${address}/admin.html?layout=canvas`);
   await expect(bar(page)).toBeVisible();
@@ -1529,7 +1676,7 @@ test("the README's way on a phone: the rail's corner first; each page covers the
   await page.locator("[data-phone-rail]").click();
   await who(page).click();
   await menu.getByRole("button", { name: "Sign out" }).click();
-  await expect(page).toHaveURL(`${address}/`);
+  await expect(page).toHaveURL(`${address}/?layout=canvas`);
   await page.context().close();
 });
 
@@ -1543,7 +1690,7 @@ test("with the rail hidden: who waits is still said, and Sign out is the third p
   await page.locator("[data-rail-toggle]").click();
   await who(page).click();
   await page.locator("[data-rail-menu]").getByRole("button", { name: "Sign out" }).click();
-  await expect(page).toHaveURL(`${address}/`);
+  await expect(page).toHaveURL(`${address}/?layout=canvas`);
   await page.context().close();
 });
 
@@ -1573,6 +1720,29 @@ test("by the keyboard alone: the menu opens, the arrows and Tab step through it,
   await page.keyboard.press("Enter");
   for (let i = 0; i < 12 && (await page.locator("[data-rail-menu]").count()); i++) await page.keyboard.press("Tab");
   await expect(page.locator("[data-rail-menu]")).toHaveCount(0);
+  await page.context().close();
+});
+
+test("a page opened by its address has the focus and no ring around it, and one opened by the keyboard has both", async ({ browser }) => {
+  const page = await ownerWithOneWaiting(browser);
+  const ring = () => settingsPage(page).evaluate((el) => [getComputedStyle(el).outlineStyle, getComputedStyle(el).boxShadow, el.matches(":focus-visible")]);
+  await page.goto(`${address}/admin.html?layout=canvas&settings=people`);
+  await expect(page.locator('[data-settings-page="people"]')).toBeFocused();
+  // The browser would draw it: that is the third word. Without it this would pass with the ring back.
+  expect(await ring()).toEqual(["none", "none", true]);
+  // The next key goes into the page, and what it lands on has its ring.
+  await page.keyboard.press("Tab");
+  const back = settingsPage(page).getByRole("button", { name: /^Back to / });
+  await expect(back).toBeFocused();
+  expect(await back.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("solid");
+  await page.keyboard.press("Enter");
+  await expect(settingsPage(page)).toHaveCount(0);
+  await who(page).focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(page.locator('[data-settings-page="people"]')).toBeFocused();
+  expect((await ring())[0]).toBe("solid");
   await page.context().close();
 });
 
@@ -1684,4 +1854,25 @@ test("a long name and a count at the foot: the name is cut and whole in the menu
     await page.keyboard.press("Escape");
   }
   await page.context().close();
+});
+
+// A copy from before Dec 20 whose LINES_ADMINS names someone by the handle alone, where Lines knows no number for it: whoever has the
+// handle waits, and is told the one setting that lets its owner in. Last, so no later check counts one more who waits.
+test("one LINES_ADMINS names by the handle alone, with no number known, waits and is told what to set on Vercel", async ({ browser }) => {
+  const was = env["LINES_ADMINS"] ?? "";
+  env["LINES_ADMINS"] = `${was},dana`;
+  try {
+    const theirs = await (await browser.newContext()).newPage();
+    signsInAs("dana", 12);
+    await signIn(theirs);
+    await expect(theirs.getByRole("heading", { name: "Your account is made" })).toBeVisible();
+    const told = theirs.locator("[data-to-set]");
+    await expect(told).toContainText("Is this your own Lines? It names you by your GitHub handle, and a handle can change hands.");
+    await expect(told).toContainText("On Vercel, in this project's Settings, Environment Variables, write yourself in LINES_ADMINS as dana:12, and deploy again. Then you are in.");
+    await expect(theirs.locator("[data-ruleset]")).toHaveCount(0);
+    expect(await theirs.evaluate(async () => (await fetch("/eve/v1/lines/rules")).status)).toBe(403);
+    await theirs.context().close();
+  } finally {
+    env["LINES_ADMINS"] = was;
+  }
 });

@@ -25,7 +25,7 @@ import type { PeoplePool } from "./people.ts";
 import { callback, type Env, ROUTES, signIn, signInOptions } from "./sign-in.ts";
 
 const ADDRESS = "http://localhost:3000";
-const ENV: Env = { BETTER_AUTH_URL: ADDRESS, BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: "ana,bo" };
+const ENV: Env = { BETTER_AUTH_URL: ADDRESS, BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: "ana:7,bo:8" };
 const AGENT = "https://agent.example/client.json";
 const BACK = "http://localhost:53123/callback";
 const RESOURCE = `${ADDRESS}/eve/v1/mcp`;
@@ -215,7 +215,7 @@ test("tables.sql makes the sign-in server's tables exactly as Better Auth's own 
 
 test("a copy with no BETTER_AUTH_URL serves agents at its project's own address; a wrong address leaves agents off and never stops the rest", () => {
   const plugins = (env: Env) => (signInOptions(env, made.pool, kit as never)?.plugins ?? null) as { id?: string }[] | null;
-  const base = { BETTER_AUTH_SECRET: ENV.BETTER_AUTH_SECRET, LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: "ana" };
+  const base = { BETTER_AUTH_SECRET: ENV.BETTER_AUTH_SECRET, LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: "ana:7" };
   // The Deploy button's copy: no BETTER_AUTH_URL, the project's own address on Vercel.
   const deployed = plugins({ ...base, VERCEL_PROJECT_PRODUCTION_URL: "lines-copy.example" });
   assert.ok(deployed && deployed.length >= 3, "the agents' plugins are there");
@@ -345,21 +345,16 @@ test("authorize moves the browser to the Allow page, never answers JSON, whateve
   }
 });
 
-test("authorize, for an agent already allowed: back to the agent with a code, or to the Allow page again when it asks prompt=consent; never JSON", async () => {
+test("authorize, for an agent already allowed: to the Allow page again, whether it asks prompt=consent or not; never JSON, and never straight to a code", async () => {
   const m = await someone("mallory", 99, "member");
   assert.ok((await connect(m)).tokens.access_token, "allowed once");
   for (const [name, more] of ODD) {
     for (const prompt of [false, true]) {
       const { challenge } = pkce();
       const to = movesTo(await m.call("GET", AUTHORIZE, { query: withPrompt(authorizeQuery(challenge), prompt), more }), `${name}, prompt ${prompt}`);
-      if (prompt) {
-        assert.equal(`${to.origin}${to.pathname}`, `${ADDRESS}/admin.html`, `${name}: Allow again`);
-        assert.ok(to.searchParams.get("sig"));
-      } else {
-        assert.equal(`${to.origin}${to.pathname}`, BACK, `${name}: back to the agent's own address`);
-        assert.ok(to.searchParams.get("code"));
-        assert.equal(to.searchParams.get("state"), "s1");
-      }
+      assert.equal(`${to.origin}${to.pathname}`, `${ADDRESS}/admin.html`, `${name}: Allow again`);
+      assert.ok(to.searchParams.get("sig"));
+      assert.equal(to.searchParams.get("code"), null);
     }
   }
 });

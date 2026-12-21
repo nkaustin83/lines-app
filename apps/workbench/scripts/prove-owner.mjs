@@ -644,6 +644,46 @@ for (const kind of KINDS) {
         const [flag, rate] = [await ask(FLAG, "Asked yes or no: [[yes]]."), await ask(RATE, "Its level: [[hard]].")];
         return [flag.status === "answered" && flag.answer === "yes" && rate.status === "answered" && rate.level === "hard" && rate.place === 3 && [flag, rate].every((t) => t.costUsd === 0), `${JSON.stringify(flag)} | ${JSON.stringify(rate)}`];
       });
+      // Nate's Pick 2 of Dec 20, pressed on the built app: the runs lane's walk writes its Allow as a row, and here a person presses it.
+      await step("An application that only reads: the owner presses Allow, it reads the rules, the Brief and the asks, eve's own channel refuses it the ask tool, and Disconnect ends it", async () => {
+        // Lines' own app in the terminal: nothing is put in for it, and each Lines knows it.
+        const READER = { id: "lines-terminal", back: AGENT.back };
+        const at = `${base}/eve/v1/lines/read`;
+        const verifier = randomBytes(32).toString("base64url");
+        let landed = "";
+        await page.route((url) => url.port === "53123", async (r) => {
+          landed = r.request().url();
+          await r.fulfill({ body: "The made-up reader got its code." });
+        });
+        const query = new URLSearchParams({ response_type: "code", client_id: READER.id, redirect_uri: READER.back, code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", scope: "lines.read offline_access", state: "walk", resource: at });
+        await page.goto(`${base}/eve/v1/lines/auth/oauth2/authorize?${query}`);
+        await page.getByRole("heading", { name: "Allow an application to read" }).waitFor({ timeout: 30_000 });
+        await page.locator("[data-allow]").getByRole("button", { name: "Allow", exact: true }).click();
+        for (const end = Date.now() + 15_000; !landed && Date.now() < end; ) await wait(100);
+        const trade = async (form) => (await fetch(`${base}/eve/v1/lines/auth/oauth2/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: READER.id, ...form }) })).json();
+        const got = await trade({ grant_type: "authorization_code", code: new URL(landed || "http://x/").searchParams.get("code") ?? "", redirect_uri: READER.back, code_verifier: verifier, resource: at });
+        const read = async (path) => {
+          const r = await fetch(`${at}${path}`, { headers: { authorization: `Bearer ${got.access_token}` } });
+          return { status: r.status, body: await r.json().catch(() => ({})) };
+        };
+        const shapes = await import(pathToFileURL(join(root, "packages", "shapes", "src", "index.ts")).href);
+        const fits = (schema, body) => schema.safeParse(body).success;
+        await wait(2_500); // The newest asks are held back 2 seconds.
+        const [rules, brief, asks] = [await read("/rules"), await read("/brief"), await read("/asks?from=2026-01-01T00:00:00Z")];
+        const reads = rules.status === 200 && fits(shapes.ReadRulesSchema, rules.body) && rules.body.rules.some((r) => r.rule.id === RULE && r.lines.length) && brief.status === 200 && fits(shapes.ReadBriefSchema, brief.body) && asks.status === 200 && fits(shapes.ReadAsksSchema, asks.body) && asks.body.asks.some((a) => a.rule === RULE);
+        const tool = (await mcp(base, got.access_token, "tools/list")).status;
+        const keyed = (await mcp(base, got.access_token, "tools/list", {}, "/eve/v1/mcp-key")).status;
+        const other = (await fetch(`${at}/rules`, { headers: { authorization: `Bearer ${token}` } })).status;
+        await page.goto(`${base}/admin.html?layout=canvas`);
+        await inSettings(page, "integrations");
+        await page.locator('[data-application="lines-terminal"]').getByText("only reads", { exact: true }).waitFor({ timeout: 15_000 });
+        await page.locator("[data-applications]").getByRole("button", { name: "Disconnect Lines in the terminal" }).click();
+        await page.locator("[data-applications]").getByRole("button", { name: "Disconnect it: Lines in the terminal" }).click();
+        await page.locator('[data-application="lines-terminal"]').waitFor({ state: "detached", timeout: 15_000 });
+        const after = await read("/rules");
+        const again = await trade({ grant_type: "refresh_token", refresh_token: got.refresh_token ?? "", resource: at });
+        return [reads && tool === 401 && keyed === 401 && other === 401 && after.status === 401 && after.body.refused === "ended" && !again.access_token, `rules ${rules.status}, brief ${brief.status}, asks ${asks.status}${reads ? "" : `, ${JSON.stringify([got.error, rules.body, brief.body, asks.body]).slice(0, 260)}`}; the ask tool ${tool} and ${keyed}; the agent's token here ${other}; after Disconnect ${after.status} ${after.body.refused ?? ""}, its refresh ${again.error ?? "a new token"}`];
+      });
       await step(`Off on the web is a commit with the Brief's list, and after the copy's next deploy the ask tool lists ${RULE} no more`, async () => {
         await page.goto(`${base}/admin.html?layout=canvas`);
         await row(page, RULE).getByRole("button", { name: /Turn off/ }).first().click();

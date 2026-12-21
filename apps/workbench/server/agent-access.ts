@@ -17,6 +17,11 @@ export const MCP_PATH = "/eve/v1/mcp";
  * sit under it. The one place this address is kept.
  */
 export const KEY_MCP_PATH = "/eve/v1/mcp-key";
+/**
+ * Where an application reads, and does nothing else: Nate's Pick 2 of Dec 20. "The terminal app may read my hosted Lines by an Allow in
+ * the browser, with a grant that only reads. It cannot ask a rule, give a yes, or change anything." Its answers are under this path.
+ */
+export const READ_PATH = "/eve/v1/lines/read";
 /** Where Better Auth answers, the sign-in server for agents as for people: sign-in.ts's base path. */
 export const AUTH_PATH = "/eve/v1/lines/auth";
 /**
@@ -27,6 +32,9 @@ export const OAUTH = { consent: "lines_oauth_consent", client: "lines_oauth_clie
 
 /** What an agent is let do here: ask Lines' signed rules. Nothing else. */
 export const AGENT_SCOPES: readonly string[] = ["lines.ask"];
+/** What one that only reads is let do. Its own, and never with the other: one application holds one kind of access. */
+export const READ_SCOPES: readonly string[] = ["lines.read"];
+export { type Kind, kindOf, listOf, SCOPE_OF } from "./kinds.ts";
 
 /** This Lines' own address, as a browser names it. BETTER_AUTH_URL, or the project's own on Vercel. Null when it is neither. */
 export function addressOf(env: Readonly<Record<string, string | undefined>>): string | null {
@@ -49,4 +57,10 @@ export function agentSignIn(env: Readonly<Record<string, string | undefined>>): 
   const origin = addressOf(env);
   if (!origin) return null;
   return { issuer: `${origin}${AUTH_PATH}`, resource: `${origin}${MCP_PATH}`, scopes: AGENT_SCOPES };
+}
+
+/** The same, for the address where one that only reads is let read. */
+export function readSignIn(env: Readonly<Record<string, string | undefined>>): { issuer: string; resource: string; scopes: readonly string[] } | null {
+  const at = agentSignIn(env);
+  return at && { ...at, resource: `${new URL(at.resource).origin}${READ_PATH}`, scopes: READ_SCOPES };
 }

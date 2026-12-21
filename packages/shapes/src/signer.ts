@@ -14,6 +14,8 @@ export const GITHUB_HANDLE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}
 export const LINES_PREFIX = "lines:";
 const ID = /^[A-Za-z0-9]{1,64}$/;
 const NAME_MAX = 80;
+/** "@" as it is typed, and its small and wide forms. */
+const AT = /[@\uFE6B\uFF20]/u;
 /** A Lines account, whole: the prefix, the id, one space, and a name of 1 to 80 characters with no control character, no "@", and no space at either end. */
 export const LINES_ACCOUNT = /^lines:([A-Za-z0-9]{1,64}) ([^\s@\p{Cc}](?:[^@\p{Cc}]{0,78}[^\s@\p{Cc}])?)$/u;
 /** Either form, as one pattern, so the frozen JSON schemas carry it. */
@@ -45,12 +47,15 @@ export function sameSigner(a: string | null | undefined, b: string | null | unde
 }
 
 /**
- * A Lines account in its written form. The name is cleaned first: control characters and "@" dropped, runs of spaces
- * folded, cut to 80 characters. It throws only when the id is not one, or nothing is left of the name.
+ * A Lines account in its written form. A name with an "@" in it, or one of its wide forms, may be an address, since a person types their
+ * own, and with the "@" taken out it can still be read. So none of it is written: such an account is "Lines account". Any other name is
+ * cleaned: control characters dropped, runs of spaces folded, cut to 80 characters. It throws only when the id is not one, or nothing is
+ * left of the name. The orchestrator's order of Dec 20. What is in git already is not rewritten, and reads as it did.
  */
 export function linesSigner(id: string, name: string): string {
   if (!ID.test(id)) throw new Error("A Lines account's id is 1 to 64 letters and digits.");
-  const clean = [...name.replace(/[@\p{Cc}]/gu, " ").replace(/\s+/gu, " ").trim()].slice(0, NAME_MAX).join("").trim();
+  if (AT.test(name)) return `${LINES_PREFIX}${id} Lines account`;
+  const clean = [...name.replace(/\p{Cc}/gu, " ").replace(/\s+/gu, " ").trim()].slice(0, NAME_MAX).join("").trim();
   if (clean === "") throw new Error("A Lines account needs a display name.");
   return `${LINES_PREFIX}${id} ${clean}`;
 }

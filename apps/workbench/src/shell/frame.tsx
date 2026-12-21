@@ -4,7 +4,7 @@
 import { FindButton, type ModeSetting, type MountParts, railView, Shell, showSettings, Stopped, TopBar, usePhone, useRailView } from "@wxbase/shell";
 import { Button, Tag } from "@wxbase/ui";
 import { SettingsGroup } from "@wxbase/shell";
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { type Here, RailFoot } from "./rail-foot.tsx";
 import { PAGE, type SettingsPage, type SettingsPages, WHERE } from "./settings-pages.ts";
@@ -16,12 +16,15 @@ const noPage = () => null;
 /** The place under an open page, by its name, for the way back to it. */
 const UNDER: Record<string, string> = { brief: "Needs you", canvas: "Rules", run: "Runs", record: "the record", collection: "the list" };
 
-function Page({ at, back, body, close }: { at: SettingsPage; back: string; body: ReactNode; close: () => void }) {
+/** No ring: the base's own is two-tone, an outline and a shadow, and it sits outside any layer, so only the element's own style is over it. */
+const NO_RING = { outline: "none", boxShadow: "none" } as const;
+
+function Page({ at, back, body, close, byAddress }: { at: SettingsPage; back: string; body: ReactNode; close: () => void; byAddress: boolean }) {
   const page = useRef<HTMLDivElement>(null);
   // A page that opens has the focus, so a person at the keyboard, or hearing the page, is where it begins.
   useEffect(() => page.current?.focus({ preventScroll: true }), [at]);
   return (
-    <div ref={page} tabIndex={-1} role="region" aria-label={WHERE[at]} data-settings-page={at} className="h-full min-h-0 overflow-y-auto rounded-lg border border-border bg-surface outline-none">
+    <div ref={page} tabIndex={-1} role="region" aria-label={WHERE[at]} data-settings-page={at} style={byAddress ? NO_RING : undefined} className="h-full min-h-0 overflow-y-auto rounded-lg border border-border bg-surface outline-none">
       <div className="mx-auto grid w-full max-w-[60rem] grid-cols-[minmax(0,1fr)] content-start gap-4 p-4">
         <div className="flex">
           <Button onClick={close}>{back}</Button>
@@ -63,6 +66,19 @@ export function SettingsRows({ pages, waiting }: { pages: SettingsPages; waiting
   );
 }
 
+/** Needs you, for a visitor, who has no yes to give: what would be here, and the way in. The base's own words stay as they are, under it. */
+function VisitorNeeds({ signIn, stage }: { signIn: () => void; stage: ReactNode }) {
+  return (
+    <div className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)] gap-3">
+      <div data-visitor-needs="" className="flex flex-wrap items-center gap-3 rounded-sm border border-border-2 px-3 py-2">
+        <p className="m-0 min-w-0 flex-1 basis-[16rem] text-sm text-text-2">What waits for you shows here once you sign in.</p>
+        <Button onClick={signIn}>Sign in</Button>
+      </div>
+      <div className="min-h-0">{stage}</div>
+    </div>
+  );
+}
+
 export function LinesFrame({ parts, here, pages, bodies, mode, onMode }: { parts: MountParts; here: Here; pages: SettingsPages | null; bodies: Bodies; mode: ModeSetting; onMode: (mode: ModeSetting) => void }) {
   const { regions } = parts;
   const at = useSyncExternalStore(pages?.listen ?? noPages, pages?.now ?? noPage);
@@ -87,6 +103,12 @@ export function LinesFrame({ parts, here, pages, bodies, mode, onMode }: { parts
     else if (at && before.view === "settings" && view === "rail") pages?.close();
   }, [at, view, phone, pages]);
   const shown = at && bodies[at] ? at : null;
+  // The page this Lines was opened at, by its address or a reload. It takes the focus as any page does, but a browser then draws the
+  // keyboard's ring around the whole of it, with no key pressed. Once a person has gone anywhere else, every page is as it was.
+  const [first, setFirst] = useState(at);
+  useEffect(() => {
+    if (at !== first) setFirst(null);
+  }, [at, first]);
   const close = () => pages?.close();
   // The place under the page is still the base's, so going to that very place, by its row, its tab or Find, is no move to the base. Here
   // it is: the page closes. A press that did move has closed it already, by moved().
@@ -106,6 +128,7 @@ export function LinesFrame({ parts, here, pages, bodies, mode, onMode }: { parts
     <div data-lines-frame="" onClickCapture={pressed} onKeyDownCapture={keyed} className="contents">
       <Shell
         {...regions}
+        {...(here.signIn && regions.layout === "brief" ? { stage: <VisitorNeeds signIn={here.signIn} stage={regions.stage} /> } : {})}
         rail={
           <>
             {regions.rail}
@@ -121,7 +144,7 @@ export function LinesFrame({ parts, here, pages, bodies, mode, onMode }: { parts
               ),
               stage: (
                 <Stopped key={`settings-${shown}`} region="stage" back={{ label: back, go: close }}>
-                  <Page at={shown} back={back} body={bodies[shown]} close={close} />
+                  <Page at={shown} back={back} body={bodies[shown]} close={close} byAddress={first === shown} />
                 </Stopped>
               ),
               chatAt: null,

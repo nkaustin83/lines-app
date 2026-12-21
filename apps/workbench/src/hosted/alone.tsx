@@ -5,10 +5,11 @@ import { Button, Tag } from "@wxbase/ui";
 import { type FormEvent, type ReactNode, StrictMode, useId, useState } from "react";
 import { createRoot } from "react-dom/client";
 
+import { hasAt, NAME_HAS_AT } from "../../server/names.ts";
 import { inLook } from "../mount.tsx";
 import { MARK } from "../page.ts";
 import type { CodeDoor } from "./code-door.ts";
-import type { Ways } from "./hosted-place.ts";
+import type { ToSet, Ways } from "./hosted-place.ts";
 
 // Nate's mark, drawn in the ink of the words under it.
 const MARK_STYLE = { maskImage: `url(${JSON.stringify(MARK)})`, maskSize: "100% 100%", width: 40, height: 40 };
@@ -38,6 +39,7 @@ function ByCode({ codes, create, done }: { codes: CodeDoor; create: boolean; don
   const [why, setWhy] = useState<string | null>(null);
   const send = async (e?: FormEvent) => {
     e?.preventDefault();
+    if (create && hasAt(name)) return setWhy(NAME_HAS_AT);
     setBusy(true);
     setWhy(null);
     const got = await codes.send(email, create);
@@ -183,7 +185,7 @@ export function TurnedAway({ cameAs, more = false, go }: { cameAs: string | null
 }
 
 /** An account that waits for the owner's yes. */
-export function Waiting({ handle, go }: { handle: string; go: { look: () => void; out: () => Promise<string | null> } }) {
+export function Waiting({ handle, toSet, go }: { handle: string; toSet?: ToSet | undefined; go: { look: () => void; out: () => Promise<string | null> } }) {
   const [told, setTold] = useState<string | null>(null);
   return (
     <Alone title="Your account is made">
@@ -191,6 +193,14 @@ export function Waiting({ handle, go }: { handle: string; go: { look: () => void
       <p className="m-0 mt-2 flex flex-wrap items-center justify-center gap-2 text-sm text-text-2">
         Signed in as <Tag>{handle}</Tag>
       </p>
+      {toSet ? (
+        <div data-to-set="" className="m-0 mt-3 grid max-w-[46ch] gap-2 text-sm text-text-2">
+          <p className="m-0">Is this your own Lines? It names you by your GitHub handle, and a handle can change hands. So it also needs GitHub&apos;s number for your account, and it does not have it.</p>
+          <p className="m-0">
+            On Vercel, in this project&apos;s Settings, Environment Variables, {toSet.setting === "LINES_ADMINS" ? <>write yourself in <Tag>LINES_ADMINS</Tag> as</> : <>set <Tag>{toSet.setting}</Tag> to</>} <Tag>{toSet.entry}</Tag>, and deploy again. Then you are in.
+          </p>
+        </div>
+      ) : null}
       {told ? (
         <p role="status" className="m-0 text-sm text-attn">
           {told}

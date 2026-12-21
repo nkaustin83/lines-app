@@ -17,7 +17,7 @@ import type { PeoplePool } from "./people.ts";
 import { callback, type Env, ROUTES, signIn, signInOptions } from "./sign-in.ts";
 
 const ADDRESS = "https://lines.example";
-const ENV: Env = { BETTER_AUTH_URL: ADDRESS, BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: "ana,bo" };
+const ENV: Env = { BETTER_AUTH_URL: ADDRESS, BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: "ana:7,bo:8" };
 let made: Awaited<ReturnType<typeof madeUpAuth>>;
 let gitHub = madeUpGitHub();
 const realFetch = globalThis.fetch;
@@ -80,6 +80,34 @@ test("anyone signed in reads a rule's channel and says a line in it; who said it
   await m.post(say("l1", "A made-up comment."));
   assert.equal((await bo.get("rule=made-up-size")).body.lines.length, 1);
   assert.equal((await m.get("rule=made-up-size")).body.lines[0].mine, true);
+});
+
+test("a name that may be an address is shown to no one else: not in who one may name, not on a line, and not in a line kept before", async () => {
+  const m = await someone("mallory", 9, "member");
+  const bo = await someone("bo", 8, "member");
+  const typed = "bo@at-google.example";
+  const idOf = async (login: string) => String(((await made.db.query(`select "id" from "lines_user" where "login" = $1`, [login])).rows as any[])[0].id);
+  const id = await idOf("bo");
+  await made.db.query(`update "lines_user" set "name" = $2 where "id" = $1`, [id, typed]);
+  // By their GitHub handle, where they have one.
+  assert.ok((await m.get("people=")).body.people.some((p: any) => p.id === "bo" && p.name === "bo"));
+  assert.equal((await bo.post(say("l1", "By one with a handle."))).body.line.by.name, "bo");
+  // With none, by their account.
+  await made.db.query(`update "lines_user" set "login" = null, "githubId" = null where "id" = $1`, [id]);
+  const shown = { kind: "person", id: `lines:${id} Lines account`, name: `Lines account ${id.slice(-4)}` };
+  assert.ok((await m.get("people=")).body.people.some((p: any) => p.id === shown.id && p.name === shown.name));
+  assert.deepEqual((await bo.post(say("l2", "By one with none."))).body.line.by, shown);
+  // Lines as they were kept before: who said it, who it names, in its words and in its words before a change.
+  const old = { kind: "person", id: `lines:${id} bo at-google.example`, name: typed };
+  const to = { app: "lines", type: "person", id: old.id, label: typed };
+  const words = { text: `@${typed} have a look.`, mentions: [{ words: `@${typed}`, to }] };
+  await made.db.query(`insert into "lines_comments" ("id", "rule", "by", "words", "names", "was") values ('old', 'made-up-size', $1, $2, $3, $4)`, [JSON.stringify(old), JSON.stringify(words), JSON.stringify([old]), JSON.stringify([{ words, at: new Date().toISOString() }])]);
+  await made.db.query(`insert into "lines_comments" ("id", "rule", "by", "words", "names", "was") values ('changed', 'made-up-size', $1, $2, '[]', $3)`, [JSON.stringify(old), JSON.stringify("No one named now."), JSON.stringify([{ words, at: new Date().toISOString() }])]);
+  const all = (await m.get("rule=made-up-size")).body;
+  assert.ok(!/at-google/.test(JSON.stringify(all)), JSON.stringify(all));
+  const line = all.lines.find((l: any) => l.id === "old");
+  assert.deepEqual([line.by, line.names, line.words.text, line.words.mentions[0].words], [shown, [shown], `@${shown.name} have a look.`, `@${shown.name}`]);
+  assert.ok(!/at-google/.test(JSON.stringify((await bo.get("heard=")).body)));
 });
 
 test("a reply is one level deep, on the same rule; eve is not asked here", async () => {

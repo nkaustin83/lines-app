@@ -11,7 +11,7 @@ import { EXCEPTIONS_ABOUT, parseExceptions, parseLines, type Exceptions } from "
 
 import { asText, isId, readAs, ruleFile, textOf, type Files } from "./files.ts";
 import { isOwner, ownersFormOf, readRuleset, type Ruleset } from "./ruleset.ts";
-import type { Result } from "./yes.ts";
+import { NOT_PROVED, provedEnough, type Result } from "./yes.ts";
 
 export interface ExceptionAsk {
   readonly rule: string;
@@ -28,6 +28,9 @@ export interface ExceptionGiven {
   readonly at: string;
   /** The rule's name, as the owner typed it. */
   readonly typed: string;
+  /** "hosted" from the web, and then `proved`, as a yes: yes.ts's Given. */
+  readonly via?: "hosted" | undefined;
+  readonly proved?: boolean | undefined;
 }
 
 const no = (why: string): Result => ({ ok: false, why });
@@ -38,6 +41,7 @@ export async function giveException(files: Files, ask: ExceptionAsk, given: Exce
   try {
     const set = await readRuleset(files);
     if (set.owner === null) return no("No one owns this copy yet, so no exception counts. Run lines init, and say who does.");
+    if (!provedEnough(given)) return no(NOT_PROVED);
     const by = ownersFormOf(given.by, set.ownerSigners);
     if (by === null) return no(`Only ${set.owner} makes an exception here, and this one is ${given.by}'s.`);
     if (Number.isNaN(Date.parse(given.at))) return no("The exception has no time.");

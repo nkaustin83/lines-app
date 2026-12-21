@@ -20,8 +20,11 @@ import config from "../../../config/owner.json" with { type: "json" };
 
 import { addressOf } from "./agent-access.ts";
 import { type AgentKit, agentPlugins, KEY_ROUTES_OFF, keyPlugins } from "./agent-plugins.ts";
+import { hasAt, NAME_HAS_AT, NO_NAME, plainName } from "./names.ts";
+import { ownerGitHub } from "./owner-file.ts";
 import type { PeoplePool } from "./people.ts";
 import { addedTo, keptBy, type Person, personFrom, type Row } from "./person.ts";
+import { NUMBERS } from "./setting-of.ts";
 
 export type Env = Readonly<Record<string, string | undefined>>;
 
@@ -69,10 +72,10 @@ const namedIn = (env: Env): string[] => (env["LINES_ADMINS"] ?? "").split(",").m
 /**
  * Who gets in by GitHub: each GitHub login, big and small letters alike, and the number GitHub gave that account when
  * LINES_ADMINS names it, as ana:1234. A person can give up a login and another can take it, and the number never moves, so lines
- * setup writes it. With no one named, the owner alone, and with no owner, no one. An email address in the list is not a login:
+ * setup writes it, and one named with none is held to the number settings.ts kept, or is no one. With no one named, the owner alone, and with no owner, no one. An email address in the list is not a login:
  * adminEmailsOf has those.
  */
-export function adminsOf(env: Env, owner: string | null = config.github): ReadonlyMap<string, string | null> {
+export function adminsOf(env: Env, owner: string | null = ownerGitHub()): ReadonlyMap<string, string | null> {
   const named = namedIn(env).filter((one) => !EMAIL.test(one));
   // Set and unreadable is not the same as unset: a typo lets in no one, and never falls back to the owner.
   const all = namedIn(env).length ? named : owner ? [owner.toLowerCase()] : [];
@@ -113,12 +116,58 @@ async function githubMade(ctx: unknown, githubId: unknown): Promise<boolean> {
   return found?.user ? cameByGitHub(found.user) : false;
 }
 
-/** LINES_ADMINS names them: by their GitHub login, or by an address they proved, the one they came by or one of a way they added. */
+/** GitHub's numbers for the handles that a setting names with none, as settings.ts kept them once. */
+function keptNumber(env: Env, handle: string): string | null {
+  try {
+    const all = JSON.parse(env[NUMBERS] ?? "{}") as Record<string, unknown>;
+    const number = Object.hasOwn(all, handle.toLowerCase()) ? all[handle.toLowerCase()] : null;
+    return typeof number === "string" ? number : null;
+  } catch {
+    return null;
+  }
+}
+/** LINES_OWNER_ACCOUNT, taken apart: a Lines account, or a GitHub handle with the number it says, as ana:1234, or none. */
+function ownerKept(env: Env): { signer: string; number: string | null } | null {
+  const value = env["LINES_OWNER_ACCOUNT"]?.trim();
+  if (!value) return null;
+  const [, handle, number] = /^@?([A-Za-z0-9-]{1,39}):([1-9]\d{0,15})$/.exec(value) ?? [];
+  return handle && number ? { signer: handle, number } : { signer: value, number: null };
+}
+/** GitHub's number for a handle a setting names: the one said on Vercel, in either setting, else the one kept, else null. */
+const numberOf = (env: Env, handle: string): string | null => {
+  const kept = ownerKept(env);
+  const said = kept?.number && kept.signer.toLowerCase() === handle.toLowerCase() ? kept.number : null;
+  return said ?? adminsOf(env).get(handle.toLowerCase()) ?? keptNumber(env, handle);
+};
+/**
+ * Whether this person is who a setting means by a GitHub handle: the handle, and GitHub's number for it. Never the handle alone: GitHub
+ * lets someone else take one that was given up. And never the number on their own row, which is always right for them: numberOf's alone.
+ * The orchestrator's order of Dec 20.
+ */
+const isWho = (env: Env, { login, githubId }: Row, handle: string): boolean =>
+  typeof login === "string" && login.toLowerCase() === handle.toLowerCase() && githubId != null && numberOf(env, handle) === String(githubId);
+
+/** The owner it names, as a signer: with no number, which is not part of how anyone is written. */
+export const ownerAccount = (env: Env): string | null => ownerKept(env)?.signer ?? null;
+
+/**
+ * What to set on Vercel, for someone with a handle that a setting names, where neither the setting nor Lines knows the number: no one is
+ * let in by it. Only the one who runs this Lines can set it, so the words may go to whoever holds the handle. Null where a number is
+ * known: then one who has the handle and not the number is someone new, and is told nothing more.
+ */
+export function numberToSet(env: Env, { login, githubId }: Row): { setting: "LINES_OWNER_ACCOUNT" | "LINES_ADMINS"; entry: string } | null {
+  if (!isAccount(login, githubId) || numberOf(env, login)) return null;
+  const entry = `${login}:${String(githubId)}`;
+  const kept = ownerKept(env);
+  if (kept && kept.signer.toLowerCase() === login.toLowerCase()) return { setting: "LINES_OWNER_ACCOUNT", entry };
+  return adminsOf(env).get(login.toLowerCase()) === null ? { setting: "LINES_ADMINS", entry } : null;
+}
+
+/** LINES_ADMINS names them: by their GitHub login and its number, or by an address they proved, the one they came by or one of a way they added. */
 function isAdmin(env: Env, person: Row & { readonly ways?: Person["ways"] }): boolean {
-  const { login, githubId } = person;
+  const { login } = person;
   if (typeof login === "string" && login) {
-    const want = adminsOf(env).get(login.toLowerCase());
-    if (want === null || (want !== undefined && want === String(githubId))) return true;
+    if (adminsOf(env).has(login.toLowerCase()) && isWho(env, person, login)) return true;
   }
   const named = adminEmailsOf(env);
   return [provedEmail(person), ...(person.ways ?? []).map((w) => w.address?.toLowerCase() ?? null)].some((email) => email !== null && named.has(email));
@@ -129,8 +178,8 @@ const LINES_ID = /^[A-Za-z0-9]{1,64}$/;
 /**
  * How a person is written wherever Lines keeps who did something: their GitHub login, or, with no GitHub, their Lines account,
  * in the engine's form for C7, Dec 16: "lines:" + the account id + one space + the display name. The name is cleaned exactly as
- * packages/shapes' linesSigner cleans it, held the same by sign-in-ways.test.ts: control characters and "@" become spaces, runs
- * of spaces fold, and it is cut to 80 characters. The one writer: everything calls it.
+ * packages/shapes' linesSigner cleans it, held the same by sign-in-ways.test.ts: control characters become spaces, runs of
+ * spaces fold, it is cut to 80 characters, and a name with an "@" in it is not written at all. The one writer: everything calls it.
  */
 export function signerOf(person: Row): string | null {
   const { login, githubId, id, name } = person;
@@ -138,9 +187,8 @@ export function signerOf(person: Row): string | null {
   // GitHub, so a link never changes how what they did is kept.
   if (cameByGitHub(person)) return login as string;
   if (typeof id !== "string" || !LINES_ID.test(id)) return null;
-  const clean = (s: unknown) => (typeof s === "string" ? [...s.replace(/[@\p{Cc}]/gu, " ").replace(/\s+/gu, " ").trim()].slice(0, 80).join("").trim() : "");
-  // A person with no name is "Lines account": nothing of their address ever stands in for one, since this goes in git.
-  const label = clean(name) || "Lines account";
+  // A person with no name, or whose name may be an address, is "Lines account": nothing of an address goes in git.
+  const label = plainName(name) || NO_NAME;
   return `lines:${id} ${label}`;
 }
 
@@ -311,7 +359,8 @@ export function signInOptions<D, P = never>(env: Env, database: D, kit: SignInKi
           const { login, id } = profile;
           // A link, by a signed-in person's own press: any whole GitHub account that is no one else's here.
           if (source.action === "link-account") return isAccount(login, id) ? undefined : { error: NO_ACCOUNT, errorDescription: "" };
-          if (isAdmin(env, { login, githubId: id })) return undefined;
+          // One named with no number that Lines knows is kept too, and waits: the page tells them what to set.
+          if (isAdmin(env, { login, githubId: id }) || numberToSet(env, { login, githubId: id })) return undefined;
           if (isAccount(login, id) && may) return undefined;
           return { error: NO_ACCOUNT, errorDescription: isHandle(login) ? login : "" };
         }
@@ -463,6 +512,8 @@ export type Account = {
   /** Their GitHub login, when they came by GitHub, or null. */
   readonly github: string | null;
   readonly role: Role | "waiting";
+  /** Their handle is theirs by GitHub's number, or they are a Lines account, known by its id. Not proved: no yes is taken in that handle. */
+  readonly proved: boolean;
 };
 export type Session = Account & { readonly role: Role };
 
@@ -482,12 +533,13 @@ export const sameSigner = (a: string | null | undefined, b: string | null | unde
  * LINES_OWNER_ACCOUNT first: the owner the setup page kept, Phase D, who is the owner and needs no LINES_ADMINS. Then LINES_ADMINS, so what
  * let a person in before accounts lets them in now. Then the owner's yes, on their row.
  */
-export function roleOf({ env, owner = config.github, ownerLines = OWNER_LINES }: Outside, person: Person): Account["role"] {
-  const { login, id, role } = person;
-  if (sameSigner(signerOf(person), env["LINES_OWNER_ACCOUNT"])) return "owner";
+export function roleOf({ env, owner = ownerGitHub(), ownerLines = OWNER_LINES }: Outside, person: Person): Account["role"] {
+  const { id, role } = person;
+  const kept = ownerKept(env);
+  if (kept && (linesId(kept.signer) !== null ? sameSigner(signerOf(person), kept.signer) : cameByGitHub(person) && isWho(env, person, kept.signer))) return "owner";
   if (isAdmin(env, person)) {
-    // The owner is whoever matches either: their GitHub login, or their Lines account's id. The engine's rule, C7.
-    const byLogin = Boolean(owner && typeof login === "string" && login.toLowerCase() === owner.toLowerCase());
+    // The owner is whoever matches either: their GitHub login and its number, or their Lines account's id. The engine's rule, C7.
+    const byLogin = Boolean(owner && isWho(env, person, owner));
     const byAccount = linesId(ownerLines) !== null && linesId(ownerLines) === id;
     return byLogin || byAccount ? "owner" : "admin";
   }
@@ -519,12 +571,20 @@ async function personHere(request: Request, outside: Outside): Promise<Person | 
     return null;
   }
 }
+/** GitHub's number for one who came by GitHub, or, with no GitHub, their Lines account's id: what an account is told apart by. */
+export const idOf = (person: Row): string => String(cameByGitHub(person) ? person["githubId"] : person["id"]);
+/**
+ * Whether a yes may be taken in this person's handle: packages/rules knows the owner by the words in config/owner.json, and no number is
+ * there. So one who holds the owner's old handle, and was made an admin here, would give the owner's yeses. The engine found it, Dec 20.
+ */
+const isProved = (outside: Outside, person: Person, handle: string): boolean =>
+  linesId(handle) !== null || roleOf(outside, person) === "owner" || isWho(outside.env, person, handle);
 function accountOf(user: Person | null, outside: Outside): Account | null {
   const handle = user && signerOf(user);
   if (!user || !handle) return null;
-  const { login, githubId, id, name } = user;
+  const { login, githubId, name } = user;
   const github = isAccount(login, githubId) ? login : null;
-  return { handle, id: cameByGitHub(user) ? String(githubId) : String(id), name: typeof name === "string" && name ? name : (github ?? "Lines account"), github, role: roleOf(outside, user) };
+  return { handle, id: idOf(user), name: typeof name === "string" && name ? name : (github ?? "Lines account"), github, role: roleOf(outside, user), proved: isProved(outside, user, handle) };
 }
 /** Who is signed in, let in or still waiting, or null. Read each time, so a person taken off is out at once. */
 export const account = async (request: Request, outside: Outside): Promise<Account | null> => accountOf(await personHere(request, outside), outside);
@@ -601,7 +661,7 @@ export const owner = guard(["owner"], "Only this Lines' owner can do that.");
 
 const escaped = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 /** A plain page that runs nothing and loads nothing. */
-function page(status: number, title: string, words: string): Response {
+export function page(status: number, title: string, words: string): Response {
   const headers = new Headers({ ...NO_STORE, "content-type": "text/html; charset=utf-8", "x-frame-options": "DENY", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" });
   return new Response(
     `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escaped(title)}</title><body style="font:16px/1.5 system-ui,sans-serif;max-width:36rem;margin:15vh auto;padding:0 1rem;color-scheme:light dark"><h1 style="font-size:1.25rem">${escaped(title)}</h1><p>${escaped(words)}</p><p><a href="/">Back to Lines</a></p></body></html>`,
@@ -613,6 +673,8 @@ const go = (to: string): Response => new Response(null, { status: 302, headers: 
 const NOT_SET_UP = "Sign-in is not set up for this Lines yet. Its owner sets it up from their own machine, with lines setup.";
 const WAY_OFF = "That way of signing in is not on for this Lines. Go back, and use another.";
 export const WAITS = "Your account waits for the owner's yes.";
+/** A yes in a handle that is not known to be theirs: Account.proved. */
+export const NOT_PROVED_YES = "Only this Lines' owner gives a yes, and this GitHub account is not known here as theirs. Nothing changed.";
 /** A way that is another account's here: what is so, the way out, and that nothing changed. The owner is told that they can do it. */
 export const TAKEN = {
   said: (what: string, byOwner: boolean) => `${what} ${byOwner ? "You" : "The owner"} can remove that account in Settings, People. Then add it here. Nothing changed.`,
@@ -738,6 +800,7 @@ export const CODE_WORDS = {
   wrong: "That code is not right, or it has been used. Check it, or ask for a new one.",
   spent: "That code had 3 wrong tries, so it is used up. Ask for a new one.",
   expired: "That code is past its 5 minutes. Ask for a new one.",
+  nameHasAt: NAME_HAS_AT,
   noAccount: "You have no account here yet. Go back, and press Create an account.",
   noDatabase: "This Lines could not reach its database. Try again in a moment.",
 } as const;
@@ -816,6 +879,8 @@ export async function enterCode(request: Request, outside: Outside): Promise<Res
   if (!new RegExp(`^\\d{${CODE.digits}}$`).test(code)) return say(400, { why: CODE_WORDS.wrong });
   // eslint-disable-next-line no-control-regex
   const name = typeof b?.["name"] === "string" ? b["name"].replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim().slice(0, 80) : "";
+  // Before the code is used, so it works once the name is mended.
+  if (hasAt(name)) return say(400, { why: CODE_WORDS.nameHasAt });
   try {
     const got = await auth.handler(toBetterAuth(request, address, `${BETTER_AUTH}/sign-in/email-otp`, { email: (outside.pool && (await keptBy(outside.pool(), email))) || email, otp: code, ...(name ? { name } : {}) }));
     if (got.status === 429) return say(429, { why: TOO_MANY });
@@ -861,5 +926,5 @@ export async function who(request: Request, outside: Outside): Promise<Response>
   // Which commit is running, so an admin's page can tell when their own change is.
   const running = a && a.role !== "waiting" ? { running: outside.env["VERCEL_GIT_COMMIT_SHA"] ?? null } : {};
   const setUp = authOf(outside) !== null && addressOf(outside.env) !== null;
-  return say(200, { setUp, ways: setUp ? waysOn(outside) : { github: false, google: false, email: false }, handle: a?.handle ?? null, ...(a && person ? { name: a.name, github: a.github, role: a.role, by: cameBy(person) } : {}), ...(isHandle(as) ? { cameAs: as } : {}), ...running });
+  return say(200, { setUp, ways: setUp ? waysOn(outside) : { github: false, google: false, email: false }, handle: a?.handle ?? null, ...(a && person ? { name: a.name, github: a.github, role: a.role, by: cameBy(person), ...(a.role === "waiting" && numberToSet(outside.env, person) ? { toSet: numberToSet(outside.env, person) } : {}) } : {}), ...(isHandle(as) ? { cameAs: as } : {}), ...running });
 }

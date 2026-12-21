@@ -28,6 +28,12 @@ test("a kept draft never comes back accepted", () => {
   assert.deepEqual([d?.rule.id, d?.rule.acceptedBy, d?.rule.acceptedAt], ["x", null, null]);
 });
 
+test("a kept draft whose drafter's name may be an address names no one", () => {
+  const store = storeOf();
+  store.setItem("drafts", JSON.stringify([{ key: "k", rule: { ...emptyRule("a"), draftedBy: "bo@at-google.example, by hand" }, labels: null, savedAt: "" }]));
+  assert.equal(keptDrafts(store, "drafts", "Ana, by hand").list()[0]?.rule.draftedBy, "Lines account, by hand");
+});
+
 test("a store that cannot be read is no drafts, and saving again keeps the draft's place", () => {
   const store = storeOf();
   store.setItem("drafts", "{not json");

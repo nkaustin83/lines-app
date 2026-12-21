@@ -9,7 +9,7 @@
 // Disconnect of one that signed in takes away the person's Allow for it and every token it was given, access and refresh, so it is out
 // on its next call and cannot get another token without asking again. Disconnect of a key turns it off. Taking a person off takes all
 // of theirs with their account.
-import { mayConnect, OAUTH } from "./agent-access.ts";
+import { kindOf, listOf, mayConnect, OAUTH } from "./agent-access.ts";
 import { keyApi } from "./agent-key.ts";
 import { KEY_NAME_MOST, KEY_TABLE } from "./agent-plugins.ts";
 import { ASKS_TABLE } from "./asks.ts";
@@ -36,18 +36,6 @@ const KEY_ID = /^[A-Za-z0-9_-]{8,64}$/;
 /** Postgres' own code for a table that is not there. */
 const notMade = (e: unknown): boolean => (e as { code?: unknown } | null)?.code === "42P01";
 const iso = (v: unknown): string | null => (v ? new Date(v as string).toISOString() : null);
-/** A list the sign-in server may keep as a list or as its JSON. */
-const listOf = (v: unknown): string[] => {
-  if (Array.isArray(v)) return v.filter((x): x is string => typeof x === "string");
-  if (typeof v === "string") {
-    try {
-      return listOf(JSON.parse(v));
-    } catch {
-      return [];
-    }
-  }
-  return [];
-};
 const hostOf = (address: string): string | null => {
   try {
     return new URL(address).host || null;
@@ -93,6 +81,8 @@ export type Application = {
   from?: string | null;
   sentTo?: readonly string[];
   elsewhere?: boolean;
+  /** It only reads: it can ask no rule. */
+  reads?: true;
   since: string | null;
   /** Connected before this Lines counted asks, so it may have asked already. */
   early: boolean;
@@ -128,14 +118,14 @@ export function agentRoutes(pool: () => PeoplePool, outside: Outside, rulesOn?: 
     // Asks from before this Allow are another connection's: one that was ended, and signed in again.
     const asks = began === undefined ? `cross join (select 0 as "asks") t` : tally(`s."way" = 'signed-in' and s."connection" = c."clientId" and s."userId" = c."userId" and s."at" >= c."createdAt"`);
     const rows = await query(
-      `select c."clientId", c."createdAt", c."userId", k."name", k."redirectUris", ${WHOSE}, t.* from "${OAUTH.consent}" c
+      `select c."clientId", c."createdAt", c."userId", c."scopes", k."name", k."redirectUris", ${WHOSE}, t.* from "${OAUTH.consent}" c
        left join "${OAUTH.client}" k on k."clientId" = c."clientId" left join "lines_user" u on u."id" = c."userId" ${asks}
        where c."userId" = $1 or $2::boolean order by c."createdAt" desc`,
       [mine, all],
     );
     return rows.map((r) => {
       const { clientId, name, from, sentTo, elsewhere } = agentOf(r);
-      return { way: "signed-in", id: clientId, name, from, sentTo, elsewhere, ...whose(r, mine), ...counted(r, r["createdAt"], began ?? null) };
+      return { way: "signed-in", id: clientId, name, from, sentTo, elsewhere, ...(kindOf(r["scopes"]) === "read" ? { reads: true as const } : {}), ...whose(r, mine), ...counted(r, r["createdAt"], began ?? null) };
     });
   }
   async function keys(mine: string, all: boolean, began: string | null): Promise<Application[]> {

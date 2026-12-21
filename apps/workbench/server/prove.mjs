@@ -62,7 +62,7 @@ const server = createServer(async (req, res) => {
 });
 await new Promise((up) => server.listen(0, "127.0.0.1", up));
 const ADDRESS = `http://127.0.0.1:${server.address().port}`;
-Object.assign(env, { BETTER_AUTH_URL: ADDRESS, BETTER_AUTH_SECRET: randomBytes(32).toString("base64url"), LINES_GITHUB_CLIENT_ID: "made-up", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: OWNER, LINES_RULES_REPO: `${OWNER}/lines`, LINES_RULES_BRANCH: "main" });
+Object.assign(env, { BETTER_AUTH_URL: ADDRESS, BETTER_AUTH_SECRET: randomBytes(32).toString("base64url"), LINES_GITHUB_CLIENT_ID: "made-up", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: `${OWNER}:7`, LINES_RULES_REPO: `${OWNER}/lines`, LINES_RULES_BRANCH: "main" });
 
 const [{ betterAuth }, { getMigrations }, { PGlite }] = await Promise.all([from("better-auth"), from("better-auth/db/migration"), from("@electric-sql/pglite")]);
 made = await madeUpAuth({ betterAuth, getMigrations, PGlite, signInOptions }, env);

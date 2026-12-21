@@ -46,6 +46,11 @@ export interface Given {
   readonly typed?: string;
   /** "hosted" when it is given on the hosted workbench, by someone signed in with GitHub. */
   readonly via?: Yes["via"];
+  /**
+   * With "hosted": the server matched who pressed by GitHub's number for the handle, or by a Lines account's id, and not by
+   * the letters of a handle, which another person can take once it is given up. A yes from the web without it counts for no one.
+   */
+  readonly proved?: boolean;
   /** Only where the yes was read from a saved answer. */
   readonly answer?: Yes["answer"];
 }
@@ -58,9 +63,14 @@ export type Result =
 const no = (why: string): Result => ({ ok: false, why });
 const staleNow = (why: string): Result => ({ ok: false, why, stale: true });
 
+export const NOT_PROVED = "A yes from the web counts only where Lines matched the owner by their GitHub number or their Lines account, and not by the letters of a handle alone. Nothing changed.";
+/** A yes from the web needs the server's word that it proved who pressed. One on this machine, or from a saved answer, does not. */
+export const provedEnough = (given: { readonly via?: string | undefined; readonly proved?: boolean | undefined }): boolean => given.via !== "hosted" || given.proved === true;
+
 /** The owner's own form, as config/owner.json writes it, when this yes is theirs, or why it does not count. */
 function theirs(set: Ruleset, given: Given): { by: string } | { why: string } {
   if (set.owner === null) return { why: "No one owns this copy yet, so no yes counts. Run lines init, and say who does." };
+  if (!provedEnough(given)) return { why: NOT_PROVED };
   const by = ownersFormOf(given.by, set.ownerSigners);
   if (by === null) return { why: `Only ${set.owner} gives a yes here, and this one is ${given.by}'s.` };
   if (Number.isNaN(Date.parse(given.at))) return { why: "The yes has no time." };

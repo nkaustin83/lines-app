@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { briefRulesSource, GENERATED, giveYes, type Files } from "@eve-lines/rules";
 
 import { withChange } from "../../../packages/rules/src/files.ts";
+import { NOT_PROVED } from "../../../packages/rules/src/yes.ts";
 import { accepted, files, given, json, labelsOf, ruleOf } from "../../../packages/rules/test/made-up.ts";
 
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
@@ -50,13 +51,23 @@ test("a list that is current is left to the byte, and the log says how many rule
 test("a rule turned off, and one no one accepted, are out of a stale list before the build goes on", async () => {
   const at = await whole({ size, color });
   // An update with a step forgotten: the owner's Off came, and one rule lost its yes, and the list did not follow.
-  const off = await giveYes(at, { kind: "off", rule: "size" }, given("2026-12-10T13:00:00-08:00", { via: "hosted" }));
+  const off = await giveYes(at, { kind: "off", rule: "size" }, given("2026-12-10T13:00:00-08:00", { via: "hosted", proved: true }));
   assert.ok(off.ok);
   const now: Files = { ...withChange(at, off.files), "rules/color/rule.json": json(ruleOf("color")), [GENERATED]: at[GENERATED]! };
   const copy = copyOf(now);
   assert.deepEqual(copy.build(), { status: 0, said: "The Brief's list of rules was stale, so this build wrote it again from rules/: 0 rules, 0 in the Brief and 0 only when asked. It takes from the Brief: color, size.", why: "" });
   assert.equal(sorted(copy.list()), await briefRulesSource(now));
   assert.match(copy.build().said, /^The Brief's list of rules is current: 0 rules,/, "and a copy with no rule accepted still builds");
+});
+
+test("an Off from the web that Lines did not prove is the owner's changes nothing, and the build keeps the rule in the Brief", async () => {
+  const at = await whole({ size, color });
+  for (const how of [{ via: "hosted" }, { via: "hosted", proved: false }]) {
+    assert.deepEqual(await giveYes(at, { kind: "off", rule: "size" }, given("2026-12-10T13:00:00-08:00", how)), { ok: false, why: NOT_PROVED }, JSON.stringify(how));
+  }
+  const copy = copyOf(at);
+  assert.deepEqual(copy.build(), { status: 0, said: "The Brief's list of rules is current: 2 rules, 2 in the Brief and 0 only when asked.", why: "" });
+  assert.equal(copy.list(), at[GENERATED]);
 });
 
 test("a list left half merged, or not there, is written again, and never a word of a rule is said", async () => {
@@ -99,5 +110,5 @@ test("the build runs it first, on Vercel and by hand, and nothing a lane runs do
   assert.equal(scripts.build, first);
   assert.ok((JSON.parse(read("vercel.json")) as { buildCommand: string }).buildCommand.startsWith(`${first} && `));
   for (const [name, command] of Object.entries(scripts)) if (name !== "build") assert.ok(!command.includes("rules-list"), name);
-  for (const proof of ["prove-guard", "prove-brief", "prove-try", "prove-deploy", "prove-keys", "harness"]) assert.doesNotMatch(read(`scripts/${proof}.mjs`), /rules-list|run build|pnpm build/, proof);
+  for (const proof of ["prove-guard", "prove-brief", "prove-try", "prove-deploy", "prove-keys", "prove-reads", "harness"]) assert.doesNotMatch(read(`scripts/${proof}.mjs`), /rules-list|run build|pnpm build/, proof);
 });

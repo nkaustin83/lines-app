@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 
 import { answerTo, briefChannel, briefRepo, callGitHub, gitHubIsOpen, issueAt, OutsideRefusedError, rulesFetch, slackFetch, whyNotReal, type Env } from "../agent/lib/outside.ts";
 import { ZDR_REFUSED } from "../agent/lib/refused.ts";
@@ -313,6 +315,36 @@ test("one with no GitHub reads the cases repo's closed issues by GitHub's search
   for (const issues of ["made-up/cases is:open", "made-up", "a/b/c", "made-up/cases repo:made-up/other"]) assert.equal(await through(`${api}/search/issues?q=${encodeURIComponent(`repo:${issues} is:issue is:closed`)}&sort=created&order=desc&per_page=100&page=1`, { issues }), null, issues);
   // And the list by its pages is as it was, with a sign-in and without.
   for (const headers of [{}, { authorization: "Bearer made-up" }] as Record<string, string>[]) assert.equal((await through(`${list}&page=2`, { headers }))?.url, `${list}&page=2`);
+});
+
+test("a call the door sends on can still be stopped by whoever asked, after memory is cleared while it waits", async () => {
+  setFlagsFromString("--expose_gc");
+  const clear = runInNewContext("gc") as () => void;
+  const WORDS = JSON.stringify({ query: "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name, followRenames: false) { isPrivate i12: issue(number: 12) { number title body } } }", variables: { owner: "made-up", name: "cases" } });
+  const calls: Record<string, readonly [string, RequestInit]> = {
+    "a question of issues by number": ["https://api.github.com/graphql", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer theirs" }, body: WORDS }],
+    "a search with no sign-in": [`https://api.github.com/search/issues?q=${encodeURIComponent("repo:made-up/cases is:issue is:closed")}&sort=created&order=desc&per_page=100&page=1`, {}],
+    "a page of the list": ["https://api.github.com/repos/made-up/cases/issues?state=closed&per_page=100&page=1", {}],
+  };
+  for (const [name, [url, how]] of Object.entries(calls)) {
+    let sent = false;
+    let stopped = false;
+    const door = rulesFetch(() => null, () => "made-up/cases", () => PRODUCTION, ((_: unknown, init?: RequestInit) => {
+      sent = true;
+      return new Promise((_yes, no) => init?.signal?.addEventListener("abort", () => ((stopped = true), no(new Error("stopped")))));
+    }) as unknown as typeof fetch);
+    const stop = new AbortController();
+    const call = door(url, { ...how, signal: stop.signal }).catch(() => null);
+    for (let i = 0; i < 5; i++) {
+      await new Promise((go) => setTimeout(go, 5));
+      clear();
+    }
+    assert.equal(sent, true, `${name}: it went out`);
+    assert.equal(stopped, false, `${name}: nothing stopped it yet`);
+    stop.abort();
+    assert.equal(stopped, true, `${name}: it stops when its asker says so`);
+    await call;
+  }
 });
 
 test("the door lets one question of GitHub's GraphQL through: the words of the cases repo's issues, by number, with the person's sign-in", async () => {

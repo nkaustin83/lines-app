@@ -14,7 +14,7 @@ import type { PeoplePool } from "./people.ts";
 
 const HERE = "https://lines.example";
 const ELSEWHERE = "https://another-copy.example";
-const env = (address = HERE) => ({ BETTER_AUTH_URL: address, LINES_ADMINS: "ana,bo" });
+const env = (address = HERE) => ({ BETTER_AUTH_URL: address, LINES_ADMINS: "ana:7,bo:8" });
 const at = agentSignIn(env())!;
 
 const key = generateKeyPairSync("ed25519");
@@ -102,7 +102,7 @@ test("an admin by the list and the owner may connect too, read as the server rea
 });
 
 test("an admin whom LINES_ADMINS names by email alone may connect, once they proved the address; one who did not is refused", async () => {
-  const byEmail = { env: { ...env(), LINES_ADMINS: "ana,cy@example.com" } };
+  const byEmail = { env: { ...env(), LINES_ADMINS: "ana:7,cy@example.com" } };
   await db.query(`insert into "lines_user" ("id", "name", "email", "emailVerified") values ('userCy', 'Cy', 'cy@example.com', true)`);
   await db.query(`insert into "${CONSENT_TABLE}" values ('c3', 'userCy', 'https://agent.example/client.json')`);
   assert.equal((await agentCaller(ask(token({ sub: "userCy" })), byEmail, deps()))?.role, "admin");

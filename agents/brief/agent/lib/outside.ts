@@ -330,10 +330,12 @@ export function rulesFetch(place: () => RulesPlace | null, issues: () => string 
     const request = new Request(input, init);
     const { method, url } = request;
     const words = await wordsAsked(request, issues());
-    // Its stop goes with it, so a question its asker has given up on does not stay open.
-    if (words !== null) return send(url, { method, redirect: "error", headers: request.headers, body: words, signal: request.signal });
+    // The asker's own stop goes with it, so a question they have given up on does not stay open. Never the stop of the Request made
+    // here: nothing holds on to that one, so it can be cleared from memory while the question waits, and then it stops nothing.
+    const signal = (init?.signal === undefined && input instanceof Request ? input.signal : init?.signal) ?? null;
+    if (words !== null) return send(url, { method, redirect: "error", headers: request.headers, body: words, signal });
     // Never on to where GitHub may send it: a repo that moved is not the one that was named.
-    if (asksUnsigned(request, issues())) return send(url, { method, redirect: "error", headers: request.headers, signal: request.signal });
+    if (asksUnsigned(request, issues())) return send(url, { method, redirect: "error", headers: request.headers, signal });
     const read = `https://api.github.com/repos/${issues()}`;
     const appCall = APP_CALLS.some(([m, may]) => m === method && may.test(url));
     if (!appCall && (issues() === null || method !== "GET" || !(url === read || (url.startsWith(`${read}/issues?`) && /\/issues\?state=closed&per_page=100&page=\d+$/.test(url))))) {

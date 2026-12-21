@@ -16,7 +16,7 @@ import type { PeoplePool } from "./people.ts";
 import { callback, type Env, ROUTES, signIn, signInOptions } from "./sign-in.ts";
 
 const ADDRESS = "https://lines.example";
-const ENV: Env = { BETTER_AUTH_URL: ADDRESS, BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: "ana,bo" };
+const ENV: Env = { BETTER_AUTH_URL: ADDRESS, BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: "ana:7,bo:8" };
 let made: Awaited<ReturnType<typeof madeUpAuth>>;
 let gitHub = madeUpGitHub();
 const realFetch = globalThis.fetch;

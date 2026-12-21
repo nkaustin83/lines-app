@@ -3,6 +3,7 @@
 // its own: what was typed is kept as typed, and only Convert asks whether it fits.
 import { doesOf, type Rule } from "@eve-lines/shapes";
 
+import { draftedBy } from "../../server/names.ts";
 import { emptyRule } from "../drafts/rule-draft.ts";
 import { type Labels, noLabels } from "./ruleset.ts";
 import { blankOptions, type Form } from "./types.ts";
@@ -42,7 +43,7 @@ export function formOf(raw: unknown, drafter: string): Rule {
     undo: r["undo"] !== false,
     outsideEffect: r["outsideEffect"] === true,
     askOnly: words(r["askOnly"]),
-    draftedBy: text(r["draftedBy"]) || drafter,
+    draftedBy: draftedBy(text(r["draftedBy"])) || drafter,
   };
 }
 

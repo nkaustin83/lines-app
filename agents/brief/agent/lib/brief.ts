@@ -177,6 +177,12 @@ function why(item: BriefItem, top: Ticket, shut: readonly string[]): string {
   const thinks = top.probability === null ? `Lines thinks *${top.pick}*, but did not say how sure.` : `Lines thinks *${top.pick}*, ${percent(top.probability)} sure.`;
   // A Flag is signed one side at a time, and a side with no line always asks.
   if (flag && line === null) return `${thinks} You have signed no line for a *${top.pick}* on ${rule}, so it asks you. You can sign one on the Rules page.`;
+  // band() looks at these first, before an option set to always ask, and holds them at any score. A Flag's no does nothing, so it needs neither.
+  if (!no && (!top.undo || top.outsideEffect)) {
+    const noUndo = `${flag ? `A yes on ${rule}` : rule} has no Undo`;
+    const because = top.undo ? `What ${flag ? `a yes on ${rule}` : rule} does reaches outside Lines` : top.outsideEffect ? `${noUndo}, and what it does reaches outside Lines` : noUndo;
+    return `${thinks} ${because}, so it always asks you.`;
+  }
   if (line !== null && line.file !== null && top.probability !== null && top.probability >= line.file && item.job.askOnly?.includes(top.pick)) return `${thinks} You set *${top.pick}* to always ask, so it asks you.`;
   if (no) return line?.file == null ? `${thinks} Your signed line for a no on ${rule} always asks you.` : `${thinks} Your signed line for a no on ${rule} settles it without you only at ${percent(line.file)} sure or more, so it asks you.`;
   const signed = `Your signed line for ${flag ? `a yes on ${rule}` : rule}`;
@@ -185,7 +191,14 @@ function why(item: BriefItem, top: Ticket, shut: readonly string[]): string {
   return `${thinks} ${signed} puts a label on by itself only at ${percent(line.file)} sure or more, so it asks you.`;
 }
 
-const BUTTONS = "A button puts that label on the issue on GitHub, as you. Undo takes it off.";
+/** The label a Flag's yes puts on: the rule's own name, as the lane says it. */
+const yesLabelOf = (item: BriefItem): string => labelFor({ rule: item.job.id, form: "flag", pick: "yes" }) ?? "";
+
+/** A card's last line: what a press does, and whether Lines can take it back. The stored ticket says, as the tap reads it. */
+function foot(item: BriefItem, top: Ticket): string {
+  if (formOf(item) !== "flag") return `_A button puts that label on the issue on GitHub, as you. ${top.undo ? "Undo takes it off." : "Lines cannot take it off again."}_`;
+  return `_Yes puts the label ${yesLabelOf(item)} on the issue on GitHub, as you. No puts nothing on. ${top.undo ? "Undo takes either back." : "Lines cannot take either back."}_`;
+}
 
 /** The name a card goes by: the rule, and the issue. */
 function cardName(item: BriefItem): string {
@@ -210,16 +223,14 @@ function scaleCard(item: BriefItem, shut: readonly string[]): Block[] {
   const named = (ticket: Ticket) => (flag ? (ticket.pick === "yes" ? "Yes" : "No") : ticket.pick);
   // What it asks comes before what Lines thinks, which is an answer to it.
   const asks = item.job.instructions === undefined ? [] : [escape(item.job.instructions)];
-  const yesLabel = labelFor({ rule: item.job.id, form: "flag", pick: "yes" }) ?? "";
-  const foot = flag ? `_Yes puts the label ${yesLabel} on the issue on GitHub, as you. No puts nothing on. Undo takes either back._` : `_${BUTTONS}_`;
-  const text = (most: number) => [cardName(item), ...asks, why(item, top, shut), ...(flag ? [] : ["Lowest first:"]), ...tickets.map((t) => `\u2022 *${named(t)}*${score(t)}${sentenceOf(item, t.pick, most)}`), foot].join("\n");
+  const text = (most: number) => [cardName(item), ...asks, why(item, top, shut), ...(flag ? [] : ["Lowest first:"]), ...tickets.map((t) => `\u2022 *${named(t)}*${score(t)}${sentenceOf(item, t.pick, most)}`), foot(item, top)].join("\n");
   // Slack keeps 3,000 characters. Seven long sentences share what room there is, so the last level and the foot are never cut.
   const whole = text(Infinity);
   const room = Math.floor((MOST_WORDS - text(0).length) / Math.max(1, tickets.length));
   const button = (ticket: Ticket): Block => ({
     type: "button",
     action_id: `lines:apply:${ticket.rank}`,
-    text: plain(flag ? (ticket.pick === "yes" ? around(`Yes${score(ticket)}: put `, yesLabel, ` on ${number}`) : `No${score(ticket)}: put nothing on ${number}`) : around("Put ", ticket.pick, ` on ${number}${score(ticket)}`)),
+    text: plain(flag ? (ticket.pick === "yes" ? around(`Yes${score(ticket)}: put `, yesLabelOf(item), ` on ${number}`) : `No${score(ticket)}: put nothing on ${number}`) : around("Put ", ticket.pick, ` on ${number}${score(ticket)}`)),
     value: ticket.id,
     ...(suggested(ticket) ? { style: "primary" } : {}),
   });
@@ -242,7 +253,7 @@ function openCard(item: BriefItem, shut: readonly string[]): Block[] {
   const shown = item.tickets.slice(0, lead ? 1 : 3);
   // Slack keeps 100 options in a list.
   const rest = item.tickets.slice(shown.length, shown.length + 100);
-  const text = [cardName(item), why(item, top, shut), ...shown.map((ticket) => `\u2022 ${meaning(item, ticket.pick)}`), `_${BUTTONS}_`].join("\n");
+  const text = [cardName(item), why(item, top, shut), ...shown.map((ticket) => `\u2022 ${meaning(item, ticket.pick)}`), foot(item, top)].join("\n");
   return [
     section(text, {
       block_id: `lines:card:${top.decisionId}`,

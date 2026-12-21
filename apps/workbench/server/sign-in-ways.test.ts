@@ -8,6 +8,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 import { emailOTP } from "better-auth/plugins";
+import { NAME_HAS_AT } from "./names.ts";
 import { LINES_ACCOUNT, linesSigner } from "@eve-lines/shapes";
 
 import { CLIENT_SECRET, madeUpAuth, madeUpGitHub, TOKEN } from "./made-up-auth.mjs";
@@ -29,7 +30,7 @@ const ENV: Env = {
   LINES_GOOGLE_CLIENT_SECRET: "made-up-google-secret",
   RESEND_API_KEY: "re_madeUpKeyNobodyShouldEverSee",
   LINES_EMAIL_FROM: "Lines <sign-in@lines.example>",
-  LINES_ADMINS: "ana, Dana@Example.com",
+  LINES_ADMINS: "ana:7, Dana@Example.com",
 };
 const kit = { emailOTP: emailOTP as never };
 const TABLES = ["lines_session", "lines_account", "lines_user", "lines_verification", "lines_rate_limit", "lines_codes"];
@@ -182,11 +183,16 @@ test("a code's email holds the code, Lines' name, and what to do if they did not
 test("Create an account by a code: the person waits, by the name they gave, and no address of theirs is how they are written", async () => {
   const b = browser();
   const { code } = await b.code("new@example.com", { create: true });
+  // A name that may be an address is refused before the code is used, so the same code works once the name is mended.
+  for (const name of ["new@example.com", "New \uff20 Person"]) {
+    const no = await b.enter("new@example.com", code!, { name });
+    assert.deepEqual([no.r.status, no.body.why, (await rows("lines_user")).length], [400, NAME_HAS_AT, 0], name);
+  }
   const { r, body } = await b.enter("New@Example.com ", code!, { name: "New Person" });
   assert.deepEqual([r.status, body], [200, { in: true, to: "/admin.html?layout=canvas" }]);
   const a = await b.account();
   const [row] = await rows("lines_user");
-  assert.deepEqual(a, { handle: `lines:${String(row!["id"])} New Person`, id: row!["id"], name: "New Person", github: null, role: "waiting" });
+  assert.deepEqual(a, { handle: `lines:${String(row!["id"])} New Person`, id: row!["id"], name: "New Person", github: null, role: "waiting", proved: true });
   assert.deepEqual([row!["login"], row!["githubId"], row!["role"], row!["emailVerified"]], [null, null, null, true]);
   const got = await member(() => assert.fail("let in"), outsideOf())(b.ask("/x"));
   assert.deepEqual([got.status, await got.json()], [403, { why: "Your account waits for the owner's yes." }]);
@@ -326,7 +332,7 @@ test("Google: Create an account keeps their name and the address Google proved, 
   assert.deepEqual([back.status, back.headers.get("location")], [302, "/admin.html?layout=canvas"]);
   const [row] = await rows("lines_user");
   assert.deepEqual([row!["email"], row!["name"], row!["login"], row!["image"]], ["gale@example.com", "Gale G", null, null]);
-  assert.deepEqual(await b.account(), { handle: `lines:${String(row!["id"])} Gale G`, id: row!["id"], name: "Gale G", github: null, role: "waiting" });
+  assert.deepEqual(await b.account(), { handle: `lines:${String(row!["id"])} Gale G`, id: row!["id"], name: "Gale G", github: null, role: "waiting", proved: true });
 });
 
 test("Google: one with no account who only signs in is refused, and one whose address Google did not check is no one", async () => {
@@ -371,7 +377,9 @@ test("each way is on only with its own settings: Google with both of its, GitHub
 test("a person with no GitHub is written in the engine's form for C7: lines:, the id, one space, and a clean name", () => {
   const id = "Xk3v9QmT2pLr8sWb1nYc4dHf6gJa0eZu";
   assert.equal(signerOf({ id, name: "Dana Reyes" }), `lines:${id} Dana Reyes`);
-  assert.equal(signerOf({ id, name: "  Dana\u0007  @Reyes\n" }), `lines:${id} Dana Reyes`);
+  assert.equal(signerOf({ id, name: "  Dana\u0007  Reyes\n" }), `lines:${id} Dana Reyes`);
+  // One that may be an address is not written at all, since with the "@" gone it can still be read: the orchestrator's order of Dec 20.
+  for (const name of ["dana@at-google.example", "Dana @Reyes", "dana\uff20at-google.example"]) assert.equal(signerOf({ id, name }), `lines:${id} Lines account`, name);
   // The same as the engine's own writer, packages/shapes' linesSigner, for every name, and always its form.
   for (const name of ["Dana@Reyes", "x".repeat(200), "Zoë 🦊 Ångström", "🦊".repeat(90), "a\tb\u0085c", "  @  Dana  ", "Ann\u2028Lee"]) {
     assert.equal(signerOf({ id, name }), linesSigner(id, name), name);
@@ -862,7 +870,7 @@ test("d. asking for a code says the same for an address that is free, one that i
 });
 
 test("e. the owner removes an account the settings name, and never their own, however it is named", async () => {
-  const env = admins("Mine-gh, gale@example.com, dana.k@example.com");
+  const env = admins("Mine-gh:4242, gale@example.com, dana.k@example.com");
   const o: Outside = { ...outsideOf(env), owner: "Mine-gh" };
   const b = await comes("github", browser(o));
   assert.equal((await b.account())?.role, "owner");

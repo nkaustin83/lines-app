@@ -55,7 +55,7 @@ const setUp = async (via: "pr" | "commit" = "pr") => {
     const on = (await readRuleset(gitHub.files())).rules.filter((r) => r.state !== "draft" && !r.off);
     build = { ruleFiles: on.map((r) => r.rule), briefRules: on.filter((r) => r.inBrief).map((r) => r.id), briefLines: { lines: on.flatMap((r) => r.lines) } };
   };
-  const env = { BETTER_AUTH_URL: ADDRESS, LINES_ADMINS: "ana", LINES_RULES_REPO: "ana/lines", LINES_RULES_BRANCH: "main", LINES_RULES_VIA: via };
+  const env = { BETTER_AUTH_URL: ADDRESS, LINES_ADMINS: "ana:7", LINES_RULES_REPO: "ana/lines", LINES_RULES_BRANCH: "main", LINES_RULES_VIA: via };
   const raced: unknown[] = [];
   const race = { readRuleset, running: () => build, pool: () => ({ query: async () => ({ rows: [] }) }), listModels: async () => [], ask: null };
   const get = (async (path: string, init: RequestInit = {}) => {

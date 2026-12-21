@@ -117,16 +117,26 @@ export interface CallEnded {
   readonly costUsd: number | null;
 }
 
-/** Why a rule asks a person, in words a caller can show. */
-const ASKS: Readonly<Record<string, string>> = {
-  "model-off": "No model is on for this rule, so a person decides.",
-  "line-closed": "This rule has no signed line, so a person decides.",
-  "side-closed": "The owner has signed no line for the side it answered, so a person decides. They can sign one on the Rules page.",
-  "missing-number": "The model gave no score, so a person decides.",
-  "model-mismatch": "A model other than the one signed for answered, so a person decides.",
-  "below-call-line": "The score is below the line the owner signed, so a person decides.",
-};
-export const asksBecause = (reason: string): string => ASKS[reason] ?? "A person decides this one.";
+/**
+ * Why an ask is left to a person, in one of two sentences, by the `floor` of band()'s result. Planning's answers of Dec 20, B27.
+ *
+ * COULD_NOT_ANSWER, at the floor: no model on, no line open, no score, or another model than the one signed for. Each is found
+ * before a side is looked at, so it says nothing of the issue, and it says so: an agent must not read it as a close call.
+ *
+ * NOT_SETTLED, where the rule looked: a score under the line, or a Flag's side with no line. They say the same words, since one of
+ * them told which side a Flag had answered, and an agent that hears the lean can act on it.
+ *
+ * What no words can hide is that a Flag left to a person was not settled by the line of the side it answered. A side answers only
+ * from 0.5 up, so one whose call line is at 0.5 or under is never left. From that an application can work out the other side:
+ * - one side signed, at 0.5 or under: every time;
+ * - one side signed, above 0.5: often;
+ * - both signed, one at 0.5 or under and the other above it: every time;
+ * - both signed, both above 0.5 and not at the same line: sometimes, the side with the higher line. The farther apart the two
+ *   lines are, the surer the guess.
+ * The Rules page tells the owner.
+ */
+export const COULD_NOT_ANSWER = "This rule could not answer, so a person decides. That says nothing about the issue.";
+export const NOT_SETTLED = "No signed line settles this one, so a person decides.";
 
 const NONE = "No rule is signed and on in this Lines yet.";
 const named = (ids: readonly string[]) => (ids.length === 0 ? NONE : `The rules signed and on: ${ids.join(", ")}.`);
@@ -143,7 +153,7 @@ export async function askRule(job: Job, state: { readonly title: string; readonl
   if (asking.model === null || asking.line === null) {
     console.log(`MCP: ${job.id}, no model called, approval required.`);
     ended({ model: null, outcome: "approval required", costUsd: 0 });
-    return { rule: job.id, status: "approval required", why: asksBecause(asking.model === null ? "model-off" : "line-closed"), costUsd: 0 };
+    return { rule: job.id, status: "approval required", why: COULD_NOT_ANSWER, costUsd: 0 };
   }
   const calls: CallLogEntry[] = [];
   const store: Pick<Store, "put" | "logCall"> = { put() {}, logCall: (entry) => void calls.push(entry) };
@@ -157,7 +167,7 @@ export async function askRule(job: Job, state: { readonly title: string; readonl
   console.log(`MCP: ${job.id}, ${call?.requestedModel ?? "no model"}, ${costUsd === null ? "cost not reported" : `$${costUsd.toFixed(6)}`}, ${call?.outcome === "answered" ? (asks ? "approval required" : result.band) : (call?.outcome ?? "no call")}.`);
   ended({ model: call?.answeredModel ?? asked, outcome: call?.outcome === "error" ? "failed" : asks ? "approval required" : result.band === "sure" ? "sure" : "likely", costUsd });
   if (call?.outcome === "error") throw new Error(`The model call failed (${call.error ?? "no label"}). Nothing was decided.`);
-  if (asks) return { rule: job.id, status: "approval required", why: asksBecause(result.reason), costUsd };
+  if (asks) return { rule: job.id, status: "approval required", why: result.floor ? COULD_NOT_ANSWER : NOT_SETTLED, costUsd };
   const told = { band: result.band === "sure" ? ("sure" as const) : ("likely" as const), model: call?.answeredModel ?? call?.requestedModel ?? asking.line.model, costUsd };
   const [pick, score] = [reading.pick!, reading.probability!];
   if (job.form === "flag") return { rule: job.id, status: "answered", answer: pick === "yes" ? "yes" : "no", likelyYes: reading.probabilities["yes"] ?? (pick === "yes" ? score : 1 - score), ...told };

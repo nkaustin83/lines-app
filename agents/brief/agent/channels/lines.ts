@@ -2,10 +2,12 @@ import * as race from "@eve-lines/race";
 import { buildHolds, convert, giveYes, ownerChange, readRuleset, saveDraft } from "@eve-lines/rules";
 import { parseLines, parseRule } from "@eve-lines/shapes";
 import { githubRepo } from "@eve-lines/rules/github";
+import { requestToResourceInput, verifyAccessTokenRequest } from "better-auth/oauth2";
 import { defineChannel, GET, POST } from "eve/channels";
 
 import { hostedRoutes, repoDoor, type Route, type Rules } from "../../../../apps/workbench/server/hosted.ts";
 import type { RaceKit } from "../../../../apps/workbench/server/race.ts";
+import type { ReadKit } from "../../../../apps/workbench/server/read-routes.ts";
 import { settingsVersion, withSettings } from "../../../../apps/workbench/server/settings.ts";
 import { type Admin, member } from "../../../../apps/workbench/server/sign-in.ts";
 import { askRules } from "../lib/ask-rules";
@@ -49,8 +51,12 @@ const kit = {
   ask: whyNotReal(process.env) === null ? race.gatewayAsk() : null,
 } satisfies Record<Exclude<keyof RaceKit, "taps">, unknown>;
 
+// What an application that only reads is given, Nate's Pick 2 of Dec 20: Better Auth's own token check, as the MCP channel hands it, and
+// this build's rules. With no `reads` the three addresses are not there at all.
+const reads: ReadKit = { verify: { verifyAccessTokenRequest, requestToResourceInput }, build: () => ({ ruleFiles, briefRules, briefLines }) };
+
 // `slackLink` is the Slack app's link, for the setup page. `rulesOn` is the list the ask tool answers from, for Applications.
-const hosted = () => hostedRoutes(rules as unknown as Rules, { ...outside, race: kit as unknown as RaceKit, base, slackLink: createLink, briefToday, rulesOn: () => askRules.map((r) => r.job.id) });
+const hosted = () => hostedRoutes(rules as unknown as Rules, { ...outside, race: kit as unknown as RaceKit, base, slackLink: createLink, briefToday, reads, rulesOn: () => askRules.map((r) => r.job.id) });
 
 // The chat. It is made with the workbench's one guard too, and asks a model in production alone. It reads the rules from
 // GitHub, as the person themselves, or as they were deployed for one GitHub does not let read them, and the rest from the

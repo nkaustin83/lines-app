@@ -17,7 +17,7 @@ const { copyOf, FROM, INTO } = await import("../scripts/chat-instructions.mjs");
 
 type Worded = Awaited<ReturnType<NonNullable<ChatKit["ask"]>>>;
 const HOME = "https://lines.example";
-const ENV = { BETTER_AUTH_URL: HOME, LINES_ADMINS: "ana", VERCEL_ENV: "production" };
+const ENV = { BETTER_AUTH_URL: HOME, LINES_ADMINS: "ana:7", VERCEL_ENV: "production" };
 const DRAFT = { id: "has-steps", question: "Pick whether this GitHub issue says how to make the problem happen again.", options: [{ id: "has-steps", sentence: "It gives steps." }, { id: "no-steps", sentence: "It gives no steps." }], wayOut: null };
 const answered = (value: unknown, costUsd: number | null = 0.001): Worded => ({ value, costUsd, inputTokens: 100, outputTokens: 50, error: null });
 const TALK = answered({ says: "Priority asks often.", draft: null, advice: [] });
@@ -73,6 +73,16 @@ test("a visitor, and an account that waits for the owner's yes, start nothing", 
 test("a member and an admin the owner said yes to may chat", async () => {
   for (const role of ["member", "admin"]) assert.equal((await lines({ login: "bo", role }).post(ASK)).status, 200, role);
   assert.equal(asked.length, 2);
+});
+
+test("a handle alone is no one: an admin named with no number, or with another account's, starts nothing", async () => {
+  // The session is ana's handle with GitHub's number 7: whoever took the handle "ana" after it was given up.
+  for (const named of ["ana", "@ana", "ana:8"]) {
+    const bare = lines({ env: { LINES_ADMINS: named } });
+    assert.deepEqual([(await bare.look()).status, (await bare.post(ASK)).status], [403, 403], named);
+  }
+  assert.deepEqual([asked.length, (await rows()).length], [0, 0]);
+  assert.equal((await lines().post(ASK)).status, 200, "and the same person, named with their number, may chat");
 });
 
 test("one signed in is answered in words, with the real cost and the day's total", async () => {

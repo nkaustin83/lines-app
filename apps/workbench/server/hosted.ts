@@ -6,6 +6,7 @@
 import type { Admin, Env, Outside } from "./sign-in.ts";
 import { wayRoutes } from "./ways.ts";
 import { draftRoutes } from "./drafts.ts";
+import { draftedBy } from "./names.ts";
 import { agentRoutes, type RulesOn } from "./agent-routes.ts";
 import { agentAuthRoutes } from "./agent-sign-in.ts";
 import { keptRoutes } from "./kept.ts";
@@ -14,16 +15,20 @@ import { peopleRoutes, type PeoplePool } from "./people.ts";
 import { type AppPool, appKeyRoutes, appToken } from "./app-token.ts";
 import { clashOf, openPulls } from "./pulls.ts";
 import { type RaceKit, raceRoutes } from "./race.ts";
+import { type ReadKit, readRoutes } from "./read-routes.ts";
 import { behindOf, runningRoutes } from "./running.ts";
 import { setupRoutes } from "./setup/hosted-setup.ts";
 import type { SettingsPool } from "./settings.ts";
-import { admin, AT, callback, member, enterCode, refused, ROUTES, sendCode, signIn, signOut, who } from "./sign-in.ts";
+import { admin, AT, callback, member, enterCode, NOT_PROVED_YES, refused, ROUTES, sendCode, signIn, signOut, who } from "./sign-in.ts";
 
 /** What packages/rules gives, as docs/lanes/engine.md says it. */
 export type Texts = Readonly<Record<string, string>>;
 type Result = { ok: true; files: Record<string, string | null>; message: string } | { ok: false; why: string; stale?: boolean };
-/** `via` says the yes was given here, by the owner signed in: Nate's answer on hosted-yes. Nothing but these routes sets it. */
-type Given = { by: string; at: string; typed?: string; via: "hosted" };
+/**
+ * `via` says the yes was given here, by the owner signed in: Nate's answer on hosted-yes. Nothing but these routes sets it. `proved` says
+ * the handle is this person's by GitHub's number, or they are a Lines account by its id: Account.proved, agreed with the engine, Dec 20.
+ */
+type Given = { by: string; at: string; typed?: string; via: "hosted"; proved: true };
 export type Rules = {
   giveYes(files: Texts, ask: { kind: string; rule: string; words?: string; line?: unknown; lines?: readonly unknown[] }, given: Given): Promise<Result>;
   /** A rule's words and labels, saved: nothing about an accepted rule changes but where it runs. Left out, where it runs cannot be changed here. */
@@ -108,10 +113,10 @@ async function askedOf(request: Request): Promise<Asked | null> {
   const b = await bodyOf(request);
   if (!b) return null;
   if (b["do"] === "convert") {
-    const rule = b["rule"] as { id?: unknown } | null;
+    const rule = b["rule"] as { id?: unknown; draftedBy?: unknown } | null;
     const labels = b["labels"];
     if (!rule || typeof rule !== "object" || typeof rule.id !== "string" || !SLUG.test(rule.id) || !labels || typeof labels !== "object") return null;
-    return { do: "convert", id: rule.id, draft: { rule: rule as never, labels: labels as never } };
+    return { do: "convert", id: rule.id, draft: { rule: (typeof rule.draftedBy === "string" ? { ...rule, draftedBy: draftedBy(rule.draftedBy) } : rule) as never, labels: labels as never } };
   }
   const id = b["rule"];
   if (typeof id !== "string" || !SLUG.test(id)) return null;
@@ -193,7 +198,7 @@ function briefRoute(read: () => Promise<BriefToday>, outside: Outside) {
 }
 
 /** Everything the hosted workbench answers. The channel in agents/brief serves each as it is. `race` and `pool` are there where there is a database. */
-export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number; /** Times a press's parts, in ms. */ clock?: () => number; race?: RaceKit; pool?: () => PeoplePool; /** What carries every call to GitHub and Slack: outside.ts's door, in agents/brief. */ send?: typeof fetch; /** The runs lane's prefilled Slack app link, for the setup page. */ slackLink?: (address: string) => string; /** The last Brief, from the Brief's own store, by the runs lane's reader: Nate's shell order, Part 2. */ briefToday?: () => Promise<BriefToday>; /** The rules the ask tool answers now, by name, in its own order: Phase J. */ rulesOn?: RulesOn; /** The Env as Vercel has it, under the saved settings, when `env` is settingsEnv's: what a setting is saved against. */ base?: Env }): Route[] {
+export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number; /** Times a press's parts, in ms. */ clock?: () => number; race?: RaceKit; pool?: () => PeoplePool; /** What carries every call to GitHub and Slack: outside.ts's door, in agents/brief. */ send?: typeof fetch; /** The runs lane's prefilled Slack app link, for the setup page. */ slackLink?: (address: string) => string; /** The last Brief, from the Brief's own store, by the runs lane's reader: Nate's shell order, Part 2. */ briefToday?: () => Promise<BriefToday>; /** The rules the ask tool answers now, by name, in its own order: Phase J. */ rulesOn?: RulesOn; /** The token check and this build, for an application that only reads: read-routes.ts. */ reads?: ReadKit; /** The Env as Vercel has it, under the saved settings, when `env` is settingsEnv's: what a setting is saved against. */ base?: Env }): Route[] {
   const { env, now = () => Date.now(), clock = () => performance.now() } = given;
   const base = given.pool ?? given.race?.pool;
   const rulesAt = repoOf(env);
@@ -227,10 +232,11 @@ export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number
     const asked = await askedOf(request);
     if (!asked) return no(400, "That is not a press Lines knows. Nothing changed.");
     if (asked.do === "where" && a.role !== "owner") return no(403, "Only this Lines' owner says where a rule runs. Nothing changed.");
+    if (!a.proved) return no(403, NOT_PROVED_YES);
     const repo = await at(a);
     if (repo instanceof Response) return repo;
     // Who pressed, and when, are the server's to say, never the page's.
-    const given: Given = { by: a.handle, at: timeOf(now), via: "hosted" };
+    const given: Given = { by: a.handle, at: timeOf(now), via: "hosted", proved: true };
     try {
       const clash = clashOf(await repo.open(), asked.id);
       if (clash) return clash;
@@ -266,7 +272,9 @@ export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number
     // The applications a person connected, a key for one, and Disconnect: Phase J.
     ...(pool ? agentRoutes(pool, outside, given.rulesOn) : []),
     // The sign-in server for agents: authorize, token, Allow, revoke, keys, and its metadata. Nothing else of it is mounted.
-    ...(pool ? agentAuthRoutes(outside) : []),
+    ...(pool ? agentAuthRoutes(outside, pool) : []),
+    // What an application that only reads may read, and nothing else is: Nate's Pick 2 of Dec 20. Only where the channel hands in the check.
+    ...(pool && given.reads ? readRoutes(given.reads, pool, outside, given.briefToday) : []),
     // What each person keeps for themselves, their own alone: shell Part 5.
     ...(pool ? keptRoutes(pool, outside) : []),
     // Each rule's comments, for anyone signed in: shell Part 6.

@@ -16,7 +16,7 @@ import { emailOTP, jwt } from "better-auth/plugins";
 import { CLIENT_SECRET, poolOver } from "./made-up-auth.mjs";
 import { signInOptions } from "./sign-in.ts";
 
-const ENV = { BETTER_AUTH_URL: "https://lines.example", BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, RESEND_API_KEY: "made-up", LINES_EMAIL_FROM: "Lines <a@lines.example>", LINES_ADMINS: "ana" };
+const ENV = { BETTER_AUTH_URL: "https://lines.example", BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, RESEND_API_KEY: "made-up", LINES_EMAIL_FROM: "Lines <a@lines.example>", LINES_ADMINS: "ana:7" };
 // Every plugin Lines is ever made with, as the channel in agents/brief hands them in.
 const kit = { emailOTP, agents: { jwt, mcp, cimd, fetchClientMetadataResource: async () => new Response(null, { status: 404 }) }, apiKey };
 const optionsOver = (db: PGlite) => ({ ...signInOptions(ENV, poolOver(db), kit as never)!, logger: { disabled: true } });

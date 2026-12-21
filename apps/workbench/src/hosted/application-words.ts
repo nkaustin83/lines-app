@@ -123,6 +123,7 @@ export const money = (usd: number): string => (usd === 0 ? "$0" : `$${usd.toFixe
 export function factsOf(a: Application, began: string | null): string[] {
   if (a.ended) return [`Disconnected by the owner, ${at(a.ended)}. It can no longer ask. To connect it again, press Connect an application and make a new key.`];
   const who = a.by ?? "You";
+  if (a.reads) return [[`${who} allowed it ${at(a.since)}.`, a.from ? `Named by ${a.from}.` : "", a.elsewhere ? `Its sign-in goes to ${(a.sentTo ?? []).join(", ")}, not this computer.` : ""].filter(Boolean).join(" "), READS];
   const made = a.way === "key" ? `A key. ${who} made it ${at(a.since)}.` : [`${who} signed it in ${at(a.since)}.`, a.from ? `Named by ${a.from}.` : "", a.elsewhere ? `Its sign-in goes to ${(a.sentTo ?? []).join(", ")}, not this computer.` : ""].filter(Boolean).join(" ");
   const asked = () => {
     if (!a.last) return a.early ? `Lines began to count asks on ${day(began)}. None since then.` : "It has not asked yet.";
@@ -138,12 +139,15 @@ export function factsOf(a: Application, began: string | null): string[] {
 
 /** What is asked before one is disconnected. One of another person's, which only the owner sees, names them, and says what they will see. */
 export function endsWith(a: Application): string {
-  if (!a.by) return "If you disconnect it, its next ask is refused.";
+  const next = a.reads ? "read" : "ask";
+  if (!a.by) return `If you disconnect it, its next ${next} is refused.`;
   const told = a.way === "key" ? "They will see that you disconnected it, and they can connect again" : "Lines does not tell them, and they can connect it again";
-  return `This one is ${a.by}'s. If you disconnect it, its next ask is refused. ${told} unless you take them off this Lines.`;
+  return `This one is ${a.by}'s. If you disconnect it, its next ${next} is refused. ${told} unless you take them off this Lines.`;
 }
 
-export const ABOUT = "What may ask your signed rules. Each ask spends the owner's AI Gateway, and each answer says what it cost.";
+export const ABOUT = "What may ask your signed rules, or read this Lines. Each ask spends the owner's AI Gateway, and each answer says what it cost. Reading spends none of it.";
+/** One that only reads, in its row. */
+export const READS = "It only reads. It cannot ask a rule, give a yes, or change anything. It asks you again each time it connects anew, such as on another computer. Disconnect ends it on all of them.";
 export const NONE = "Nothing is connected.";
 /** No rule is on, so there is nothing to ask. Only the owner can sign one. */
 export const nothingOn = (owner: boolean): string => `No rule is signed and on yet, so an application would have nothing to ask. ${owner ? "Sign one on the Rules page first." : "This Lines' owner signs one first."}`;

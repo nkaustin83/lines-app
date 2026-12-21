@@ -69,3 +69,10 @@ test("either of the owner's forms makes it, and a line signed later carries it",
   const forged = await giveYes(next, { kind: "sign", rule: "size", line: { ...line, exemptionSignedBy: "someone-else" } }, { by: OWNER, at: AT, typed: "size" });
   refused(forged, /keeps what it is sent\. It runs only by an exception the owner makes: lines except size --model made-up\/keeper/);
 });
+
+test("from the web, an exception needs the server's word that it proved the owner, as a yes does; on the owner's own machine it needs none", async () => {
+  const at = files({ size: accepted("size") });
+  for (const how of [{ via: "hosted" }, { via: "hosted", proved: false }]) refused(await giveException(at, ask(), by(how)), /counts only where Lines matched the owner by their GitHub number/);
+  assert.ok((await giveException(at, ask(), by({ via: "hosted", proved: true }))).ok);
+  assert.ok((await giveException(at, ask(), by())).ok);
+});

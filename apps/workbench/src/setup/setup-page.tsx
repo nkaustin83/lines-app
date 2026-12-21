@@ -4,6 +4,7 @@
 import { Button, Notice, Tag } from "@wxbase/ui";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useState } from "react";
 
+import { hasAt, NAME_HAS_AT } from "../../server/names.ts";
 import { Alone, Buttons, Words } from "../hosted/alone.tsx";
 import type { CodeDoor } from "../hosted/code-door.ts";
 import { ifKeptElsewhere, installOn } from "../ruleset/elsewhere.ts";
@@ -154,6 +155,7 @@ function OwnerStep({ s, door, go }: { s: Full; door: SetupDoor; go: SetupGo }) {
               onSubmit={async (e) => {
                 e.preventDefault();
                 const codes = go.codes!;
+                if (hasAt(name)) return setSaid(NAME_HAS_AT);
                 if (!sent) {
                   const got = await codes.send(email, true);
                   return got.ok ? (setSent(true), setSaid(null)) : setSaid(got.why);

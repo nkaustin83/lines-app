@@ -5,7 +5,8 @@
 //
 // It imports nothing of Better Auth's: its token check is handed in, from "better-auth/oauth2", by the channel that serves it in
 // agents/brief, as sign-in.ts's plugins are. The workbench server is built into the Brief, where only the Brief's own packages are.
-import { agentSignIn, mayConnect } from "./agent-access.ts";
+import { agentSignIn, type Kind, kindOf, mayConnect, readSignIn } from "./agent-access.ts";
+import { TERMINAL_ID } from "./kinds.ts";
 import type { PeoplePool } from "./people.ts";
 import { personOf } from "./person.ts";
 import { type Outside, roleOf, type Role, signerOf } from "./sign-in.ts";
@@ -23,41 +24,71 @@ export type CallerDeps = {
   verify: { verifyAccessTokenRequest: (input: never, options: never) => Promise<Record<string, unknown>>; requestToResourceInput: (request: Request) => unknown };
   /** This copy's public keys, as the sign-in server signs with them. */
   jwks: () => Promise<Jwks | undefined>;
-  /** Whether this person's Allow for this agent still stands. */
-  allowed?: (userId: string, clientId: string) => Promise<boolean>;
+  /** Whether this person's Allow for this application still stands, for this kind of access. */
+  allowed?: (userId: string, clientId: string, kind: Kind) => Promise<boolean>;
 };
 
-/** The Allow a person gave an agent: Better Auth's own consent row, under Lines' name for its table. */
+/** The Allow a person gave an application: Better Auth's own consent row, under Lines' name for its table. */
 export const CONSENT_TABLE = "lines_oauth_consent";
-const consentStands = (pool: () => PeoplePool) => async (userId: string, clientId: string) =>
-  (await pool().query(`select 1 from "${CONSENT_TABLE}" where "userId" = $1 and "clientId" = $2 limit 1`, [userId, clientId])).rows.length > 0;
+/**
+ * Whether it stands, and is for this kind of access. A row that names neither kind is an agent's: an Allow is for asking unless it says
+ * it is for reading.
+ */
+const consentStands = (pool: () => PeoplePool) => async (userId: string, clientId: string, kind: Kind) => {
+  const [row] = (await pool().query(`select * from "${CONSENT_TABLE}" where "userId" = $1 and "clientId" = $2 limit 1`, [userId, clientId])).rows;
+  return row !== undefined && (kindOf(row["scopes"]) ?? "ask") === kind;
+};
 
 /** One key cache for the life of the process, as the verifier asks of a function source. */
 const KEYS = {};
 
 /**
- * The person and role behind an agent's call, or null: no token; a bad, expired, or wrong-audience token; one from another copy;
- * the Allow gone; the person gone, waiting, or not one who may connect; or a database that does not answer. It never throws.
+ * Who calls, at one of the two addresses. "ended": no token; a bad, expired or wrong-audience one; one from another copy, or for the
+ * other address; the Allow gone, or for the other kind; or the person gone. All one word, so a stranger learns nothing from it. "waits":
+ * a good token of one set back to waiting. "unread": the database did not answer. It never throws.
  */
-export async function agentCaller(request: Request, outside: Pick<Outside, "env">, deps: CallerDeps): Promise<AgentCaller | null> {
+export async function callerAt(kind: Kind, request: Request, outside: Pick<Outside, "env">, deps: CallerDeps): Promise<AgentCaller | "ended" | "waits" | "unread"> {
+  const at = kind === "ask" ? agentSignIn(outside.env) : readSignIn(outside.env);
+  if (!at) return "ended";
+  // The keys are in the database too, and a verifier that could not read them says the same of it as of a bad token.
+  let unread = false;
+  const jwks = async () => {
+    try {
+      return await deps.jwks();
+    } catch (e) {
+      unread = true;
+      throw e;
+    }
+  };
+  let payload: Record<string, unknown>;
   try {
-    const at = agentSignIn(outside.env);
-    if (!at) return null;
-    const payload = await deps.verify.verifyAccessTokenRequest(
+    payload = await deps.verify.verifyAccessTokenRequest(
       deps.verify.requestToResourceInput(request) as never,
-      { verifyOptions: { issuer: at.issuer, audience: at.resource }, requiredScopes: at.scopes, jwksFetch: deps.jwks, jwksCacheKey: KEYS } as never,
+      { verifyOptions: { issuer: at.issuer, audience: at.resource }, requiredScopes: at.scopes, jwksFetch: jwks, jwksCacheKey: KEYS } as never,
     );
-    const userId = typeof payload.sub === "string" ? payload.sub : null;
-    const clientId = typeof payload["azp"] === "string" ? payload["azp"] : typeof payload["client_id"] === "string" ? payload["client_id"] : null;
-    if (!userId || !clientId) return null;
-    if (!(await (deps.allowed ?? consentStands(deps.pool))(userId, clientId))) return null;
+  } catch {
+    return unread ? "unread" : "ended";
+  }
+  const userId = typeof payload["sub"] === "string" ? payload["sub"] : null;
+  const clientId = typeof payload["azp"] === "string" ? payload["azp"] : typeof payload["client_id"] === "string" ? payload["client_id"] : null;
+  if (!userId || !clientId) return "ended";
+  // Lines' own app in the terminal only reads, whatever its row was made to say.
+  if (kind === "ask" && clientId === TERMINAL_ID) return "ended";
+  try {
+    if (!(await (deps.allowed ?? consentStands(deps.pool))(userId, clientId, kind))) return "ended";
     const user = await personOf(deps.pool(), userId);
-    if (!user) return null;
+    if (!user) return "ended";
     const role = roleOf(outside as Outside, user);
     const handle = signerOf(user);
-    if (!handle || role === "waiting" || !mayConnect(role)) return null;
-    return { userId, handle, role, clientId };
+    if (role === "waiting") return "waits";
+    return handle && mayConnect(role) ? { userId, handle, role, clientId } : "ended";
   } catch {
-    return null;
+    return "unread";
   }
+}
+
+/** The person and role behind an agent's call at the ask address, or null for every reason there is not to let it in. It never throws. */
+export async function agentCaller(request: Request, outside: Pick<Outside, "env">, deps: CallerDeps): Promise<AgentCaller | null> {
+  const who = await callerAt("ask", request, outside, deps);
+  return typeof who === "string" ? null : who;
 }

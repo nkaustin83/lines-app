@@ -4,7 +4,7 @@
 // remove their account, by the orchestrator's call of Dec 19, Phase K: it may be the owner's own second one, whose way in they want here.
 import { answer, bodyOf, no, type Route } from "./hosted.ts";
 import { everyone, type Person, personOf } from "./person.ts";
-import { AT, isNamed, type Outside, owner, roleOf, sameSigner, signerOf } from "./sign-in.ts";
+import { AT, isNamed, idOf, type Outside, owner, roleOf, signerOf } from "./sign-in.ts";
 import { waysIn } from "./ways.ts";
 
 export const PEOPLE = `${AT}/people`;
@@ -42,7 +42,7 @@ export function peopleRoutes(pool: () => PeoplePool, outside: Outside): Route[] 
   }, outside);
 
   /** Whether this is the owner's own account, or the one the press is made from: no press here removes it, however it is named. */
-  const stays = (row: Person, by: string) => roleOf(outside, row) === "owner" || sameSigner(signerOf(row), by);
+  const stays = (row: Person, by: string) => roleOf(outside, row) === "owner" || idOf(row) === by;
 
   const press = owner(async (request, who) => {
     const b = await bodyOf(request);
@@ -51,7 +51,7 @@ export function peopleRoutes(pool: () => PeoplePool, outside: Outside): Route[] 
     try {
       const row = await personOf(pool(), id);
       if (!row) return no(404, "They have no account here now. Nothing changed.");
-      if (stays(row, who.handle)) return no(409, "That is the owner's own account. It is not removed or changed here. Nothing changed.");
+      if (stays(row, who.id)) return no(409, "That is the owner's own account. It is not removed or changed here. Nothing changed.");
       if (what !== "remove" && isNamed(outside, row)) return no(409, `${String(row["login"] || row["name"] || "They")} is in by LINES_ADMINS, which is changed on Vercel. Nothing changed.`);
       // Their sessions, their ways in with each token, their pins, notes and keys go with their row: tables.sql.
       if (what === "remove") await query(`delete from "lines_user" where "id" = $1`, [id]);

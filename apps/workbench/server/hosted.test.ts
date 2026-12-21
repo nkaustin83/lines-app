@@ -9,7 +9,7 @@ import { type Auth, type Env, ROUTES } from "./sign-in.ts";
 const ADDRESS = "https://lines.example";
 const TOKEN = ["ghu", "madeUpTokenNobodyShouldEverSee"].join("_");
 const NOW = Date.parse("2026-12-11T06:00:00.123Z");
-const ENV: Env = { BETTER_AUTH_URL: ADDRESS, LINES_ADMINS: "ana", VERCEL_GIT_REPO_OWNER: "ana", VERCEL_GIT_REPO_SLUG: "lines", VERCEL_GIT_COMMIT_REF: "main", VERCEL_GIT_COMMIT_SHA: "abc123" };
+const ENV: Env = { BETTER_AUTH_URL: ADDRESS, LINES_ADMINS: "ana:7", VERCEL_GIT_REPO_OWNER: "ana", VERCEL_GIT_REPO_SLUG: "lines", VERCEL_GIT_COMMIT_REF: "main", VERCEL_GIT_COMMIT_SHA: "abc123" };
 const WORDS = `sha256:${"a".repeat(64)}`;
 const DRAFT = { do: "convert", rule: { id: "stale", question: "Is it stale?" }, labels: { project: "shop" } };
 
@@ -93,19 +93,28 @@ test("Convert goes through packages/rules, and who and when are the server's to 
   const { ask, did } = setUp();
   const got = await ask("POST", RULES, { ...DRAFT, by: "nate", at: "2020-01-01T00:00:00Z", given: { by: "nate" } });
   assert.deepEqual([got.status, got.body], [200, { at: "after", url: "https://github.com/ana/lines/commit/after", via: "commit" }]);
-  assert.deepEqual(did.slice(1), [["convert", { rule: DRAFT.rule, labels: DRAFT.labels }, { by: "Ana", at: "2026-12-11T06:00:00.123Z", via: "hosted" }], ["write", ["rules/yeses.json"], "before"]]);
+  assert.deepEqual(did.slice(1), [["convert", { rule: DRAFT.rule, labels: DRAFT.labels }, { by: "Ana", at: "2026-12-11T06:00:00.123Z", via: "hosted", proved: true }], ["write", ["rules/yeses.json"], "before"]]);
+});
+
+test("Convert writes no drafter's name that may be an address, and any other as it came", async () => {
+  for (const [came, goes] of [["bo@at-google.example, by hand", "Lines account, by hand"], ["Bo, by hand", "Bo, by hand"]]) {
+    const { ask, did } = setUp();
+    assert.equal((await ask("POST", RULES, { ...DRAFT, rule: { ...DRAFT.rule, draftedBy: came } })).status, 200);
+    const [, draft] = did[1] as [string, { rule: { draftedBy?: string } }];
+    assert.equal(draft.rule.draftedBy, goes);
+  }
 });
 
 test("each press is the yes it says, with the words it names", async () => {
   for (const what of ["off", "on", "reopen"]) {
     const { ask, did } = setUp();
     assert.equal((await ask("POST", RULES, { do: what, rule: "stale", words: WORDS })).status, 200);
-    assert.deepEqual(did[1], ["yes", { kind: what, rule: "stale" }, { by: "Ana", at: "2026-12-11T06:00:00.123Z", via: "hosted" }]);
+    assert.deepEqual(did[1], ["yes", { kind: what, rule: "stale" }, { by: "Ana", at: "2026-12-11T06:00:00.123Z", via: "hosted", proved: true }]);
   }
   for (const what of ["undo", "delete"]) {
     const { ask, did } = setUp();
     assert.equal((await ask("POST", RULES, { do: what, rule: "stale", words: WORDS })).status, 200);
-    assert.deepEqual(did[1], ["yes", { kind: what, rule: "stale", words: WORDS }, { by: "Ana", at: "2026-12-11T06:00:00.123Z", via: "hosted" }]);
+    assert.deepEqual(did[1], ["yes", { kind: what, rule: "stale", words: WORDS }, { by: "Ana", at: "2026-12-11T06:00:00.123Z", via: "hosted", proved: true }]);
   }
 });
 

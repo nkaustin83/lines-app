@@ -24,7 +24,7 @@ const saveDraft = (rulesKit as Record<string, unknown>)["saveDraft"] as never;
 const buildHolds = (rulesKit as Record<string, unknown>)["buildHolds"] as never;
 
 const ADDRESS = "https://lines.example";
-const ENV: Env = { BETTER_AUTH_URL: ADDRESS, LINES_ADMINS: "ana,bo", LINES_RULES_REPO: "ana/lines", LINES_RULES_BRANCH: "main", LINES_REPO: "ana/shop" };
+const ENV: Env = { BETTER_AUTH_URL: ADDRESS, LINES_ADMINS: "ana:7,bo:8", LINES_RULES_REPO: "ana/lines", LINES_RULES_BRANCH: "main", LINES_REPO: "ana/shop" };
 const AT = "2026-12-10T10:00:00-08:00";
 const base = { kind: "lines-rule", version: 1, wayOut: null, floor: "ask", undo: true, outsideEffect: false, askOnly: [], draftedBy: "a test", acceptedBy: "ana", acceptedAt: AT };
 const SORT = { ...base, id: "kind-of", question: "Pick what this issue is.", options: [{ id: "bug", sentence: "Something is broken." }, { id: "idea", sentence: "Something new." }] };
@@ -76,7 +76,7 @@ beforeEach(async () => {
 
 type How = { role?: string; login?: string | null; kit?: Partial<RaceKit>; env?: Env; build?: () => unknown };
 const setUp = (how: How = {}) => {
-  const auth: Auth = { handler: async () => new Response(null), api: { getSession: async () => (how.login === null ? null : { session: { id: "s" }, user: { login: how.login ?? "ana", githubId: "7", role: how.role } }), listUserAccounts: async () => [{ id: "a", providerId: "github" }], getAccessToken: async () => ({ accessToken: TOKEN }) } };
+  const auth: Auth = { handler: async () => new Response(null), api: { getSession: async () => (how.login === null ? null : { session: { id: "s" }, user: { login: how.login ?? "ana", githubId: how.login === "bo" ? "8" : "7", role: how.role } }), listUserAccounts: async () => [{ id: "a", providerId: "github" }], getAccessToken: async () => ({ accessToken: TOKEN }) } };
   const send = (async (url: string, init?: { body?: string }) => {
     if (url.endsWith("/repos/ana/shop")) return Response.json({ private: false });
     if (url.includes("/repos/ana/shop/issues?")) return Response.json(ISSUES.slice((Number(/&page=(\d+)/.exec(url)?.[1]) - 1) * 100, Number(/&page=(\d+)/.exec(url)?.[1]) * 100));

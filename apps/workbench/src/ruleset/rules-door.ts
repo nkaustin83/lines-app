@@ -28,7 +28,7 @@ import { typeOf } from "./types.ts";
 
 type Given = { built: Read; me: Actor & { id: string }; owner: string; /** Every form the owner is known by, when more than `owner`: C12 break 7. */ owners?: readonly string[]; store: Pick<Storage, "getItem" | "setItem">; drafter: string; /** A folder to pick, and where its rules are, or why it is not one. */ folder?: FolderDoor; placeOf?: (dir: Dir) => Promise<Place | string>; /** Or a place that is open already. */ host?: Host; /** Reopen shows on a rule's row. In the lab first: the workbench takes it once Nate has seen it there. */ reopens?: boolean; /** The owner's drafts sent by others. */ inbox?: Inbox; /** Where one who is not the owner sends a draft. */ outbox?: Outbox; /** Waits, between two looks for an update. */ wait?: (ms: number) => Promise<void> };
 /** What the floats read: every rule on the page, its labels, and whether it is committed. */
-export type RulesNow = { rules: ReadRule[]; items: readonly RulesetItem[]; live: boolean; /** What the Brief runs. */ brief: BriefAt; /** The owner's yeses, oldest first, as last read. */ yeses: readonly Yes[] };
+export type RulesNow = { rules: ReadRule[]; items: readonly RulesetItem[]; live: boolean; /** What the Brief runs. */ brief: BriefAt; /** The rules are in a repo this Lines does not run. */ elsewhere?: boolean; /** The owner's yeses, oldest first, as last read. */ yeses: readonly Yes[] };
 export type RulesDoor = RulesetDoor & { rulesNow(): RulesNow; refresh(): Promise<void>; draftsElsewhere(): void };
 
 // One he converted, whose folder is gone, is in no rule file: it shows only once the folder is open.
@@ -433,7 +433,7 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
     viewKey: key("rules-view"),
     rulesNow: () => {
       const items = inRules();
-      return { live: place !== null, items, brief: read.briefOf ?? null, yeses: read.yeses ?? [], rules: read.rules.map((r) => ("rule" in r ? { ...r, rule: items.find((i) => i.key === `rule:${r.folder}`)?.rule ?? r.rule } : r)) };
+      return { live: place !== null, items, brief: read.briefOf ?? null, elsewhere: elsewhere !== null, yeses: read.yeses ?? [], rules: read.rules.map((r) => ("rule" in r ? { ...r, rule: items.find((i) => i.key === `rule:${r.folder}`)?.rule ?? r.rule } : r)) };
     },
     refresh: () => Promise.all([refresh(), inbox?.refresh()]).then(() => undefined),
     draftsElsewhere: () => drafts.refresh(),

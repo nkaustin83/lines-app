@@ -6,8 +6,9 @@
 // Every press here is made with admin(), so neither a visitor nor a member starts anything. A member may read what was raced. A race is kept in the admin's own database: numbers, picks,
 // and each case's name, and never a case's words.
 import { answer, bodyOf, no, type Route, repoDoor, repoOf, type Rules, SLUG, type Texts, timeOf } from "./hosted.ts";
+import { NO_NAME } from "./names.ts";
 import { clashOf } from "./pulls.ts";
-import { type Admin, admin, AT, member, type Outside, owner } from "./sign-in.ts";
+import { type Admin, admin, AT, member, NOT_PROVED_YES, type Outside, owner } from "./sign-in.ts";
 
 export const RACE = `${AT}/race`;
 /** Which real yeses a Flag's sure no would have let past, by issue: the owner's alone. Everyone else has the count. Phase H, item 8. */
@@ -332,7 +333,8 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
   /** A race as a page may read it: its numbers, and none of its rows, which name each case. */
   const asRead = ({ id, rule, by, started_at, ended_at, why, run, progress }: Record<string, unknown>) => {
     const { rows: _rows, ...numbers } = (run ?? {}) as Record<string, unknown>;
-    return { id, rule, by, startedAt: started_at, endedAt: ended_at, why, run: run ? numbers : null, progress: progress ?? null };
+    // A Lines account by its id alone: one kept before Dec 20 may have an address in its name, with the "@" made a space.
+    return { id, rule, by: String(by).replace(/^(lines:\S+) .*$/su, `$1 ${NO_NAME}`), startedAt: started_at, endedAt: ended_at, why, run: run ? numbers : null, progress: progress ?? null };
   };
 
   const go = async (a: Admin, w: Wanted, b: Record<string, unknown>): Promise<Response> => {
@@ -399,6 +401,7 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
 
   const sign = async (a: Admin, b: Record<string, unknown>): Promise<Response> => {
     const { race, model, typed, sides = [] } = b;
+    if (!a.proved) return no(403, NOT_PROVED_YES);
     // The sides of a Flag the owner signs: yes, no, or both. A Sort and a Rate name none.
     const isSides = (v: unknown): v is Side[] => Array.isArray(v) && v.every((s) => s === "yes" || s === "no") && new Set(v).size === v.length;
     if (typeof race !== "string" || !UUID.test(race) || typeof model !== "string" || typeof typed !== "string" || !isSides(sides)) return no(400, "That is not a press Lines knows. Nothing changed.");
@@ -414,7 +417,7 @@ export function raceRoutes(kit: RaceKit, rules: Rules, outside: Outside & { now:
     const clash = clashOf(await repo.open(), rule);
     if (clash) return clash;
     const before = await repo.door.read();
-    const result = await rules.giveYes(before.files, { kind: "sign", rule, ...(sides.length ? { lines: got.lines } : { line: got.lines[0] }) }, { by: a.handle, at: timeOf(now), typed, via: "hosted" });
+    const result = await rules.giveYes(before.files, { kind: "sign", rule, ...(sides.length ? { lines: got.lines } : { line: got.lines[0] }) }, { by: a.handle, at: timeOf(now), typed, via: "hosted", proved: true });
     if (!result.ok) return no(409, result.why, result.stale ? { stale: true } : {});
     const saved = await repo.door.write(result, before.at);
     return answer(200, { at: saved.at, url: saved.url ?? null, via: repo.via });

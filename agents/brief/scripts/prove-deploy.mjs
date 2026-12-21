@@ -11,6 +11,7 @@ import { checkDeploy, DOORS, OPEN, STRANGER, visitorWho } from "./check-deploy.m
 import { agentDir, check, finish, freePort, reached, seedCatalog, tried, wait, watcher, work } from "./harness.mjs";
 import { postgresHere } from "./postgres-here.mjs";
 import { proveKeys } from "./prove-keys.mjs";
+import { proveReads } from "./prove-reads.mjs";
 
 const SITE = "https://a-listed-site.example";
 /** Every press that adds a way in or removes one, Phase K. */
@@ -233,6 +234,9 @@ await asProduction("with-email", { ...SIGN_IN, RESEND_API_KEY: "made-up", LINES_
 
 // Phase J: an application with a key, beside one that signed in.
 await proveKeys(asProduction, SIGN_IN);
+
+// One that only reads, beside one that may ask: Nate's Pick 2 of Dec 20.
+await proveReads(asProduction, SIGN_IN);
 
 // With Vercel's Skew Protection on, an old deployment could let back in someone taken off the list. So no one signs in.
 await asProduction("skewed", { ...SIGN_IN, VERCEL_SKEW_PROTECTION_ENABLED: "1" }, async (base) => {

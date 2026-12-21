@@ -117,7 +117,7 @@ test.beforeAll(async () => {
   server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", address);
     if (url.pathname.startsWith("/eve/")) {
-      const env = { BETTER_AUTH_URL: address, LINES_ADMINS: `${owner},made-up-admin`, LINES_RULES_REPO: `${owner}/lines`, LINES_RULES_BRANCH: "main", LINES_RULES_VIA: via, LINES_CASES_REPO: REPO, VERCEL_GIT_COMMIT_SHA: builtFrom };
+      const env = { BETTER_AUTH_URL: address, LINES_ADMINS: `${owner}:7,made-up-admin:7`, LINES_RULES_REPO: `${owner}/lines`, LINES_RULES_BRANCH: "main", LINES_RULES_VIA: via, LINES_CASES_REPO: REPO, VERCEL_GIT_COMMIT_SHA: builtFrom };
       if (url.pathname.endsWith("/lines/rules")) await holds[req.method as "GET" | "POST"];
       // Made again for each ask, as a new deploy is a new server.
       const route = hostedRoutes(rules as never, { env, auth: () => auth, send: pulls.send, pool: () => poolOver(db) as PeoplePool, race: kit() as never }).find((r) => r.path === url.pathname && r.method === req.method);
@@ -149,12 +149,13 @@ const press = async (path: string, body: object) => {
   return got;
 };
 /** A race of a rule that is there already, with its rows, as the ones of Dec 9 are: put in the database, since none was run here. */
-const racedBefore = async (rule: string, cases = ISSUES) => {
+/** `lines`: as one raced here is, with the lines it proposes. */
+const racedBefore = async (rule: string, cases = ISSUES, { lines = false } = {}) => {
   const set = await readRuleset(gitHub.files());
   const state = set.rules.find((r) => r.id === rule)!;
   const planned = race["planRace"]!({ rule: state.rule, cases: race["casesFor"]!({ cases: cases.map(caseOf) }, state.rule, null), from: "public", models: [{ id: MODEL, usdPerInputToken: 2.5e-7, usdPerCall: 0, zeroDataRetention: "all", noTraining: "all" }] });
   const { run } = await race["runRace"]!(planned.plan, { capUsd: 1, ask: answers, report: "made up", now: () => new Date("2026-12-09T22:00:00.000Z") });
-  await db.query("insert into lines_races (id, rule, by, cap_usd, started_at, ended_at, run) values ($1, $2, $3, 1, $4, $4, $5)", [crypto.randomUUID(), rule, owner, "2026-12-09T22:00:00Z", JSON.stringify({ ...run, models: run.models.map((m: object) => ({ ...m, line: null, why: "It was raced on a laptop." })) })]);
+  await db.query("insert into lines_races (id, rule, by, cap_usd, started_at, ended_at, run) values ($1, $2, $3, 1, $4, $4, $5)", [crypto.randomUUID(), rule, owner, "2026-12-09T22:00:00Z", JSON.stringify({ ...run, models: lines ? run.models : run.models.map((m: object) => ({ ...m, line: null, why: "It was raced on a laptop." })) })]);
 };
 /** Says yes to the cost, which is past this Lines' own cap of 5 cents, as a person types it. */
 const yes = async (panel: Locator) => {
@@ -280,6 +281,8 @@ test("a Flag, in one sitting: accepted, raced on type's cases once Lines holds i
   await expect(page.getByRole("status").filter({ hasText: "is-bug's lines are signed" })).toBeVisible();
   await expect(row(page, "is-bug")).toContainText("Signed");
   await expect(row(page, "is-bug").locator("[data-one-sided]")).toHaveText("Only its yes side is signed, so when it would say no, it says a person decides.");
+  await expect(row(page, "is-bug").locator('[data-about-lines="worked-out"]')).toHaveText(/^An application that is left to a person can (often )?tell that the rule leaned no\.$/);
+  await looksAt(page, "12b-what-it-tells", row(page, "is-bug"));
   // The lap was the Convert's. Signing says its own.
   await expect(lapOf(page, "is-bug")).toHaveCount(0);
   await expect(live(page, "is-bug")).toContainText("Lines is updating");
@@ -780,4 +783,134 @@ test("a race that stopped part way says why once, in the engine's own sentence",
   const panel = row(page, "type").locator("[data-race-panel]");
   await expect(panel).toContainText(/^.*Raced .*, for .*\. Stopped when its time was up\./s);
   await expect(panel).not.toContainText("It stopped before the end");
+});
+
+// "/admin.html?sign=<rule>", by the orchestrator's word of Dec 20: the terminal app opens it, and the yes is given here.
+const opened = (page: Page, query: string) => page.goto(`${address}/admin.html${query}`);
+const boxOf = (page: Page, id: string) => row(page, id).locator("[data-race-panel] [data-sign]");
+const signs = () => (JSON.parse(gitHub.files()["rules/yeses.json"]!).yeses as { kind: string }[]).filter((y) => y.kind === "sign").length;
+
+test("an address opens a rule at its sign box, in view, with the name not typed; it presses nothing, and is out of the address", async ({ page }) => {
+  test.setTimeout(90_000);
+  await racedBefore("type", ISSUES, { lines: true });
+  await deploy();
+  const before = gitHub.messages().length;
+  const posts: string[] = [];
+  page.on("request", (r) => void (r.method() === "POST" && posts.push(new URL(r.url()).pathname)));
+  await opened(page, "?sign=type");
+  const box = boxOf(page, "type");
+  await expect(box).toBeInViewport({ timeout: 15_000 });
+  await expect(box.getByRole("textbox")).toHaveValue("");
+  await expect(button(box, "Sign")).toBeDisabled();
+  expect(new URL(page.url()).search).not.toContain("sign");
+  expect([signs(), gitHub.messages().length, posts.filter((p) => /rules|race/.test(p))]).toEqual([0, before, []]);
+  await looksAt(page, "sign-at-1-box", row(page, "type"));
+  // The yes is the owner's own typed press, as before. Then the same address says it is done.
+  await box.getByRole("textbox").fill("type");
+  await button(box, "Sign").click();
+  await expect(row(page, "type")).toContainText("Signed");
+  expect(signs()).toBe(1);
+  await opened(page, "?sign=type");
+  await expect(row(page, "type").locator("[data-to-sign]")).toHaveText("The lines of this race are signed already.", { timeout: 15_000 });
+  await expect(boxOf(page, "type")).toHaveCount(0);
+  // A reload is not asked to sign again.
+  await page.reload();
+  await expect(page.locator("[data-ruleset]:not([data-reading])")).toBeVisible();
+  await expect(page.locator("[data-race-panel]")).toHaveCount(0);
+});
+
+test("an address opens nothing until the rules are read, so a race that is signed never shows a box to sign it again", async ({ page }) => {
+  await racedBefore("type", ISSUES, { lines: true });
+  await opened(page, "?sign=type");
+  await boxOf(page, "type").getByRole("textbox").fill("type");
+  await button(boxOf(page, "type"), "Sign").click();
+  await expect(row(page, "type")).toContainText("Signed");
+  // The rules' answer is held, so the page has only what it was built with, where this signature is not.
+  const letGo = holdOn("GET");
+  await opened(page, "?sign=type");
+  await expect(page.locator("[data-ruleset][data-reading]")).toBeVisible({ timeout: 15_000 });
+  await expect(row(page, "type")).toBeVisible();
+  await page.waitForTimeout(1_500);
+  await expect(page.locator("[data-race-panel]")).toHaveCount(0);
+  letGo();
+  await expect(row(page, "type").locator("[data-to-sign]")).toHaveText("The lines of this race are signed already.", { timeout: 15_000 });
+  await expect(page.locator("[data-sign]")).toHaveCount(0);
+});
+
+test("an address finds its rule past a filter and a shut section, and neither is changed for good", async ({ page }) => {
+  await racedBefore("type", ISSUES, { lines: true });
+  await inRules(page);
+  await page.locator("[data-rules-section] h3 button").first().click();
+  await expect(row(page, "type")).toHaveCount(0);
+  await opened(page, "?sign=type");
+  await expect(boxOf(page, "type")).toBeInViewport({ timeout: 15_000 });
+  await page.reload();
+  await expect(page.locator("[data-ruleset]:not([data-reading])")).toBeVisible();
+  await expect(row(page, "type")).toHaveCount(0);
+  await page.locator("[data-rules-section] h3 button").first().click();
+  await button(page, "Filter").click();
+  await page.getByRole("combobox", { name: "Type", exact: true }).selectOption({ label: "Rate" }).catch(() => undefined);
+  if ((await row(page, "type").count()) === 0) {
+    await opened(page, "?sign=type");
+    await expect(boxOf(page, "type")).toBeInViewport({ timeout: 15_000 });
+  }
+});
+
+test("an address that cannot open a sign box says why: no race, a draft, no such rule, no rule at all; and one that carries more opens nothing", async ({ page }) => {
+  test.setTimeout(90_000);
+  const says = async (query: string, words: string) => {
+    await opened(page, query);
+    await expect(page.locator("[data-ruleset]").getByRole("status").filter({ hasText: words })).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator("[data-sign]")).toHaveCount(0);
+  };
+  await says("?sign=priority", "No race of priority has run here, so there is nothing to sign yet. Race it first.");
+  await looksAt(page, "sign-at-2-no-race", row(page, "priority"));
+  await says("?sign=is-bug", "is-bug is a draft, so it has no lines to sign. Accept it first, then race it.");
+  await says("?sign=no-such-rule", "There is no rule named no-such-rule here.");
+  await says("?sign=%3Cb%3Ehello", "That address names no rule.");
+  await racedBefore("type", ISSUES, { lines: true });
+  // With anything more in it the address is no errand: the page opens where it does for anyone, and Rules opens nothing after.
+  await opened(page, "?sign=type&typed=type");
+  await expect(page.getByText("Nothing needs you right now.").or(page.getByText(/needs? a decision/)).first()).toBeVisible({ timeout: 15_000 });
+  await page.locator('[data-region="rail"]').getByRole("button", { name: "Rules" }).first().click();
+  await expect(row(page, "type")).toBeVisible();
+  await expect(page.locator("[data-race-panel]")).toHaveCount(0);
+});
+
+test("an admin who is not the owner opens the address, reads the race, and is told that only the owner signs", async ({ page }) => {
+  await racedBefore("type", ISSUES, { lines: true });
+  signedInAs = "made-up-admin";
+  await opened(page, "?sign=type");
+  await expect(row(page, "type").locator("[data-to-sign]")).toHaveText("Only this Lines' owner signs a rule's lines.", { timeout: 15_000 });
+  await expect(row(page, "type").locator(`[data-raced="${MODEL}"]`)).toBeVisible();
+  await expect(page.locator("[data-sign]")).toHaveCount(0);
+});
+
+test("a rule's row and its float say what its lines come to: none in use, one that did not open and why, and what an application can work out", async ({ page }) => {
+  test.setTimeout(90_000);
+  await racedBefore("type", ISSUES, { lines: true });
+  await inRules(page);
+  const about = (id: string) => row(page, id).locator("[data-about-lines]");
+  await expect(about("type")).toHaveText(["type has no signed line, so the Brief asks about every case, and an application cannot ask it. To give it one, race it and sign the lines the race finds."]);
+  await expect(about("is-bug"), "a draft is not on").toHaveCount(0);
+  await looksAt(page, "lines-1-none-open", row(page, "type"));
+  // has-proof as it is on the owner's own Lines: accepted, on, in the Brief, and never raced. It only marks, so the Brief adds nothing.
+  await expect(about("has-proof")).toHaveText(["has-proof has no signed line, so the Brief adds nothing to an issue, and an application cannot ask it. To give it one, race it and sign the lines the race finds."]);
+  await looksAt(page, "lines-0-has-proof", row(page, "has-proof"));
+  // Signed by the owner's own press, then one case short in its file: the lane would not open it, and the row says so and why.
+  await button(row(page, "type"), "Race").click();
+  await button(row(page, "type"), "Sign these lines").click();
+  await boxOf(page, "type").getByRole("textbox").fill("type");
+  await button(boxOf(page, "type"), "Sign").click();
+  await expect(row(page, "type")).toContainText("Signed");
+  await expect(about("type"), "a Sort tells an application nothing").toHaveCount(0);
+  const file = JSON.parse(gitHub.files()["rules/type/lines.json"]!);
+  file.lines[0].evidence.aboveCall = { cases: 29, right: 29 };
+  gitHub.someoneElse("rules/type/lines.json", JSON.stringify(file));
+  await inRules(page);
+  await expect(row(page, "type")).toContainText("Accepted");
+  await expect(about("type")).toHaveText([/^Its signed line is not in use: fewer than 30 cases stand above it\. The signature is kept on record\. To put a line to work again, race the rule and sign the lines the race finds\.$/, /^type has no signed line in use/]);
+  await looksAt(page, "lines-2-not-in-use", row(page, "type"));
+  await row(page, "type").getByText("type", { exact: true }).first().click();
+  await expect(page.getByText(/^Its signed line is not in use: fewer than 30 cases stand above it\./).first()).toBeVisible();
 });

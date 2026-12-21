@@ -13,14 +13,14 @@ import { type StandIn, standInGitHub } from "../../../packages/rules/test/stand-
 import { hostedRoutes } from "./hosted.ts";
 import { poolOver, TOKEN } from "./made-up-auth.mjs";
 import { atMostEvery, capOf, LABELS, leftOf, RACE, type RaceKit } from "./race.ts";
-import type { Auth, Env } from "./sign-in.ts";
+import { type Auth, type Env, NOT_PROVED_YES } from "./sign-in.ts";
 
 // The engine's own code, checked by its own type check, which is not this one's.
 const { casesFor, closedIssues, lineToSign, mockAsk, parseRaceRun, planRace, readWords, runRace } = (await import(new URL("../../../packages/race/src/index.ts", import.meta.url).href)) as Record<string, (...a: any[]) => any>;
 
 const ADDRESS = "https://lines.example";
 const NOW = "2026-12-11T06:00:00.000Z";
-const ENV: Env = { BETTER_AUTH_URL: ADDRESS, LINES_ADMINS: "ana,bo", LINES_RULES_REPO: "ana/lines", LINES_RULES_BRANCH: "main", LINES_REPO: "ana/shop" };
+const ENV: Env = { BETTER_AUTH_URL: ADDRESS, LINES_ADMINS: "ana:7,bo:8", LINES_RULES_REPO: "ana/lines", LINES_RULES_BRANCH: "main", LINES_REPO: "ana/shop" };
 const RULE = { kind: "lines-rule", version: 1, id: "kind-of", question: "Pick what this issue is.", options: [{ id: "bug", sentence: "Something is broken." }, { id: "idea", sentence: "Something new." }], wayOut: null, floor: "ask", undo: true, outsideEffect: false, askOnly: [], draftedBy: "a test", acceptedBy: "ana", acceptedAt: "2026-12-10T10:00:00-08:00" };
 const MODELS = [
   { id: "made-up/sure", usdPerInputToken: 1e-7, usdPerCall: 0, zeroDataRetention: "all" as const },
@@ -57,7 +57,7 @@ beforeEach(async () => {
 
 type How = { now?: string; env?: Env; login?: string | null; role?: string; kit?: Partial<RaceKit>; ask?: unknown; issues?: unknown[]; /** Who is signed in, read at each request, and the server's clock. */ who?: () => Record<string, unknown>; clock?: () => number; /** Lines' App's token, for one with no GitHub. */ appToken?: () => Promise<string | null> };
 const setUp = (how: How = {}) => {
-  const auth: Auth = { handler: async () => new Response(null), api: { getSession: async () => (how.login === null ? null : { session: { id: "s" }, user: how.who?.() ?? { login: how.login ?? "ana", githubId: "7", role: how.role } }), listUserAccounts: async () => [{ id: "a", providerId: "github" }], getAccessToken: async () => ({ accessToken: TOKEN }) } };
+  const auth: Auth = { handler: async () => new Response(null), api: { getSession: async () => (how.login === null ? null : { session: { id: "s" }, user: how.who?.() ?? { login: how.login ?? "ana", githubId: how.login === "bo" ? "8" : "7", role: how.role } }), listUserAccounts: async () => [{ id: "a", providerId: "github" }], getAccessToken: async () => ({ accessToken: TOKEN }) } };
   const issues = (async (url: string) => {
     if (url.endsWith("/repos/ana/shop")) return Response.json({ private: true });
     if (url.includes("/repos/ana/shop/issues?")) return Response.json((how.issues ?? ISSUES).slice((Number(/&page=(\d+)/.exec(url)?.[1]) - 1) * 100, Number(/&page=(\d+)/.exec(url)?.[1]) * 100));
@@ -113,6 +113,9 @@ test("a race runs, is kept in the database, and proposes lines; and no answer ho
   assert.ok(m.line.call > 0 && m.line.file > 0);
   const { body: seen } = await ask("GET");
   assert.deepEqual([seen.races.length, seen.races[0].id, seen.races[0].rule, seen.races[0].by, seen.can, seen.repo], [1, body.id, "kind-of", "ana", true, "ana/shop"]);
+  // Who began it, where they are a Lines account, goes out by the id alone: one kept before may have an address in its name.
+  await db.query("update lines_races set by = 'lines:Xk3v9QmT2pLr8sWb1nYc4dHf6gJa0eZu bo at-google.example'");
+  assert.equal((await ask("GET")).body.races[0].by, "lines:Xk3v9QmT2pLr8sWb1nYc4dHf6gJa0eZu Lines account");
   const kept = JSON.stringify((await db.query("select * from lines_races")).rows);
   for (const text of [JSON.stringify(body), JSON.stringify(seen), kept]) assert.ok(!text.includes(SECRET_WORDS));
   assert.ok(kept.includes("ana/shop#1"), "each case's name is kept");
@@ -244,6 +247,19 @@ test("nothing is signed without the rule's name, by another admin, for a model w
   const bo = await setUp({ login: "bo" }).ask("POST", sign);
   assert.match(bo.body.why, /Only ana gives a yes here/);
   assert.equal(gitHub.messages().length, before);
+});
+
+test("one who took the owner's handle and was made an admin here signs nothing in it, though the rules repo knows the owner by the handle alone", async () => {
+  const { ask } = setUp();
+  const { body } = await race(ask);
+  const before = gitHub.messages().length;
+  const sign = { do: "sign", race: body.id, model: "made-up/sure", typed: "kind-of" };
+  const taker = await setUp({ who: () => ({ login: "ana", githubId: "99", role: "admin" }) }).ask("POST", sign);
+  assert.deepEqual([taker.status, taker.body.why], [403, NOT_PROVED_YES]);
+  assert.equal(gitHub.messages().length, before);
+  // The owner, by GitHub's number, signs the very same line.
+  assert.equal((await ask("POST", sign)).status, 200);
+  assert.ok(gitHub.messages().length > before);
 });
 
 test("a line changed in the database after the race is refused", async () => {

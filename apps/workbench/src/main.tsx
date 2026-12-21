@@ -6,6 +6,7 @@ import { folderRepo } from "@eve-lines/rules/folder";
 import { thinkingPort } from "@wxbase/seam";
 
 import { EVE_FAILED, EVE_UNREAD, eveDrafts } from "./agent/eve-plug.ts";
+import { byHand, draftedBy } from "../server/names.ts";
 import { mountWorkbench, seamOver } from "./mount.tsx";
 import { me, owner, owners } from "./page.ts";
 import { rulesetFiles } from "./rules/rule-files.ts";
@@ -17,6 +18,7 @@ import { readRuleset } from "./ruleset/read.ts";
 import { readOnlyDoor } from "./ruleset/read-only-door.ts";
 import { type RulesDoor, rulesDoor } from "./ruleset/rules-door.ts";
 import { moveSettings } from "./settings-move.ts";
+import { opensOnRules } from "./shell/first-place.ts";
 import type { Here } from "./shell/rail-foot.tsx";
 
 const signIn = () => location.assign("/admin.html");
@@ -26,7 +28,7 @@ const signIn = () => location.assign("/admin.html");
 const built = await readRuleset(rulesetFiles, null, owners);
 const door: RulesDoor =
   import.meta.env.DEV && me.id === owner
-    ? rulesDoor({ built, me, owner, store: localStorage, folder: browserFolder(), placeOf: (dir) => placeOf(dir, (own) => ownPlace(folderRepo(own), owner)), drafter: `${me.name}, by hand` })
+    ? rulesDoor({ built, me, owner, store: localStorage, folder: browserFolder(), placeOf: (dir) => placeOf(dir, (own) => ownPlace(folderRepo(own), owner)), drafter: draftedBy(byHand(me.name)) })
     : readOnlyDoor({ built, owner, store: localStorage, person: me.id, signIn });
 const seam = seamOver(door, owner, "in your Lines folder");
 
@@ -48,4 +50,6 @@ const here: Here =
   import.meta.env.DEV && me.id === owner
     ? { name: me.name, under: "On your own computer. There is no account here." }
     : { name: me.name, under: "Not signed in.", signIn };
+// A visitor opens on Rules, where there is something to read. On one's own computer it opens where it did.
+if (here.signIn) opensOnRules(window);
 mountWorkbench({ door, seam, plug, me, chat: import.meta.env.DEV && me.id === owner ? undefined : false, shell: { here } });

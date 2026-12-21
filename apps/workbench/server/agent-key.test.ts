@@ -16,7 +16,7 @@ import type { PeoplePool } from "./people.ts";
 import { type Env, signInOptions } from "./sign-in.ts";
 
 const ADDRESS = "https://lines.example";
-const ENV: Env = { BETTER_AUTH_URL: ADDRESS, BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: "ana,bo,cy@example.com" };
+const ENV: Env = { BETTER_AUTH_URL: ADDRESS, BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: "ana:7,bo:8,cy@example.com" };
 let made: Awaited<ReturnType<typeof madeUpAuth>>;
 const outside = { env: ENV, auth: () => made.auth, owner: "ana", pool: () => made.pool as PeoplePool };
 before(async () => {

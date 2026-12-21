@@ -120,7 +120,7 @@ const kit = {
   }),
 } as unknown as RaceKit;
 
-const env: Record<string, string | undefined> = { BETTER_AUTH_URL: ADDRESS, LINES_ADMINS: owner, LINES_RULES_REPO: `${REPO.owner}/${REPO.repo}`, LINES_RULES_BRANCH: "main", LINES_REPO: `${owner}/shop` };
+const env: Record<string, string | undefined> = { BETTER_AUTH_URL: ADDRESS, LINES_ADMINS: `${owner}:1`, LINES_RULES_REPO: `${REPO.owner}/${REPO.repo}`, LINES_RULES_BRANCH: "main", LINES_REPO: `${owner}/shop` };
 const routes = hostedRoutes({ convert: convert as never, giveYes: giveYes as never, githubRepo: (at) => githubRepo({ ...at, send: gitHub.send }) }, { env, auth: () => auth, race: kit });
 
 /** This Lines' own server, in place of fetch. A browser will not let a page say what it is asking from, so it is said here. */

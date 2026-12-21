@@ -2,6 +2,7 @@
 // the rules' own repo on GitHub. Anyone else meets the page to sign in on, the one to wait on, or the one that turns them away.
 // The server holds all of it: server/hosted.ts and server/sign-in.ts answer no one who may not, so this page alone does nothing.
 // It holds no way to a model but this Lines' own chat route, no folder, and no lab: scripts/check-hosted.mjs.
+import { sameSigner } from "@eve-lines/shapes";
 import { thinkingPort } from "@wxbase/seam";
 
 import { showAlone, SignIn, TurnedAway, Waiting } from "./hosted/alone.tsx";
@@ -10,9 +11,10 @@ import { appKeyDoor } from "./hosted/app-key-door.ts";
 import { AccountPanel } from "./hosted/account.tsx";
 import { ApplicationsPanel } from "./hosted/applications.tsx";
 import { applicationsDoor } from "./hosted/applications-door.ts";
-import { AllowPage, asksToAllow } from "./hosted/allow.tsx";
+import { AllowPage, allowTitle, asksToAllow } from "./hosted/allow.tsx";
 import { isOwnAuthorize } from "../server/agent-gate.ts";
-import { followingStore, keptDoor } from "./hosted/kept-store.ts";
+import { drafterOf } from "../server/names.ts";
+import { followingStore, keptDoor, KINDS } from "./hosted/kept-store.ts";
 import { talkDoor } from "./hosted/talk-door.ts";
 import { codeDoor } from "./hosted/code-door.ts";
 import { CHAT_UNREAD, chatThink, shownInPane } from "./hosted/chat.ts";
@@ -23,16 +25,19 @@ import { feedOf, glanceOf, needViews } from "./seam/needs.ts";
 import { draftStep, type RunBook, runBook, yesStep } from "./seam/runs.ts";
 import { PeopleList } from "./hosted/people.tsx";
 import { mountWorkbench, seamOver } from "./mount.tsx";
+import { carryOver, forgetOlder } from "./own-keys.ts";
 import { pageOwner } from "./owner-forms.ts";
 import { waysDoor } from "./hosted/ways-door.ts";
 import { owners } from "./page.ts";
 import type { Bodies } from "./shell/frame.tsx";
 import type { Here } from "./shell/rail-foot.tsx";
+import { opensOnRules } from "./shell/first-place.ts";
 import { settingsPages } from "./shell/settings-pages.ts";
 import { rulesetFiles } from "./rules/rule-files.ts";
 import { readRuleset } from "./ruleset/read.ts";
 import { rulesDoor } from "./ruleset/rules-door.ts";
 import { whereOf } from "./ruleset/ruleset.ts";
+import { signAsked, signAt } from "./ruleset/sign-at.ts";
 import type { Looking } from "./who.ts";
 
 const get: typeof fetch = (...a) => fetch(...a);
@@ -45,8 +50,20 @@ const create = () => go(AT.create);
 // whichever way they sign in, and followed once they are in. Only to this copy's own authorize path: agent-gate.ts.
 const THEN = "lines.agent-then";
 const asked = new URLSearchParams(location.search).get("then");
-if (asked !== null && isOwnAuthorize(asked, location.origin)) sessionStorage.setItem(THEN, asked);
-const { setUp, ways, handle, name = handle ?? "", github = null, role, by, running, cameAs } = await whoIsIn(get);
+const toSign = signAt(sessionStorage);
+if (asked !== null && isOwnAuthorize(asked, location.origin)) {
+  sessionStorage.setItem(THEN, asked);
+  toSign.drop();
+}
+// An address that opens a rule at its sign box, by the orchestrator's word of Dec 20: kept for this tab across a sign-in, as the agent's
+// way back is, and taken out of the address, so no reload and no place the person goes to opens it again.
+const opensAt = signAsked(location.search);
+if (opensAt !== null) {
+  sessionStorage.removeItem(THEN);
+  toSign.keep(opensAt);
+  history.replaceState(history.state, "", location.pathname);
+}
+const { setUp, ways, handle, name = handle ?? "", github = null, role, by, running, cameAs, toSet } = await whoIsIn(get);
 const backTo = role && role !== "waiting" ? sessionStorage.getItem(THEN) : null;
 
 if (!handle || !role) {
@@ -58,20 +75,22 @@ if (!handle || !role) {
   if (asked.has("refused")) showAlone("Ask the owner", <TurnedAway cameAs={cameAs ?? null} more={!onlyGitHub} go={{ create: createHere, another: () => go(AT.another), home }} />);
   else showAlone(asked.has("create") ? "Create an account" : "Sign in to Lines", <SignIn setUp={setUp} ways={ways} codes={codeDoor(get)} creating={asked.has("create")} go={signIn} />);
 } else if (role === "waiting") {
-  showAlone("Your account waits", <Waiting handle={name} go={{ look: () => location.reload(), out: signsOut(get, go) }} />);
+  showAlone("Your account waits", <Waiting handle={name} toSet={toSet} go={{ look: () => location.reload(), out: signsOut(get, go) }} />);
 } else if (backTo !== null && isOwnAuthorize(backTo, location.origin)) {
   // Signed in: back to the agent's own request, once.
   sessionStorage.removeItem(THEN);
   location.assign(backTo);
 } else if (asksToAllow(location.search)) {
   // The sign-in server asks this person to allow an agent: the Allow page alone, every time.
-  showAlone("Allow an agent", <AllowPage get={get} search={location.search} go={go} who={name} />);
+  showAlone(allowTitle(location.search), <AllowPage get={get} search={location.search} go={go} who={name} owner={role === "owner"} />);
 } else {
   // Known by their own handle. Only the owner's is the owner's, and only the owner accepts. The owner is config/owner.json's, by
   // either form, matched as the server's roleOf matches it; and one the server says is the owner, as the setup page kept them
   // (LINES_OWNER_ACCOUNT), is the owner here too, before a redeploy carries owner.json: C12 break 7.
   const { forms, owner, me: id } = pageOwner({ owners, handle, role });
   const me: Looking = { kind: "person", id, name };
+  // Before anything here reads what this browser keeps for them.
+  for (const store of [localStorage, sessionStorage]) carryOver(store, id);
   const built = await readRuleset(rulesetFiles, null, forms);
   const people = role === "owner" ? peopleDoor(get) : null;
   const more = () => (role === "member" ? [{ about: "What you may do here", words: "member" }] : []);
@@ -91,7 +110,15 @@ if (!handle || !role) {
   }
   // A draft goes to the owner by Send to owner, and the owner's Rules shows what was sent: the orchestrator's call, Dec 11, B.
   const sent = role === "owner" ? { inbox: inbox(get) } : { outbox: outbox(get) };
-  const door = rulesDoor({ built, me, owner, owners: forms, store: localStorage, host, drafter: `${name}, by hand`, ...sent });
+  const door = rulesDoor({ built, me, owner, owners: forms, store: localStorage, host, drafter: drafterOf({ handle, github, name }), ...sent });
+  // A rule to sign is in Rules, so the page opens there, and Rules is told of it once.
+  let sign = toSign.take();
+  if (sign !== null) opensOnRules(window, true);
+  door.toSign = () => {
+    const once = sign;
+    sign = null;
+    return once;
+  };
   runsWhenAsked = (rule) => {
     const { items, brief } = door.rulesNow();
     const i = items.find((x) => x.rule.id === rule);
@@ -101,6 +128,11 @@ if (!handle || !role) {
   const kept = followingStore(localStorage, id, keptDoor(get));
   await Promise.race([kept.start(), new Promise((r) => setTimeout(r, 3000))]);
   addEventListener("pagehide", () => void kept.flush());
+  const forget = async () => {
+    const why = await kept.forget();
+    if (why === null) forgetOlder(localStorage, id, KINDS.map((k) => `wx.lines.${k}`));
+    return why;
+  };
   // Settings' own pages: Integrations for everyone who is let in, with the ways in and the applications, Phases J and K, and People for the
   // owner. Nate's words, Dec 19. One who comes back from adding a way comes back to Integrations, and it says so once.
   const back = new URL(location.href);
@@ -119,7 +151,7 @@ if (!handle || !role) {
     ...(people ? { waiting: { now: () => waitingIn(people.now()).length, listen: people.listen } } : {}),
   };
   const bodies: Bodies = {
-    integrations: (<><AccountPanel me={{ name, role }} ways={waysDoor(get)} came={added} go={{ to: go, again: () => location.reload() }} forget={() => kept.forget()} /><ApplicationsPanel door={applicationsDoor(get)} origin={location.origin} owner={role === "owner"} /></>),
+    integrations: (<><AccountPanel me={{ name, role }} ways={waysDoor(get)} came={added} go={{ to: go, again: () => location.reload() }} forget={forget} /><ApplicationsPanel door={applicationsDoor(get)} origin={location.origin} owner={role === "owner"} /></>),
     ...(people ? { people: (<><PeopleList door={people} /><AppKeyBox door={appKeyDoor(get)} /></>) } : {}),
   };
   if (people) {
@@ -130,8 +162,10 @@ if (!handle || !role) {
   const shell = shellReader({ owner: role === "owner", ownerId: me.id, people, inbox: "inbox" in sent ? sent.inbox : null, race: host.race, rules: () => door.now().items, get });
   // Each rule's comments, and who they may name, from People: shell Part 6. Never waited on past 3 seconds.
   const talk = talkDoor(get);
+  // This person is in the list as the page knows them, so the base leaves them out of whom they may name.
+  const whoToName = async () => (await talk.people()).map((p) => (sameSigner(p.id, id) ? { ...p, id } : p));
   const seam = seamOver(door, owner, role === "member" ? "as the page was built" : "on GitHub", { read: shell, feed: feedOf, glance: glanceOf, views: needViews }, runs, talk);
   // eve is a generative model, so anything it would do waits for a yes. It drafts, and answers in words.
   const plug = thinkingPort(seam, chatThink({ fetch: get, door, mine: role === "owner", shown: shownInPane(document), ran: (d) => runs?.note(draftStep(++steps, d.rule, d.changed, role === "owner", undefined, me.name || undefined)) }), { plug: "eve", generated: true, unread: CHAT_UNREAD });
-  mountWorkbench({ door, seam, plug, me, chat: CHAT_WORDS, runs, store: kept, people: () => talk.people(), shell: { here, pages, bodies } });
+  mountWorkbench({ door, seam, plug, me, chat: CHAT_WORDS, runs, store: kept, people: whoToName, shell: { here, pages, bodies } });
 }

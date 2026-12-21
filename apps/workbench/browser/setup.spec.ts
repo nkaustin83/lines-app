@@ -155,8 +155,12 @@ const giveSetupCode = async (page: Page, code = "made-up setup code") => {
 /** Signs in from the page by a code. */
 const signInHere = async (page: Page, name: string, email: string) => {
   const owner = page.locator('[data-step="3"]');
-  await owner.getByLabel("Your name").fill(name);
   await owner.getByLabel("Email").fill(email);
+  // An address is no name here: it is said before any code is sent.
+  await owner.getByLabel("Your name").fill(email);
+  await button(page, "Email me a code").click();
+  await expect(owner.getByRole("alert")).toContainText("Other people in this Lines see your name");
+  await owner.getByLabel("Your name").fill(name);
   await button(page, "Email me a code").click();
   await expect(owner.getByLabel("The code")).toBeVisible();
   await owner.getByLabel("The code").fill(codeFor(email));

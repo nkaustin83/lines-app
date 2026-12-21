@@ -115,7 +115,9 @@ test("a rule with a line Nate signed says signed, and a made-up lines file signs
   const lines = JSON.parse(readFileSync(new URL("packages/shapes/examples/lines.made-up.json", ROOT), "utf8"));
   const [line] = lines.lines;
   const at = set();
-  const { madeUp: _, ...file } = { ...lines, lines: [{ ...line, rule: "type", signedBy: "nate" }] };
+  // Measured on the words type has now, as any line the lane opens is.
+  const words = await wordsFingerprint(JSON.parse(at.files["rules/type/rule.json"]!));
+  const { madeUp: _, ...file } = { ...lines, lines: [{ ...line, rule: "type", signedBy: "nate", evidence: { ...line.evidence, questionFingerprint: words } }] };
   at.files["rules/type/lines.json"] = JSON.stringify({ ...file, madeUp: true });
   assert.deepEqual((await shown(at))["type"], ["accepted", false, "eve"]);
   at.files["rules/type/lines.json"] = JSON.stringify(file);

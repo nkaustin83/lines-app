@@ -11,6 +11,7 @@
 // Never read by a model, eve included, and sent nowhere else. Lines landing live are read by polling: the page asks what changed since.
 import { answer, bodyOf, no, type Route } from "./hosted.ts";
 import { rowOf } from "./kept.ts";
+import { hasAt, linesIdOf, shownName, unnamed } from "./names.ts";
 import type { PeoplePool } from "./people.ts";
 import { everyone } from "./person.ts";
 import { AT, member, type Outside, roleOf, sameSigner, signerOf } from "./sign-in.ts";
@@ -27,7 +28,8 @@ const MOST_LINES = 500;
 const NO_DATABASE = "This Lines could not reach its database, so nothing was said.";
 const NOT_A_LINE = "That is not a comment Lines keeps. Nothing was said.";
 
-type Person = { kind: "person"; id: string; name: string };
+/** `of`: GitHub's number for who wrote a line, or their Lines account's id, kept with it and never sent. A handle can change hands. */
+type Person = { kind: "person"; id: string; name: string; of?: string };
 type Row = Record<string, unknown>;
 const iso = (v: unknown): string => new Date(v as string).toISOString();
 const textOf = (words: unknown): string | null => (typeof words === "string" ? words : words && typeof words === "object" && typeof (words as { text?: unknown }).text === "string" ? (words as { text: string }).text : null);
@@ -42,21 +44,56 @@ function wordsOf(v: unknown): string | { text: string; mentions: unknown[] } | n
   return Array.isArray(mentions) && mentions.length <= MOST_NAMED ? { text, mentions } : null;
 }
 
+/** Someone as a line kept them, before a name with an "@" in it was shown to no one: their handle, or their Lines account by its id. */
+function keptPerson(p: Person): Person {
+  if (!hasAt(p.name)) return p;
+  const lines = linesIdOf(p.id);
+  return lines ? { ...p, id: unnamed(p.id), name: shownName({ id: lines }) } : { ...p, name: p.id };
+}
+/** What a line kept of its words, with each such person named in them as they are shown now. */
+function keptWords(words: unknown, named: readonly Person[]): unknown {
+  // Its older words may name someone its newest do not, so each mention is read too: it holds who, by the same id and name.
+  const mentioned = (Array.isArray(words) ? words.map((w) => (w as { words?: unknown } | null)?.words) : [words]).flatMap((w) => {
+    const all = (w as { mentions?: unknown } | null)?.mentions;
+    return (Array.isArray(all) ? all : []).flatMap((m) => {
+      const to = (m as { to?: { id?: unknown; label?: unknown } } | null)?.to;
+      return typeof to?.id === "string" && typeof to.label === "string" ? [{ kind: "person" as const, id: to.id, name: to.label }] : [];
+    });
+  });
+  const swaps = [...named, ...mentioned].flatMap((p) => (hasAt(p.name) ? [[p, keptPerson(p)] as const] : []));
+  if (!swaps.length) return words;
+  const mend = (v: unknown): unknown => {
+    if (typeof v === "string") return swaps.reduce((t, [was, is]) => t.replaceAll(was.id, is.id).replaceAll(was.name, is.name), v);
+    if (Array.isArray(v)) return v.map(mend);
+    return v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, mend(x)])) : v;
+  };
+  return mend(words);
+}
+
+/**
+ * Whether a line is this person's: by GitHub's number or their account's id, and never by a handle alone, which someone else may have
+ * taken since. A line from before Dec 20 with a handle and no number is no one's to change: settings.ts gave each one it could a number.
+ */
+const isTheirs = (line: Row, who: { handle: string; id: string }): boolean => {
+  const by = line["by"] as Person;
+  return by.of !== undefined ? by.of === who.id : linesIdOf(by.id) !== null && sameSigner(by.id, who.handle);
+};
 /** A line as one person reads it. `mine` tells the page which are theirs, whatever form their name has there. */
-export function lineAs(r: Row, who: { handle: string }) {
-  const by = r["by"] as Person;
+export function lineAs(r: Row, who: { handle: string; id: string }) {
+  const { of: _of, ...by } = keptPerson(r["by"] as Person);
+  const names = (r["names"] as Person[]) ?? [];
   const removed = r["removed"] ? iso(r["removed"]) : null;
   return {
     id: String(r["id"]),
     to: { record: ruleRef(String(r["rule"])) },
     by,
     at: iso(r["at"]),
-    ...(removed ? {} : { words: r["words"] }),
-    names: removed ? [] : ((r["names"] as Person[]) ?? []),
+    ...(removed ? {} : { words: keptWords(r["words"], names) }),
+    names: removed ? [] : names.map(keptPerson),
     ...(r["replyTo"] ? { replyTo: String(r["replyTo"]) } : {}),
-    was: removed ? [] : ((r["was"] as unknown[]) ?? []),
+    was: removed ? [] : (keptWords(r["was"] ?? [], names) as unknown[]),
     ...(removed ? { removed } : {}),
-    mine: sameSigner(by.id, who.handle),
+    mine: isTheirs(r, who),
   };
 }
 
@@ -83,8 +120,7 @@ export function commentRoutes(pool: () => PeoplePool, outside: Outside): Route[]
       const role = roleOf(outside, r);
       const id = signerOf(r);
       if (!id || role === "waiting") return [];
-      const name = typeof r["name"] === "string" && r["name"].trim() ? r["name"].trim() : id.startsWith("lines:") ? id.slice(id.indexOf(" ") + 1) : id;
-      return [{ kind: "person" as const, id, name }];
+      return [{ kind: "person" as const, id, name: shownName({ id: r["id"], login: r["login"], name: r["name"] }) }];
     });
   const seenBy = async (row: string): Promise<Map<string, number>> => new Map((await query(`select "rule", "at" from "lines_comments_seen" where "userId" = $1`, [row])).map((r) => [String(r["rule"]), Date.parse(iso(r["at"]))]));
 
@@ -110,7 +146,7 @@ export function commentRoutes(pool: () => PeoplePool, outside: Outside): Route[]
         for (const r of all) {
           const rule = String(r["rule"]);
           const at = iso(r["at"]);
-          const theirs = !sameSigner((r["by"] as Person).id, who.handle);
+          const theirs = !isTheirs(r, who);
           const unread = theirs && !r["removed"] && Date.parse(at) > (seen.get(rule) ?? 0);
           const was = talk.get(rule);
           talk.set(rule, { unread: (was?.unread ?? false) || unread, last: at });
@@ -151,7 +187,7 @@ export function commentRoutes(pool: () => PeoplePool, outside: Outside): Route[]
       if (what === "remove") {
         const [r] = await query(`select * from "lines_comments" where "id" = $1`, [id]);
         if (!r) return no(404, "That comment is not here. Nothing changed.");
-        if (!sameSigner((r["by"] as Person).id, who.handle)) return no(403, "Only its author removes a comment. Nothing changed.");
+        if (!isTheirs(r, who)) return no(403, "Only its author removes a comment. Nothing changed.");
         // Its words go, and its words before a change: only that it was removed stays, by whom and when.
         const [gone] = await query(`update "lines_comments" set "words" = null, "names" = '[]', "was" = '[]', "removed" = coalesce("removed", now()), "touched" = now() where "id" = $1 returning *`, [id]);
         return answer(200, { posted: true, line: lineAs(gone ?? r, who) });
@@ -170,7 +206,7 @@ export function commentRoutes(pool: () => PeoplePool, outside: Outside): Route[]
       if (what === "change") {
         const [r] = await query(`select * from "lines_comments" where "id" = $1`, [id]);
         if (!r || r["removed"]) return no(404, "That comment is not here. Nothing changed.");
-        if (!sameSigner((r["by"] as Person).id, who.handle)) return no(403, "Only its author changes a comment. Nothing changed.");
+        if (!isTheirs(r, who)) return no(403, "Only its author changes a comment. Nothing changed.");
         const was = [...((r["was"] as unknown[]) ?? []), { words: r["words"], at: iso(r["touched"]) }];
         const [changed] = await query(`update "lines_comments" set "words" = $2, "names" = $3, "was" = $4, "touched" = now() where "id" = $1 returning *`, [id, JSON.stringify(words), JSON.stringify(names), JSON.stringify(was)]);
         return answer(200, { posted: true, line: lineAs(changed!, who) });
@@ -185,7 +221,7 @@ export function commentRoutes(pool: () => PeoplePool, outside: Outside): Route[]
         if (typeof replyTo !== "string" || !parent || parent["rule"] !== rule || parent["replyTo"]) return no(400, "A reply answers a comment on the same rule, one level deep. Nothing was said.");
       }
       // Who said it is the server's to say, as they are written now, and stays so after they are removed.
-      const by: Person = { kind: "person", id: who.handle, name: who.name };
+      const by: Person = { kind: "person", id: who.handle, name: shownName({ id: who.id, login: who.github, name: who.name }), of: who.id };
       const [said] = await query(
         `insert into "lines_comments" ("id", "rule", "by", "words", "names", "replyTo", "was") values ($1, $2, $3, $4, $5, $6, '[]')
          on conflict ("id") do nothing returning *`,
@@ -193,7 +229,7 @@ export function commentRoutes(pool: () => PeoplePool, outside: Outside): Route[]
       );
       // Said again by a retry: the line as it was kept, if it is theirs.
       const line = said ?? (await query(`select * from "lines_comments" where "id" = $1`, [id]))[0];
-      if (!line || !sameSigner((line["by"] as Person).id, who.handle)) return no(409, NOT_A_LINE);
+      if (!line || !isTheirs(line, who)) return no(409, NOT_A_LINE);
       return answer(200, { posted: true, line: lineAs(line, who) });
     } catch {
       return no(503, NO_DATABASE);

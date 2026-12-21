@@ -14,7 +14,7 @@ import type { PeoplePool } from "./people.ts";
 import { callback, type Env, ROUTES, signIn, signInOptions } from "./sign-in.ts";
 
 const ADDRESS = "https://lines.example";
-const ENV: Env = { BETTER_AUTH_URL: ADDRESS, BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: "ana,bo" };
+const ENV: Env = { BETTER_AUTH_URL: ADDRESS, BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: "ana:7,bo:8" };
 let made: Awaited<ReturnType<typeof madeUpAuth>>;
 let gitHub = madeUpGitHub();
 const realFetch = globalThis.fetch;
@@ -85,6 +85,28 @@ test("the owner takes one, and it goes; no one else sees or takes any", async ()
   }
   assert.equal((await ana.call("POST", { do: "take", id: d!.id })).status, 200);
   assert.deepEqual((await ana.call("GET")).body.drafts, []);
+});
+
+test("no draft shows a name that may be an address: not who sent it, nor who drafted it, as kept before or as sent now", async () => {
+  const m = await someone("mallory", 99, "member");
+  const ana = await someone("ana", 7);
+  const typed = "mal@at-google.example";
+  const id = String(((await made.db.query(`select "id" from "lines_user" where "login" = 'mallory'`)).rows as { id: string }[])[0]!.id);
+  await made.db.query(`update "lines_user" set "name" = $2, "login" = null, "githubId" = null where "id" = $1`, [id, typed]);
+  // As it was kept before: the signer had the "@" as a space, and the rule had the whole of it.
+  const old = { ...RULE, draftedBy: `${typed}, by hand` };
+  await made.db.query(`insert into "lines_drafts" ("id", "by", "key", "rule", "labels") values ('old', $1, 'draft-a', $2, $3)`, [`lines:${id} mal at-google.example`, JSON.stringify(old), JSON.stringify(LABELS)]);
+  const seen = async () => (await ana.call("GET")).body.drafts!.map((d) => [d.by, d.rule["draftedBy"], d.rule["question"]]);
+  const shown = [`lines:${id} Lines account`, "Lines account, by hand"];
+  assert.deepEqual(await seen(), [[...shown, RULE.question]]);
+  // Sent again, it takes the place of the one kept under the older name, and no other person's.
+  await made.db.query(`insert into "lines_drafts" ("id", "by", "key", "rule", "labels") values ('other', 'bo', 'draft-a', $1, $2)`, [JSON.stringify(RULE), JSON.stringify(LABELS)]);
+  assert.equal((await m.call("POST", { do: "send", key: "draft-a", rule: { ...old, question: "Pick, again." }, labels: LABELS })).status, 200);
+  assert.deepEqual((await seen()).sort(), [["bo", "x", RULE.question], [...shown, "Pick, again."]].sort());
+  assert.ok(!/at-google/.test(JSON.stringify((await made.db.query(`select * from "lines_drafts"`)).rows)));
+  // Their account gone, no one can say what their name was.
+  await made.db.query(`update "lines_drafts" set "by" = $1 where "by" <> 'bo'`, [`lines:gone mal at-google.example`]);
+  assert.ok(!/at-google/.test(JSON.stringify(await seen())));
 });
 
 test("a visitor, an account that waits, and another site's page send nothing", async () => {

@@ -76,6 +76,8 @@ test("a visitor sees the accepted rules, and not one button that changes anythin
   await expect(page.getByRole("button", { name: /New rule|Convert|Copy to project|Keep writing|Turn o|Undo|Delete|Accept|Sign(?! in)|Lines folder/i })).toHaveCount(0);
   await expect(page.getByText("nates-own-draft")).toHaveCount(0);
   await expect(page.locator("[data-rule-draft], [data-rule-labels]")).toHaveCount(0);
+  // Nor is a visitor told to race or sign.
+  await expect(page.locator("[data-about-lines]")).toHaveCount(0);
 });
 
 test("a visitor is never taken for Nate: nothing is kept under Nate's name", async ({ page }) => {
@@ -163,3 +165,30 @@ test("a visitor's rail has its foot: no one is signed in, a Sign in button, and 
   await page.locator("[data-rail-foot]").getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL(/\/admin\.html$/);
 });
+
+// Seen on the live page as a stranger, Dec 20: it opened on an empty Needs you, with no Sign in in view on a phone.
+for (const [size, viewport] of [["wide", { width: 1280, height: 800 }], ["phone", { width: 390, height: 844 }]] as const) {
+  test(`a visitor with no place in the address opens on Rules, with Sign in in view, ${size}; and Needs you says what would be there`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.goto(address);
+    const rules = page.locator("[data-ruleset]");
+    await expect(rules.getByRole("button", { name: "Sign in", exact: true })).toBeInViewport();
+    await expect(page.locator("[data-rule-row]").first()).toBeInViewport();
+    const look = async (name: string) => {
+      const out = process.env["LINES_PHASE_H"];
+      if (!out) return;
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme });
+        await page.screenshot({ path: `${out}/${name}-${size}-${colorScheme}.png` });
+      }
+    };
+    await look("visitor-1-opens");
+    // One who goes to Needs you, by its row, its tab, or its address, is told what it is, with the way in.
+    await page.goto(`${address}?layout=brief`);
+    const needs = page.locator("[data-visitor-needs]");
+    await expect(needs).toContainText("What waits for you shows here once you sign in.");
+    await expect(needs.getByRole("button", { name: "Sign in", exact: true })).toBeInViewport();
+    await expect(page.getByText("Nothing needs you right now.")).toBeInViewport();
+    await look("visitor-2-needs-you");
+  });
+}

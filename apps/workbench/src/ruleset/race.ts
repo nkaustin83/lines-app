@@ -93,5 +93,7 @@ export function dollars(typed: string): number | null {
   return /^\d{0,3}(\.\d{1,4})?$/.test(t) && Number(t) > 0 ? Number(t) : null;
 }
 
+/** The model whose lines a person would sign first: of those a race found lines for, the one right most often. */
+export const bestToSign = <M extends Pick<RacedModel, "line" | "sides" | "rightRate">>(models: readonly M[]): M | null => models.filter((m) => linesOfModel(m).length).sort((a, b) => (b.rightRate ?? 0) - (a.rightRate ?? 0))[0] ?? null;
 /** The newest race of a rule that found something. */
 export const lastOf = (races: readonly Race[], rule: string): Race | null => races.find((r) => r.rule === rule && r.run !== null) ?? null;

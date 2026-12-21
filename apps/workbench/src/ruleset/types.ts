@@ -75,3 +75,20 @@ export const oneSided = (lines: readonly SidedLine[] | undefined, asked = false)
   const [only, more] = lines ?? [];
   return only?.answer && !more ? `Only its ${only.answer} side is signed, so ${unsignedSide(only.answer === "yes" ? "no" : "yes", asked)}.` : null;
 };
+
+/**
+ * What an application can work out of an issue from being left to a person: the owner may not know that it can. Planning's answers of
+ * Dec 20, and the orchestrator's fourth case. A Flag answers a side only from one half up, so a side whose call line is there always
+ * answers, and whatever was left leaned the other way. `lines` are the ones in use. Null where it can work out nothing: a Sort, a Rate, a
+ * Flag with no line, both sides at one half or under, or both above it at one line.
+ */
+export function canWorkOut(lines: readonly SidedLine[] | undefined): string | null {
+  const of = (side: "yes" | "no") => lines?.find((l) => l.answer === side)?.call ?? null;
+  const [yes, no] = [of("yes"), of("no")];
+  const says = (how: string, side: "yes" | "no") => `An application that is left to a person can ${how}tell that the rule leaned ${side}.`;
+  if (yes === null && no === null) return null;
+  if (yes === null || no === null) return says((yes ?? no ?? 1) <= 0.5 ? "" : "often ", yes === null ? "yes" : "no");
+  if (yes <= 0.5 && no <= 0.5) return null;
+  if (yes <= 0.5 || no <= 0.5) return says("", yes <= 0.5 ? "no" : "yes");
+  return yes === no ? null : says("sometimes ", yes > no ? "yes" : "no");
+}

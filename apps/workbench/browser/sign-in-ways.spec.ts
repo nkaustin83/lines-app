@@ -87,7 +87,7 @@ test.beforeAll(async () => {
   await new Promise<void>((up) => server.listen(0, "127.0.0.1", up));
   const at = server.address();
   address = `http://localhost:${typeof at === "object" && at ? at.port : 0}`;
-  Object.assign(env, { BETTER_AUTH_URL: address, BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: "ana, dana@example.com", ...WAYS.google, ...WAYS.email });
+  Object.assign(env, { BETTER_AUTH_URL: address, BETTER_AUTH_SECRET: "a made-up Secret 4 the tests, long enough", LINES_GITHUB_CLIENT_ID: "Iv23made", LINES_GITHUB_CLIENT_SECRET: CLIENT_SECRET, LINES_ADMINS: "ana:7, dana@example.com", ...WAYS.google, ...WAYS.email });
   made = await madeUpAuth({ betterAuth, getMigrations, PGlite, signInOptions: (e: Env, pool: unknown) => signInOptions(e, pool, { emailOTP: emailOTP as never }) }, env as Env);
   auth = made.auth;
   for (const one of [/create table if not exists "lines_codes"[^;]*;/, /create table if not exists "lines_kept"[^;]*;/, /create unique index if not exists "lines_account_email"[^;]*;/, /create unique index if not exists "lines_account_one_email"[^;]*;/]) await made.db.query(one.exec(SQL)![0]);
@@ -177,6 +177,14 @@ test("each way is shown only when it is on: with GitHub alone, the page is as it
 test("by email: Create an account, a code, and the account waits, by the name they gave", async ({ browser }) => {
   const page = await fresh(browser);
   await page.goto(`${address}/admin.html?create`);
+  // An address is no name here: it is said before any code is sent.
+  const sent = mail.length;
+  await page.getByLabel("Your name").fill("new@example.com");
+  await page.getByLabel("Email").fill("new@example.com");
+  await page.getByRole("button", { name: "Email me a code" }).click();
+  await expect(page.getByRole("alert")).toHaveText('Other people in this Lines see your name, so it cannot be an email address. Write it without an "@".');
+  expect(mail.length).toBe(sent);
+  await shot(page, "ways-2-name");
   await page.getByLabel("Your name").fill("New Person");
   await askCode(page, "new@example.com");
   await expect(page.getByText("A code is on its way to")).toContainText("new@example.com");

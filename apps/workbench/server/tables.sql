@@ -156,6 +156,10 @@ create table if not exists "lines_asks" ("id" text not null primary key, "at" ti
 
 create index if not exists "lines_asks_connection" on "lines_asks" ("connection", "userId", "at");
 
+-- The asks in the order they came, for an application that only reads. One is enough, measured on Dec 20 over 100,000 made-up rows: a
+-- second one, by person, made no read faster.
+create index if not exists "lines_asks_at" on "lines_asks" ("at", "id");
+
 -- When this Lines began to count asks: the day this table is first made. One that connected before it may have asked already.
 create table if not exists "lines_asks_since" ("id" integer not null primary key, "at" timestamptz default CURRENT_TIMESTAMP not null);
 

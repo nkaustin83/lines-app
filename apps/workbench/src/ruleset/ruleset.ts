@@ -5,6 +5,7 @@
 // type". Where labels are kept is the engine's: docs/lanes/engine.md, labels.json beside rule.json.
 import { doesOf, type Rule, runsInBrief } from "@eve-lines/shapes";
 
+import type { ClosedLine } from "./closed.ts";
 import type { Live } from "./live.ts";
 import type { OpenPull } from "./place.ts";
 import { blankOptions, typeOf, TYPE_WORDS } from "./types.ts";
@@ -81,6 +82,8 @@ export type RulesetItem = {
   live?: Live | undefined;
   /** Its signed lines, when it is signed: one for a Sort or a Rate, and one for each signed side of a Flag, yes first. */
   signedLines?: readonly SignedLine[] | undefined;
+  /** The signed lines in its file that are not in use, and why: closed.ts. */
+  closedLines?: readonly ClosedLine[] | undefined;
 };
 
 /** What can be done to a rule in the ruleset. */

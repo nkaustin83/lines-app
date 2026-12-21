@@ -13,9 +13,9 @@ import { symmetricEncrypt } from "better-auth/crypto";
 import { agentDir, check, tried, wait, watcher, work } from "./harness.mjs";
 import { postgresHere } from "./postgres-here.mjs";
 
-const MCP = "/eve/v1/mcp";
-const KEYED = "/eve/v1/mcp-key";
-const CLIENT = "https://client.example/agent.json";
+export const MCP = "/eve/v1/mcp";
+export const KEYED = "/eve/v1/mcp-key";
+export const CLIENT = "https://client.example/agent.json";
 const WORD = "xyzzy";
 const statements = readFileSync(join(agentDir, "tables.sql"), "utf8").replace(/^--.*$/gm, "").split(";").map((s) => s.trim()).filter(Boolean);
 /** The tables of this phase, and what Phase K adds for a way in, which a database from before them does not have. */
@@ -23,14 +23,14 @@ const NEW = /"lines_(api_key|keys_ended|ask_minutes|asks|asks_since|account_emai
 
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 /** An access token as Lines' sign-in server makes one, for the made-up agent of person a. */
-function tokenFor(base) {
+export function tokenFor(base, { at = MCP, azp = CLIENT, scope = "lines.ask offline_access" } = {}) {
   const now = Math.floor(Date.now() / 1000);
-  const said = [{ alg: "EdDSA", kid: "k1" }, { iss: `${base}/eve/v1/lines/auth`, aud: `${base}${MCP}`, sub: "a", azp: CLIENT, scope: "lines.ask offline_access", iat: now, exp: now + 3600 }].map((part) => Buffer.from(JSON.stringify(part)).toString("base64url")).join(".");
+  const said = [{ alg: "EdDSA", kid: "k1" }, { iss: `${base}/eve/v1/lines/auth`, aud: `${base}${at}`, sub: "a", azp, scope, iat: now, exp: now + 3600 }].map((part) => Buffer.from(JSON.stringify(part)).toString("base64url")).join(".");
   return `${said}.${sign(null, Buffer.from(said), privateKey).toString("base64url")}`;
 }
 
 /** A database with an admin, a, whose agent signed in, and a member, m. With a secret, its signing key is one the app can sign with. */
-async function peopled(secret, skip = () => false) {
+export async function peopled(secret, skip = () => false) {
   const postgres = await postgresHere();
   const q = (sql, values) => postgres.db.query(sql, values);
   for (const statement of statements) if (!skip(statement)) await q(statement);
@@ -43,7 +43,7 @@ async function peopled(secret, skip = () => false) {
 }
 
 /** One answer, whole, as it comes over the wire: the status line, each header as it was sent, and the body. */
-function whole(base, method, path, { bearer, body, protocol = true } = {}) {
+export function whole(base, method, path, { bearer, body, protocol = true } = {}) {
   const data = body === undefined ? undefined : JSON.stringify(body);
   return new Promise((ok, fail) => {
     const { hostname, port } = new URL(base);
@@ -62,10 +62,10 @@ function whole(base, method, path, { bearer, body, protocol = true } = {}) {
     request.end(data);
   });
 }
-const call = (method, params = {}) => ({ jsonrpc: "2.0", id: 1, method, params });
-const LIST = call("tools/list");
+export const call = (method, params = {}) => ({ jsonrpc: "2.0", id: 1, method, params });
+export const LIST = call("tools/list");
 const HELLO = call("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "probe", version: "1" } });
-const tool = (name, args) => call("tools/call", { name, arguments: args });
+export const tool = (name, args) => call("tools/call", { name, arguments: args });
 const ask = (rule, title = `The app crashes, ${WORD}`) => tool("ask", { rule, title, body: `Made up, ${WORD}.` });
 
 /**

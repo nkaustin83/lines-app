@@ -78,7 +78,8 @@ test("only the owner's yes counts, whoever else gives it, and in a copy no one o
 test("where a yes was given is kept, when that was the hosted workbench, and nothing more is said of any other", async () => {
   const at = files({ size: accepted("size") });
   const last = async (more: object) => parseYeses(JSON.parse((await yes(at, { kind: "off", rule: "size" }, given(AT, more)))["rules/yeses.json"] as string)).yeses.at(-1);
-  assert.equal((await last({ via: "hosted" }))?.via, "hosted");
+  assert.equal((await last({ via: "hosted", proved: true }))?.via, "hosted");
+  assert.ok(!("proved" in ((await last({ via: "hosted", proved: true })) ?? {})), "the server's word is not kept: the record's shape is frozen");
   assert.ok(!("via" in ((await last({})) ?? {})));
 });
 
@@ -287,4 +288,31 @@ test("the one list: the Brief's rules first, by the order file, then what a rule
   const same = await giveYes(fresh, { kind: "delete", rule: "draft", words: await words(ruleOf("draft")) }, given());
   assert.ok(same.ok);
   assert.deepEqual(Object.keys(same.files).sort(), ["rules/draft/labels.json", "rules/draft/rule.json", "rules/yeses.json"]);
+});
+
+test("from the web, every yes needs the server's word that it proved the owner by a number or an account's id, and not by a handle's letters", async () => {
+  // A person who took a handle the owner gave up has the owner's letters. Only the server knows the number behind them.
+  const unproved = [{ via: "hosted" }, { via: "hosted", proved: false }, { via: "hosted", proved: "true" }, { via: "hosted", proved: 1 }];
+  const step = async (at: Files, ask: Ask, more: object = {}, when = LATER) => {
+    for (const how of unproved) refused(await giveYes(at, ask, given(when, { ...more, ...how }) as Given), /counts only where Lines matched the owner by their GitHub number or their Lines account/);
+    return yes(at, ask, given(when, { ...more, via: "hosted", proved: true }));
+  };
+  let at = files({ size: ruleOf("size") });
+  const w = await words(ruleOf("size"));
+  at = await step(at, { kind: "accept", rule: "size", words: w }, {}, AT);
+  at = await step(at, { kind: "sign", rule: "size", line: await lineOf(parseRule(JSON.parse(at["rules/size/rule.json"] as string))) }, { typed: "size" });
+  for (const kind of ["off", "on", "reopen"] as const) at = await step(at, { kind, rule: "size" });
+  for (const kind of ["undo", "delete"] as const) at = await step(at, { kind, rule: "size", words: w });
+  assert.deepEqual(kinds(at), ["accept size", "sign size", "off size", "on size", "reopen size", "undo size", "delete size"]);
+  assert.ok(parseYeses(JSON.parse(at["rules/yeses.json"] as string)).yeses.every((y) => y.via === "hosted"));
+
+  const draft = { rule: ruleOf("new"), labels: labelsOf() };
+  for (const how of unproved) refused(await convert(files({}), draft, given(AT, how) as Given), /counts only where Lines matched/);
+  assert.ok((await convert(files({}), draft, given(AT, { via: "hosted", proved: true }))).ok);
+  // On a person's own machine, and from a saved answer, there is no server to say it: the lines command is as it was.
+  assert.ok((await convert(files({}), draft, given(AT))).ok);
+  // The check comes first: a stranger is told nothing of who owns the copy.
+  const r = await giveYes(files({ size: ruleOf("size") }), { kind: "accept", rule: "size", words: w }, { by: "someone-else", at: AT, via: "hosted" });
+  refused(r, /counts only where Lines matched/);
+  assert.doesNotMatch(r.ok ? "" : r.why, /made-up-owner/);
 });

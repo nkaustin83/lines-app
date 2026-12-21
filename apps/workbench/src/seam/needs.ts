@@ -2,7 +2,7 @@
 // keeps. Each card and each figure opens a float of its own here, which says what it counts and where to act on it. The base can
 // open only a float (door 20, docs/handoff/door-missing.md), so the yes and the signing stay where they are, his own presses.
 // No model is called, and a figure with nothing to count says so in words, never a number made up.
-import { linesOfModel, type RacedSide, type Side } from "../ruleset/race.ts";
+import { bestToSign, linesOfModel, type RacedSide, type Side } from "../ruleset/race.ts";
 import type { SignedLine } from "../ruleset/ruleset.ts";
 import { linesShort, oneSided, type SidedLine } from "../ruleset/types.ts";
 import type { Card, EntityView, Evidence, Feed, Glance, Pointer, Ref, Row } from "@wxbase/contracts";
@@ -62,7 +62,7 @@ export function proposedOf(now: ShellNow): { race: RaceNow; model: string; lines
     seen.add(race.rule);
     const rule = now.rules.find((r) => r.id === race.rule);
     if (!rule || rule.state === "draft") continue;
-    const best = [...race.run.models].filter((m) => linesOfModel(m).length).sort((a, b) => (b.rightRate ?? 0) - (a.rightRate ?? 0))[0];
+    const best = bestToSign(race.run.models);
     if (!best) continue;
     const lines = linesOfModel(best);
     const signed = rule.signedLines ?? [];
