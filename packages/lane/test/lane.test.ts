@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { Experimental_DecisionMockModelV4 } from "ai/test";
@@ -20,6 +18,7 @@ import {
   type Line,
   type Reading,
 } from "../src/index.ts";
+import { tempDir } from "./temp.ts";
 
 const job: Job = {
   id: "type",
@@ -57,7 +56,7 @@ const reading = (p: number | null, modelId = "m/1"): Reading => ({
   probabilities: p === null ? {} : { bug: p },
   modelId,
 });
-const store = () => new TicketStore(mkdtempSync(join(tmpdir(), "lines-")));
+const store = () => new TicketStore(tempDir("lines-"));
 const modelThat = (doDecide: Experimental_DecisionMockModelV4["doDecide"]) =>
   new Experimental_DecisionMockModelV4({ modelId: "m/1", doDecide });
 

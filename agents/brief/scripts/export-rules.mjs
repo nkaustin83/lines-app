@@ -76,11 +76,11 @@ export function notMounted({ id, form }) {
   return `${id} is a ${form === "flag" ? "Flag" : "Rate"}. Only a Sort can be mounted in another agent today: the mount on npm, @eve-lines/eve 0.1.1, does not know the other types. Your coding agent can still ask it over MCP.`;
 }
 
-const acceptedIn = (rules) =>
+const rulesIn = (rules) =>
   readdirSync(rules, { withFileTypes: true })
     .filter((d) => d.isDirectory() && existsSync(join(rules, d.name, "rule.json")))
-    .map((d) => ({ ...JSON.parse(readFileSync(join(rules, d.name, "rule.json"), "utf8")), id: d.name }))
-    .filter((rule) => rule.acceptedBy !== null);
+    .map((d) => ({ ...JSON.parse(readFileSync(join(rules, d.name, "rule.json"), "utf8")), id: d.name }));
+const acceptedIn = (rules) => rulesIn(rules).filter((rule) => rule.acceptedBy !== null);
 
 /** Each accepted Sort's folder, with the files the export puts in it. */
 export function exported(rules = RULES) {
@@ -92,8 +92,14 @@ export function exported(rules = RULES) {
 /** Why each accepted rule that is not exported is not. */
 export const refused = (rules = RULES) => acceptedIn(rules).map(notMounted).filter((why) => why !== null);
 
+/** Why each draft is not exported. A Flag or a Rate says that instead, since accepting it would not help. */
+export const drafts = (rules = RULES) =>
+  rulesIn(rules)
+    .filter((rule) => rule.acceptedBy === null)
+    .map((rule) => notMounted(rule) ?? `${rule.id} is a draft. Accept it first, then run this again.`);
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  for (const why of refused()) console.log(`Not exported: ${why}`);
+  for (const why of [...refused(), ...drafts()]) console.log(`Not exported: ${why}`);
   for (const { id, files } of exported()) {
     for (const [file, text] of Object.entries(files)) {
       mkdirSync(dirname(join(RULES, id, file)), { recursive: true });

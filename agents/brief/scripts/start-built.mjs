@@ -12,11 +12,11 @@
 //   node agents/brief/scripts/start-built.mjs [port]
 import { spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { tempFolder } from "../test/temp.ts";
 import { postgresHere } from "./postgres-here.mjs";
 
 const agentDir = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -27,7 +27,7 @@ const base = `http://127.0.0.1:${port}`;
 const SECRET = "made-up-and-longer-than-32-characters";
 
 // Run from a folder of its own, so it finds no file of this checkout's.
-const work = mkdtempSync(join(tmpdir(), "lines-built-"));
+const work = tempFolder("lines-built-");
 cpSync(output, work, { recursive: true });
 const postgres = await postgresHere();
 for (const statement of readFileSync(join(agentDir, "tables.sql"), "utf8").replace(/^--.*$/gm, "").split(";")) if (statement.trim() !== "") await postgres.db.query(statement);
@@ -43,7 +43,6 @@ const app = spawn(process.execPath, [join(work, "server", "index.mjs")], {
 const stop = async () => {
   app.kill();
   await postgres.close().catch(() => {});
-  rmSync(work, { recursive: true, force: true });
   process.exit();
 };
 app.on("exit", () => void stop());

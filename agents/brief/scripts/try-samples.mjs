@@ -5,12 +5,11 @@
 //   node agents/brief/scripts/try-samples.mjs --go   asks, and writes the file
 //
 // It spends AI_GATEWAY_API_KEY, or LINES_TRY_KEY, as the shell has it. Neither is ever printed or kept.
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import "../test/agent-imports.ts";
+import { tempFolder } from "../test/temp.ts";
 
 const FILE = new URL("../try-samples.json", import.meta.url);
 
@@ -39,11 +38,38 @@ export async function record(answer, issues = ISSUES) {
   return samples;
 }
 
+/** What a run asked and spent, by its log of calls: counts alone, for the ledger of races. A call that said no cost is not taken as free. */
+async function spentBy(calls) {
+  try {
+    const log = await calls();
+    if (log.length === 0) return "Its log holds no call, so it knows of nothing spent.";
+    const answered = log.filter((c) => c.outcome === "answered").length;
+    const unsaid = log.filter((c) => c.costUsd === null).length;
+    const cents = (log.reduce((sum, c) => sum + (c.costUsd ?? 0), 0) * 100).toFixed(4);
+    const spent = unsaid === 0 ? `${cents} cents` : `at least ${cents} cents: ${unsaid} call${unsaid === 1 ? "" : "s"} said no cost`;
+    return `Asked ${log.length}, answered ${answered}, failed ${log.length - answered}. Spent ${spent}. Models: ${[...new Set(log.map((c) => c.answeredModel ?? c.requestedModel))].join(", ")}.`;
+  } catch {
+    return "How many calls it made, and what they cost, could not be read. AI Gateway, in your Vercel dashboard, shows what the key spent.";
+  }
+}
+
+/** Records the samples and hands them to `write`. However it ends, it says what was asked and spent, by `calls`, the log of this run. */
+export async function run(answer, calls, write) {
+  let why = null;
+  try {
+    write(await record(answer));
+  } catch (error) {
+    why = error instanceof Error ? error.message : "It failed, and nothing was written.";
+  }
+  const spent = await spentBy(calls);
+  return { ok: why === null, said: why === null ? spent : `${why}\n${spent}` };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const key = process.env.LINES_TRY_KEY || process.env.AI_GATEWAY_API_KEY;
   // The owner's own rules and lines, as production has them, and this machine's files in place of its database.
   for (const name of ["LINES_SPIKE", "LINES_DECISION_MODEL", "VERCEL_ENV", "DATABASE_URL", "LINES_TRY_SITES"]) delete process.env[name];
-  Object.assign(process.env, { LINES_TRY: "1", LINES_TRY_SALT: "made-up", LINES_TRY_KEY: key ?? "", LINES_STORE_DIR: mkdtempSync(join(tmpdir(), "lines-samples-")) });
+  Object.assign(process.env, { LINES_TRY: "1", LINES_TRY_SALT: "made-up", LINES_TRY_KEY: key ?? "", LINES_STORE_DIR: tempFolder("lines-samples-") });
   const { signedRules } = await import("../agent/lib/lane.ts");
   const { answerTry } = await import("../agent/lib/try.ts");
   const { theStore } = await import("../agent/lib/store.ts");
@@ -59,14 +85,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (cents > MOST_CENTS) stop(`That may pass ${MOST_CENTS} cents, so it waits for a yes.`);
   if (!process.argv.includes("--go")) stop("Nothing was called. Add --go to ask.");
   if (!key) stop("There is no Gateway key in this shell, so nothing was called.");
-  try {
-    const samples = await record(answerTry);
-    writeFileSync(FILE, `${JSON.stringify({ about: "Recorded once from the try route's own code, on made-up issues. A page shows these and calls nothing. scripts/try-samples.mjs writes it.", recordedAt: new Date().toISOString(), samples }, null, 2)}\n`);
-    const log = await (await theStore()).calls();
-    const spent = log.reduce((sum, call) => sum + (call.costUsd ?? 0), 0) * 100;
-    // Counts alone: it goes in the ledger of races.
-    console.log(`Asked ${log.length}, answered ${log.filter((c) => c.outcome === "answered").length}, failed ${log.filter((c) => c.outcome !== "answered").length}. Spent ${spent.toFixed(4)} cents${log.some((c) => c.costUsd === null) ? ", and not every call said its cost" : ""}. Models: ${[...new Set(log.map((c) => c.answeredModel ?? c.requestedModel))].join(", ")}.`);
-  } catch (error) {
-    stop(error instanceof Error ? error.message : "It failed, and nothing was written.");
-  }
+  const { ok, said } = await run(answerTry, async () => (await theStore()).calls(), (samples) =>
+    writeFileSync(FILE, `${JSON.stringify({ about: "Recorded once from the try route's own code, on made-up issues. A page shows these and calls nothing. scripts/try-samples.mjs writes it.", recordedAt: new Date().toISOString(), samples }, null, 2)}\n`),
+  );
+  if (!ok) stop(said);
+  console.log(said);
 }

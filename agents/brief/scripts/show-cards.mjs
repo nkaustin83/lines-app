@@ -3,12 +3,12 @@
 // or the file you name.
 //
 //   node agents/brief/scripts/show-cards.mjs [file]
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import "../test/agent-imports.ts";
+import { tempFolder } from "../test/temp.ts";
 import { standInGitHub } from "./harness.mjs";
 import { drawWords } from "./slack-words.mjs";
 
@@ -19,7 +19,7 @@ const OWNER = "slack:T0MADEUP:U0OWNER";
 const issues = [];
 const github = await standInGitHub(issues);
 Object.assign(process.env, {
-  LINES_SPIKE: "1", LINES_DECISION_MODEL: "mock", LINES_OWNER: OWNER, LINES_STORE_DIR: mkdtempSync(join(tmpdir(), "lines-cards-")), GITHUB_API_BASE_URL: github.url, LINES_REPO: "made-up/sandbox",
+  LINES_SPIKE: "1", LINES_DECISION_MODEL: "mock", LINES_OWNER: OWNER, LINES_STORE_DIR: tempFolder("lines-cards-"), GITHUB_API_BASE_URL: github.url, LINES_REPO: "made-up/sandbox",
 });
 const { briefBlocks } = await import("../agent/lib/brief.ts");
 const { itemsOf, morningBrief } = await import("../agent/lib/morning.ts");

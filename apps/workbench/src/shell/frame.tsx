@@ -1,11 +1,13 @@
 // The shell, as the base built it, with Lines' foot under the rail and Settings' own pages on the stage: the base's bench.frame, which is
 // handed every region. Nothing in the base is changed. Each region is the base's, but for the rail, which has the foot added, and, while a
 // page is open, the stage, the top bar's words and Back.
+import type { Ref } from "@wxbase/contracts";
 import { FindButton, type ModeSetting, type MountParts, railView, Shell, showSettings, Stopped, TopBar, usePhone, useRailView } from "@wxbase/shell";
 import { Button, Tag } from "@wxbase/ui";
 import { SettingsGroup } from "@wxbase/shell";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
+import { PEOPLE } from "../ruleset/asks.ts";
 import { type Here, RailFoot } from "./rail-foot.tsx";
 import { PAGE, type SettingsPage, type SettingsPages, WHERE } from "./settings-pages.ts";
 
@@ -79,7 +81,7 @@ function VisitorNeeds({ signIn, stage }: { signIn: () => void; stage: ReactNode 
   );
 }
 
-export function LinesFrame({ parts, here, pages, bodies, mode, onMode }: { parts: MountParts; here: Here; pages: SettingsPages | null; bodies: Bodies; mode: ModeSetting; onMode: (mode: ModeSetting) => void }) {
+export function LinesFrame({ parts, here, pages, bodies, opens, mode, onMode }: { parts: MountParts; /** Where a card's Open it goes, by the card's id: mount.tsx. */ opens?: ((card: string) => Ref | null) | undefined; here: Here; pages: SettingsPages | null; bodies: Bodies; mode: ModeSetting; onMode: (mode: ModeSetting) => void }) {
   const { regions } = parts;
   const at = useSyncExternalStore(pages?.listen ?? noPages, pages?.now ?? noPage);
   const phone = usePhone();
@@ -118,7 +120,17 @@ export function LinesFrame({ parts, here, pages, bodies, mode, onMode }: { parts
     const found = el.closest('[data-find-row="go"]');
     if (found && !found.id.endsWith("place:settings")) setTimeout(() => pages?.now() === shown && close());
   };
-  const pressed = (e: React.MouseEvent) => goesNowhere(e.target instanceof Element ? e.target : null);
+  // Open it on a card of what waits goes to where the yes is given, in place of a float: door 20. The base opens what a card is about, and
+  // the card stays about its own record, door 26, so the press is taken here. People opens over Needs you, so one Back is Needs you again.
+  const pressed = (e: React.MouseEvent) => {
+    const el = e.target instanceof Element ? e.target : null;
+    const card = el?.closest("[data-open-it]")?.closest<HTMLElement>("[data-card]")?.dataset["card"];
+    const to = card === undefined ? null : (opens?.(card) ?? null);
+    if (!to) return goesNowhere(el);
+    e.stopPropagation();
+    if (to.open === PEOPLE && pages) pages.open("people");
+    else parts.glance.onOpen(to);
+  };
   // In Find the box keeps the focus, and Enter takes the row that is lit.
   const keyed = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && e.target instanceof Element && e.target.closest("[data-find-box]")) goesNowhere(document.querySelector('[data-find-row][aria-selected="true"]'));
@@ -147,6 +159,10 @@ export function LinesFrame({ parts, here, pages, bodies, mode, onMode }: { parts
                   <Page at={shown} back={back} body={bodies[shown]} close={close} byAddress={first === shown} />
                 </Stopped>
               ),
+              // The page's one top heading, which the base draws for a screen reader since 0.6.11, is the page's own name, not the place's
+              // under it. A record under it would have the base draw none, since a record's title is its page's heading.
+              heading: PAGE[shown],
+              headed: false,
               chatAt: null,
               filter: null,
               steps: { canBack: true, canForward: false, onBack: close, onForward: () => {} },

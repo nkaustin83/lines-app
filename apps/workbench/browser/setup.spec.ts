@@ -2,9 +2,8 @@
 // the page by an email-only owner, step by step; a wrong code; a second owner refused; and a visitor, before and after. Light and dark.
 // GitHub, Slack and Resend are stand-ins: GitHub's pages are turned back in the browser, and nothing leaves this machine.
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 
 import { type Browser, expect, type Page, test } from "@playwright/test";
@@ -14,6 +13,7 @@ import { getMigrations } from "better-auth/db/migration";
 import { emailOTP } from "better-auth/plugins";
 
 import { build } from "./build.ts";
+import { dropFolder, tempFolder } from "../test/temp-folder.ts";
 import { looksAt } from "./looks-at.ts";
 import { clockOf } from "../src/setup/claim-time.ts";
 import { hostedRoutes, type Rules } from "../server/hosted.ts";
@@ -66,7 +66,7 @@ const send = (async (input: string | URL | Request) => {
 
 test.beforeAll(async () => {
   test.setTimeout(120_000);
-  dir = mkdtempSync(join(tmpdir(), "lines-setup-"));
+  dir = tempFolder("lines-setup-");
   build(`pnpm exec vite build --mode admin --outDir "${dir}" --emptyOutDir`);
   build(`pnpm exec vite build --mode setup --outDir "${dir}" --emptyOutDir=false`);
   globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
@@ -119,7 +119,7 @@ test.beforeAll(async () => {
 test.afterAll(() => {
   globalThis.fetch = realFetch;
   server?.close();
-  if (dir) rmSync(dir, { recursive: true, force: true });
+  if (dir) dropFolder(dir);
 });
 test.beforeEach(async () => {
   for (const t of ["lines_session", "lines_account", "lines_user", "lines_verification", "lines_rate_limit", "lines_codes", "lines_settings", "lines_app"]) await made.db.query(`delete from "${t}"`);

@@ -117,7 +117,11 @@ export function draftStep(n: number, rule: { id: string; form?: Form | undefined
   };
 }
 
-/** A yes given here, saved by a commit, or in a pull request whose address is its output. */
+const onTheWeb = (address: string | null): address is string => address !== null && /^https?:\/\//.test(address) && URL.canParse(address);
+/**
+ * A yes given here, saved by a commit, or in a pull request. Its output links to it on GitHub, in a new tab: Nate's order of Dec 17, "its
+ * output links the pull request", through the base's door 22. What it says is its event: that a pull request counts once merged.
+ */
 export function yesStep(n: number, rule: string, said: string, saved: { url: string | null; via: "commit" | "pr" }, at = new Date().toISOString()): Step {
   const id = `yes:${n}`;
   const pr = saved.via === "pr";
@@ -128,7 +132,7 @@ export function yesStep(n: number, rule: string, said: string, saved: { url: str
     at,
     outputs:
       pr || saved.url
-        ? [{ id: `${id}:${pr ? "pull" : "commit"}`, title: pr ? "The pull request" : "The commit", at, start: { kind: "empty", says: "Not on GitHub before." }, finish: saved.url ? { kind: "text", text: `${pr ? "The pull request" : "The commit"} on GitHub: ${saved.url}${pr ? "\nIt counts once that is merged, and not squashed." : ""}` } : { kind: "empty", says: "GitHub gave no address for it." } }]
+        ? [{ id: `${id}:${pr ? "pull" : "commit"}`, title: pr ? "The pull request" : "The commit", at, start: { kind: "empty", says: "Not on GitHub before." }, finish: onTheWeb(saved.url) ? { kind: "link", label: `${pr ? "The pull request" : "The commit"} on GitHub`, address: saved.url } : { kind: "empty", says: "GitHub gave no address for it." } }]
         : [],
   };
 }

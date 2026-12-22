@@ -64,8 +64,10 @@ export function draftRoutes(pool: () => PeoplePool, outside: Outside): Route[] {
     const { do: what, id } = b ?? {};
     if (what !== "take" || typeof id !== "string" || !UUID.test(id)) return no(400, "That is not a press Lines knows. Nothing changed.");
     try {
-      await query(`delete from "lines_drafts" where "id" = $1`, [id]);
-      return answer(200, { id });
+      // Whether this press is the one that took it: another tab may have, and then the page makes no second copy. And its words as they
+      // were let go: one sent again keeps its id, so they may be newer than the ones the page read.
+      const [gone] = await query(`delete from "lines_drafts" where "id" = $1 returning "rule", "labels"`, [id]);
+      return answer(200, { id, taken: gone !== undefined, ...(gone ? { rule: plain(gone["rule"]) ? asShown(gone["rule"]) : gone["rule"], labels: gone["labels"] } : {}) });
     } catch {
       return no(503, NO_DATABASE);
     }

@@ -2,8 +2,7 @@
 // PGlite, the real engine run inside Node: on this machine, with no account, no server, and no network. Planning's
 // word, Dec 10. Everything here is made up.
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
@@ -30,6 +29,7 @@ import {
   type Store,
   type Ticket,
 } from "../src/index.ts";
+import { tempDir } from "./temp.ts";
 
 /** A fresh store; the same one opened again, as another process would; and everything it holds, as text. */
 interface Opened {
@@ -38,7 +38,7 @@ interface Opened {
   readonly dump: () => Promise<string>;
 }
 
-const temp = () => mkdtempSync(join(tmpdir(), "lines-store-"));
+const temp = () => tempDir("lines-store-");
 const pg = await PGlite.create();
 after(() => pg.close());
 const TABLES = ["lines_tickets", "lines_calls", "lines_briefs", "lines_cases"];

@@ -203,3 +203,19 @@ test("a folder that cannot be read stops Convert the same way", async () => {
   assert.deepEqual(await door.convert(door.start(rule, labels)), { outcome: "refused", why: "Your Lines folder could not be read just now. Nothing changed. Press Convert again." });
   assert.equal(at.writes.length, before);
 });
+
+test("Rules says when the read under way is over, and whether the rules could be read", async () => {
+  const { host, at } = repoOf();
+  const read = host.place.read;
+  const slow: Host = { ...host, place: { ...host.place, read: () => new Promise((r) => setTimeout(r, 40)).then(read) } };
+  const door = rulesDoor({ built: await readRuleset({}, null, "nate"), me: NATE, owner: "nate", store: storeOf(), host: slow, drafter: "Nate, by hand" });
+  assert.deepEqual(door.now().items, [], "nothing read yet");
+  assert.equal(await door.settled!(), true);
+  assert.deepEqual(door.now().items.map((i) => i.rule.id), ["type"]);
+  at.fails = new Error("GitHub answered 502");
+  void door.refresh();
+  assert.equal(await door.settled!(), false);
+  at.fails = null;
+  void door.refresh();
+  assert.equal(await door.settled!(), true);
+});

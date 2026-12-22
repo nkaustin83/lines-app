@@ -1,16 +1,14 @@
 // The apply tool itself: a yes counts only from the owner. Nate's pick 18: "Only me. Anyone else's tap does nothing and says why."
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 
 import "./agent-imports.ts";
+import { tempFolder } from "./temp.ts";
 import { newDecisionId, newTicketId, TicketStore, type Ticket } from "@eve-lines/lane";
 
 const OWNER = "slack:T0LINES:U0NATE";
 const STRANGER = "slack:T0LINES:U0OTHER";
-const dir = mkdtempSync(join(tmpdir(), "lines-apply-"));
+const dir = tempFolder("lines-apply-");
 process.env.LINES_STORE_DIR = dir;
 process.env.LINES_SPIKE = "1";
 const tool = (await import("../agent/tools/apply.ts")).default as any;

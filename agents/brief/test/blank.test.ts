@@ -1,16 +1,16 @@
 // A setting that is there but blank, or spaces alone, is read as one left out: the orchestrator's order of Dec 19. The workbench's
 // settingOf says what blank is, and its own test holds settingsEnv to it. This holds what the Brief reads by itself.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import { GENERATED, giveYes } from "@eve-lines/rules";
 
 import "./agent-imports.ts";
+import { tempFolder } from "./temp.ts";
 import { withChange } from "../../../packages/rules/src/files.ts";
 import { accepted, AT, files, given, lineOf } from "../../../packages/rules/test/made-up.ts";
 delete process.env.LINES_SPIKE;
@@ -20,8 +20,7 @@ delete process.env.LINES_SPIKE;
 const size = accepted("size");
 const signed = await giveYes(files({ size }), { kind: "sign", rule: "size", line: await lineOf(size) }, given(AT, { typed: "size" }));
 assert.ok(signed.ok);
-const copy = mkdtempSync(join(tmpdir(), "lines-signed-"));
-after(() => rmSync(copy, { recursive: true, force: true }));
+const copy = tempFolder("lines-signed-");
 for (const [path, text] of Object.entries(withChange(files({ size }), signed.files))) {
   mkdirSync(dirname(join(copy, path)), { recursive: true });
   writeFileSync(join(copy, path), text);
@@ -63,7 +62,7 @@ test("where it runs, its time zone, and its database: a blank is as if it were n
     await assert.rejects(openKeep({ ...REAL, DATABASE_URL: blank }, () => assert.fail("no database is reached")), /DATABASE_URL is not set/, said);
     // Off production it keeps files, in .lines, and never in the folder it runs in.
     const here = process.cwd();
-    const dir = mkdtempSync(join(tmpdir(), "lines-blank-"));
+    const dir = tempFolder("lines-blank-");
     try {
       process.chdir(dir);
       const { store } = await openKeep({ LINES_STORE_DIR: blank });
@@ -71,7 +70,6 @@ test("where it runs, its time zone, and its database: a blank is as if it were n
       assert.deepEqual(readdirSync(dir), [".lines"], said);
     } finally {
       process.chdir(here);
-      rmSync(dir, { recursive: true, force: true });
     }
   }
   assert.equal(zone({ LINES_ZONE: "America/Chicago" }), "America/Chicago", "and a value is as it was set");

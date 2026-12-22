@@ -1,7 +1,7 @@
 // Rules, as one place: every rule in sections, with its state, a button for a new rule, and the form a rule is written in.
 // Lines' own part, by Nate's words, Dec 9: "IT IS OKAY FOR LINES TO HAVE LINES SPECIFIC COMPONENTS THAT ARE NOT IN WX BASE."
 // Why it is Lines' own: the base's Collection draws one flat list of a label and a value, with no sections, no filter, no
-// marks, and no button, and its draft frame covers every other place, door 15. It uses the base's parts where there is one:
+// marks, and no button, and its draft frame covered every other place until 0.7.5, door 15. It uses the base's parts where there is one:
 // Button, Tag, Notice, and Mention, which opens a rule's own float. The form is inside Rules, so it covers nothing else.
 //
 // It knows nothing of where rules are kept. A door is given to it: the workbench's, rules-door.ts, or the lab's, which
@@ -9,7 +9,7 @@
 import type { Rule } from "@eve-lines/shapes";
 import { Mention, type MountSurface, opensRef } from "@wxbase/shell";
 import { Button, cx, Notice, Tag } from "@wxbase/ui";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 
 import { RULE_SURFACE_CSS } from "../drafts/rule-surface-css.ts";
 import { RuleFields } from "../drafts/rule-surface.tsx";
@@ -24,6 +24,9 @@ import { NewRule } from "./new-rule.tsx";
 import type { LeftAt } from "./left.ts";
 import { Pick, PickOrAdd } from "./pick.tsx";
 import { NO_SUCH, ONLY_OWNER, STILL_DRAFT } from "./sign-at.ts";
+import { type Ask, type Asks, askStore, NOT_THERE, opensIn } from "./asks.ts";
+import type { TakenIn } from "./take-in.ts";
+import type { SettingsPages } from "../shell/settings-pages.ts";
 import type { OpenPull, Where as Folder } from "./place.ts";
 import { asType, type Form, oneSided, TYPE_WORDS, typeOf, TYPES } from "./types.ts";
 import { LabelPanel } from "./label-panel.tsx";
@@ -74,6 +77,8 @@ export type RulesetDoor = {
   where?: ((key: string, to: Where) => Promise<Converted>) | undefined;
   /** The draft a row opens: itself, or, for a rule in the folder no one has accepted, a draft of the same words. */
   edit(key: string): string;
+  /** A draft sent to the owner, taken in as the owner's own once the server lets it go: its new key, or why not, in words. */
+  takeIn?: ((key: string) => Promise<TakenIn>) | undefined;
   /** Opens the folder the rules are in, in the browser's own box. */
   openFolder(): Promise<void>;
   /** Rules to read, and nothing to write: a built page. */
@@ -110,12 +115,25 @@ const arrive = (el: HTMLElement | null) => {
   focus(el);
   reveal(el);
 };
-/** What a press did, and the rule whose row it was pressed on, where that row is still there to say it. */
-type Said = { words: string; on: string | null };
+/**
+ * What a press did, and the rule whose row it was pressed on, where that row is still there to say it. `no` is one that did nothing: a
+ * refusal, or an ask before anything is done.
+ */
+type Said = { words: string; on: string | null; no?: boolean };
+/** What Rules was asked to show, and which asking it is, so asking again for the same thing opens it again. */
+type Look = Ask & { readonly n: number };
 
-function SaidHere({ words }: { words: string }) {
+/** Green is for what was done, and for nothing else. A no is in the base's own warning, as it is on a row that is still there. */
+function SaidHere({ words, no = false }: { words: string; no?: boolean | undefined }) {
+  if (no) {
+    return (
+      <div role="status" data-said="no" ref={arrive} tabIndex={-1} className="max-w-[46rem] rounded-sm">
+        <Notice kind="warning">{linked(words)}</Notice>
+      </div>
+    );
+  }
   return (
-    <p role="status" data-said="" ref={arrive} tabIndex={-1} className="m-0 max-w-[46rem] rounded-sm border border-good px-3 py-2 text-sm wrap-anywhere">
+    <p role="status" data-said="done" ref={arrive} tabIndex={-1} className="m-0 max-w-[46rem] rounded-sm border border-good px-3 py-2 text-sm wrap-anywhere">
       {linked(words)}
     </p>
   );
@@ -190,16 +208,17 @@ function CopyPanel({ item, ruleset, door, onDone, onOpen }: { item: RulesetItem;
 /**
  * One press of Convert, on a row or under the form: what it says back when it did not convert, and whether it is at work. From the press
  * on it is a lap, convert-lap.ts, which says what the press did or why it stopped. `lapped` is whether there was one.
+ * `tell` says why a press did nothing: here, or by `onGone` where the draft has gone from here, so its words are not lost with its row.
  */
-function useConvert(door: RulesetDoor, item: RulesetItem, laps: LapKeeper | null, onDone: (words: string, lapped: boolean) => void) {
+function useConvert(door: RulesetDoor, item: RulesetItem, laps: LapKeeper | null, onDone: (words: string, lapped: boolean) => void, onGone: (words: string) => void) {
   const [told, setTold] = useState<string | null>(null);
+  const tell = (words: string) => (door.now().items.some((i) => i.key === item.key) ? setTold(words) : onGone(words));
   const [busy, setBusy] = useState(false);
   const run = async () => {
     setBusy(true);
     setTold(null);
     const lap = door.send ? undefined : laps?.begin(item.rule.id, item.key);
-    const got = await (door.send ? door.send(item.key) : door.convert(item.key, lap?.hear));
-    setBusy(false);
+    const got = await (door.send ? door.send(item.key) : door.convert(item.key, lap?.hear)).finally(() => setBusy(false));
     const lapped = lap?.began() ?? false;
     if (got.outcome === "done") {
       lap?.says(got.says);
@@ -208,9 +227,9 @@ function useConvert(door: RulesetDoor, item: RulesetItem, laps: LapKeeper | null
     // It asks before it replaces a rule, so the lap never left the first sector: the ask is what there is to read.
     if (got.outcome === "asks") lap?.drop();
     else if (lapped) return;
-    setTold(got.outcome === "asks" ? got.says : got.why);
+    tell(got.outcome === "asks" ? got.says : got.why);
   };
-  return { told, setTold, busy, convert: () => void run() };
+  return { told, setTold, tell, busy, convert: () => void run() };
 }
 
 const CHANGE_WORDS: Record<Change, { button: string; yes: string }> = {
@@ -297,14 +316,33 @@ function WherePanel({ item, brief, door, onDone, onSaid }: { item: RulesetItem; 
   );
 }
 
-type RowProps = { item: RulesetItem; ruleset: Ruleset; door: RulesetDoor; under: SectionBy[]; /** What the last press on this row did. */ said: string | null; /** The page was opened to sign this rule: its race opens at the sign box. */ toSign?: boolean; /** The rule a race goes for on this page. */ racing: string | null; onRacing: (rule: string | null) => void; onOpen: (key: string) => void; onSaid: (words: string) => void; laps: LapKeeper | null; /** The lap that shows on this row. */ run: Running | null; onConverted: (words: string, lapped: boolean) => void };
-function Row({ item, ruleset, door, under, said, toSign = false, racing: goes, onRacing, onOpen, onSaid, laps, run, onConverted }: RowProps) {
+/** A row's buttons, together: beside what the row says where they fit, and under it, from its left edge, where they do not. */
+function RowButtons({ children }: { children: ReactNode }) {
+  return (
+    <div data-row-buttons="" className="flex max-w-full flex-wrap items-center gap-2">
+      {children}
+    </div>
+  );
+}
+
+type RowProps = { item: RulesetItem; ruleset: Ruleset; door: RulesetDoor; under: SectionBy[]; /** What the last press on this row did. */ said: string | null; /** The page was opened to sign this rule: its race opens at the sign box. */ toSign?: boolean; /** A card asked for this row: it is brought into view, with a ring while it holds the focus. */ looked?: boolean; /** The rule a race goes for on this page. */ racing: string | null; onRacing: (rule: string | null) => void; onOpen: (key: string) => void; onSaid: (words: string) => void; /** Says it at the top of the list: this row has gone. */ onGone: (words: string) => void; laps: LapKeeper | null; /** The lap that shows on this row. */ run: Running | null; onConverted: (words: string, lapped: boolean) => void };
+function Row({ item, ruleset, door, under, said, toSign = false, looked = false, racing: goes, onRacing, onOpen, onSaid, onGone, laps, run, onConverted }: RowProps) {
   const [copying, setCopying] = useState(false);
   const [racing, setRacing] = useState(toSign && door.race !== undefined);
   const [labeling, setLabeling] = useState(false);
   const [moving, setMoving] = useState(false);
-  const { told, busy, convert } = useConvert(door, item, laps, onConverted);
+  const { told, setTold, tell, busy, convert } = useConvert(door, item, laps, onConverted, onGone);
   const changing = useChange(door, item.key, onSaid);
+  const [taking, setTaking] = useState(false);
+  /** Opens a draft to write. One sent by another opens once it is the owner's own, and not before. */
+  const write = async () => {
+    if (!item.sentBy || !door.takeIn) return onOpen(item.key);
+    setTold(null);
+    setTaking(true);
+    // Whatever comes of it, the row's buttons are there again.
+    const got = await door.takeIn(item.key).finally(() => setTaking(false));
+    return "key" in got ? onOpen(got.key) : tell(got.why);
+  };
   const { rule, labels } = item;
   const draft = item.state === "draft";
   const brief = ruleset.briefOf ?? null;
@@ -320,12 +358,17 @@ function Row({ item, ruleset, door, under, said, toSign = false, racing: goes, o
   const last = lap?.lap.secs[3];
   const record = item.key.startsWith("rule:") && item.state !== "gone" ? { app: "lines", type: "rule", id: item.key.slice("rule:".length), label: rule.id || item.key.slice("rule:".length) } : null;
   return (
-    <li ref={record ? opensRef(record) : undefined} data-rule-row={rule.id || item.key} data-record={record ? record.id : undefined} data-record-label={record ? record.label : undefined} className="relative grid gap-1 border-b border-border px-4 py-3 last:border-b-0">
+    <li
+      ref={record ? opensRef(record) : looked ? arrive : undefined}
+      {...(looked ? { tabIndex: -1, "data-looked": "" } : {})}
+      data-rule-row={rule.id || item.key}
+      className="relative grid gap-1 border-b border-border px-4 py-3 last:border-b-0"
+    >
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         {/* As wide as the name, so on a phone the tags go to the next line and the name never breaks inside a word. */}
         <span data-rule-name="" className="min-w-0 max-w-full flex-auto font-label wrap-anywhere">
           {draft && !door.readOnly ? (
-            <button type="button" className="wx-btn wx-opens p-0 text-left" onClick={() => onOpen(item.key)}>
+            <button type="button" disabled={taking || busy} className="wx-btn wx-opens p-0 text-left" onClick={() => void write()}>
               {rule.id || "A rule with no id yet"}
             </button>
           ) : item.state === "gone" ? (
@@ -354,7 +397,7 @@ function Row({ item, ruleset, door, under, said, toSign = false, racing: goes, o
           {l.says}
         </p>
       ))}
-      {toSign && !door.race ? <SaidHere words={ONLY_OWNER} /> : null}
+      {toSign && !door.race ? <SaidHere no words={ONLY_OWNER} /> : null}
       {item.live && (!last || last.at === "waits") ? (
         <p data-rule-live={item.live.at} role="status" className="m-0 text-sm text-text-2">
           {liveWords(item.live, rule.id, { signed: item.state === "signed", runs: !draft && !item.off, asked: where === "asked" })}
@@ -373,31 +416,37 @@ function Row({ item, ruleset, door, under, said, toSign = false, racing: goes, o
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <span className="min-w-0 flex-[1_1_12rem] text-xs text-text-2 wrap-anywhere">{says.join(" · ")}</span>
         {door.readOnly ? null : draft && changing.asking ? null : draft ? (
-          <>
+          <RowButtons>
             <ChangeButtons item={item} changing={changing} />
-            <Button onClick={() => onOpen(item.key)}>Keep writing</Button>
+            <Button disabled={taking || busy} onClick={() => void write()}>
+              Keep writing
+            </Button>
             {door.send ? (
               <Button tone="primary" disabled={busy} onClick={convert}>
                 Send to owner
               </Button>
             ) : item.needs ? null : (
-              <Button tone="primary" disabled={busy || item.pull !== undefined} onClick={convert}>
+              <Button tone="primary" disabled={busy || taking || item.pull !== undefined} onClick={convert}>
                 Convert
               </Button>
             )}
-          </>
+          </RowButtons>
         ) : copying || racing || labeling || moving || changing.asking ? null : (
-          <>
+          <RowButtons>
             {door.labels && item.state !== "gone" ? <Button onClick={() => setLabeling(true)}>Label cases</Button> : null}
             {door.race && item.state !== "gone" ? <Button onClick={() => setRacing(true)}>Race</Button> : null}
             {door.where && item.state !== "gone" ? <Button onClick={() => setMoving(true)}>Where it runs</Button> : null}
             {item.state === "gone" ? null : <Button onClick={() => setCopying(true)}>Copy to project</Button>}
             <ChangeButtons item={item} changing={changing} />
-          </>
+          </RowButtons>
         )}
       </div>
       {draft && !door.readOnly && !door.send && !item.needs ? <RaceGoes racing={goes} merges={ruleset.merges ?? false} /> : null}
-      {told ? <Notice kind="warning">{linked(told)}</Notice> : null}
+      {told ? (
+        <div ref={reveal} data-told="">
+          <Notice kind="warning">{linked(told)}</Notice>
+        </div>
+      ) : null}
       <ChangePanel changing={changing} />
       {racing && door.race ? (
         <RacePanel
@@ -477,7 +526,7 @@ function Filter({ ruleset, view, onView }: { ruleset: Ruleset; view: View; onVie
   );
 }
 
-function List({ ruleset, door, said, toSign, laps, runs, onOpen, onSaid }: { /** The rule this page was opened to sign, or null. */ toSign: string | null; ruleset: Ruleset; door: RulesetDoor; said: Said | null; laps: LapKeeper | null; runs: readonly Running[]; onOpen: (key: string) => void; onSaid: (said: Said | null) => void }) {
+function List({ ruleset, door, said, look, laps, runs, onOpen, onSaid }: { /** What this page, or a card, asked Rules to show, or null. */ look: Look | null; ruleset: Ruleset; door: RulesetDoor; said: Said | null; laps: LapKeeper | null; runs: readonly Running[]; onOpen: (key: string) => void; onSaid: (said: Said | null) => void }) {
   // The rule a race goes for here, so a Convert beside it can say what it would do.
   const [racing, setRacing] = useState<string | null>(null);
   const [leftView, setView] = useState<View>(() => readView(door.viewKey));
@@ -495,15 +544,22 @@ function List({ ruleset, door, said, toSign, laps, runs, onOpen, onSaid }: { /**
     localStorage.setItem(door.viewKey, JSON.stringify(v));
     setView(v);
   };
-  // Opened to sign a rule: it shows whatever the filter hides, or which section is shut. What was kept of both is not changed.
-  // Not before the rules are read: as the page was built, a rule may be a draft still, or not signed yet.
-  const wanted = toSign === null || ruleset.reading ? undefined : ruleset.items.find((i) => i.rule.id === toSign && i.state !== "draft" && i.state !== "gone");
+  // Asked for by an address or a card: it shows whatever the filter hides, or which section is shut. What was kept of both is not changed.
+  // A rule to sign, not before the rules are read: as the page was built, it may be a draft still, or not signed yet.
+  const toSign = look?.what === "race" ? look.rule : null;
+  const wanted = look?.what === "draft" ? ruleset.items.find((i) => i.key === `sent:${look.id}`) : toSign === null || ruleset.reading ? undefined : ruleset.items.find((i) => i.rule.id === toSign && i.state !== "draft" && i.state !== "gone");
+  // A draft that was here and has gone went by a press on its own row, which says so itself.
+  const [met, setMet] = useState<number | null>(null);
+  const asked = look?.n ?? null;
+  useEffect(() => {
+    if (wanted) setMet(asked);
+  }, [wanted, asked]);
   const asLeft = sectionsOf(ruleset.items, leftView, ruleset.lists);
   const hidden = wanted !== undefined && !asLeft.some((s) => s.groups.some((g) => g.items.includes(wanted)));
   const view = hidden ? defaultView() : leftView;
   const sections = hidden ? sectionsOf(ruleset.items, view, ruleset.lists) : asLeft;
   const isShut = (s: (typeof sections)[number]) => shut.includes(s.value) && !(wanted && s.items.includes(wanted));
-  const notThere = toSign === null || wanted || ruleset.reading ? null : ruleset.items.some((i) => i.rule.id === toSign && i.state === "draft") ? STILL_DRAFT(toSign) : NO_SUCH(toSign);
+  const notThere = look?.what === "draft" ? (wanted || ruleset.reading || met === asked ? null : NOT_THERE) : toSign === null || wanted || ruleset.reading ? null : ruleset.items.some((i) => i.rule.id === toSign && i.state === "draft") ? STILL_DRAFT(toSign) : NO_SUCH(toSign);
   const shown = sections.reduce((n, s) => n + s.items.length, 0);
   const narrowed = NARROWS.filter((n) => view.show[n] !== null);
   const under = view.then === "none" ? [view.by] : [view.by, view.then];
@@ -540,8 +596,8 @@ function List({ ruleset, door, said, toSign, laps, runs, onOpen, onSaid }: { /**
           {ruleset.folder.press && !ruleset.folder.bar ? <Button onClick={() => void door.openFolder()}>{ruleset.folder.press}</Button> : null}
         </div>
       ) : null}
-      {notThere && !said ? <SaidHere words={notThere} /> : null}
-      {said && !onRow ? <SaidHere words={said.words} /> : null}
+      {notThere && !said ? <SaidHere no words={notThere} /> : null}
+      {said && !onRow ? <SaidHere words={said.words} no={said.no} /> : null}
       {adrift.map((r) => (
         <ConvertLap key={r.id} run={r} named next={null} arrives={() => laps?.arrives(r.id) ?? false} />
       ))}
@@ -583,7 +639,7 @@ function List({ ruleset, door, said, toSign, laps, runs, onOpen, onSaid }: { /**
                     {g.words ? <h4 className="m-0 pt-1 text-sm font-label text-text-2">{g.words}</h4> : null}
                     <ul className="m-0 grid list-none rounded-lg border border-border bg-surface p-0">
                       {g.items.map((i) => (
-                        <Row key={i === wanted ? `${i.key}:to-sign` : i.key} toSign={i === wanted} item={i} ruleset={ruleset} door={door} under={under} said={onRow?.on === i.rule.id ? onRow.words : null} racing={racing} onRacing={setRacing} onOpen={onOpen} laps={laps} run={lapOn(i.key)} onConverted={(words, lapped) => onSaid(lapped ? null : { words, on: i.rule.id || null })} onSaid={(words) => {
+                        <Row key={i === wanted ? `${i.key}:asked:${asked}` : i.key} toSign={i === wanted && toSign !== null} looked={i === wanted && toSign === null} item={i} ruleset={ruleset} door={door} under={under} said={onRow?.on === i.rule.id ? onRow.words : null} racing={racing} onRacing={setRacing} onOpen={onOpen} onGone={(words) => onSaid({ words, on: null, no: true })} laps={laps} run={lapOn(i.key)} onConverted={(words, lapped) => onSaid(lapped ? null : { words, on: i.rule.id || null })} onSaid={(words) => {
                           // Another press on the rule says its own, so its lap is over.
                           laps?.drop(i.rule.id);
                           onSaid({ words, on: i.rule.id || null });
@@ -601,8 +657,8 @@ function List({ ruleset, door, said, toSign, laps, runs, onOpen, onSaid }: { /**
 }
 
 /** The form a rule is written in. Every change is kept as it is typed. */
-function Write({ item, ruleset, door, laps, run, onBack }: { item: RulesetItem; ruleset: Ruleset; door: RulesetDoor; laps: LapKeeper | null; /** The lap of a Convert pressed here. */ run: Running | null; onBack: (said: string | null, lapped?: boolean) => void }) {
-  const { told, setTold, busy, convert } = useConvert(door, item, laps, onBack);
+function Write({ item, ruleset, door, laps, run, onBack }: { item: RulesetItem; ruleset: Ruleset; door: RulesetDoor; laps: LapKeeper | null; /** The lap of a Convert pressed here. */ run: Running | null; onBack: (said: string | null, lapped?: boolean, no?: boolean) => void }) {
+  const { told, setTold, busy, convert } = useConvert(door, item, laps, onBack, (words) => onBack(words, false, true));
   const changing = useChange(door, item.key, onBack);
   const [tags, setTags] = useState(item.labels.tags.join(", "));
   const { rule, labels } = item;
@@ -727,13 +783,13 @@ function Insights({ item, brief, elsewhere }: { item: RulesetItem; brief: BriefA
  * it is there, a person moves it themself, or three seconds pass. It keeps no place until then, or it would lose the right one. Rules opts out of the browser's scroll anchoring: a font that came late moved the scroll by a pixel or two,
  * and kept, it drifted on every reload.
  */
-function useKeptScroll(root: HTMLElement | null, left: LeftAt, what: string) {
+function useKeptScroll(root: HTMLElement | null, left: LeftAt, what: string, /** What was asked for is brought into view itself, so the place it was left at is not. */ still = false) {
   useEffect(() => {
     const at = root?.getRootNode();
     if (!(at instanceof ShadowRoot)) return;
     const host = at.host;
     const want = left.read().scroll[what] ?? 0;
-    let there = false;
+    let there = still;
     const arrive = () => {
       there = true;
       grows.disconnect();
@@ -752,6 +808,7 @@ function useKeptScroll(root: HTMLElement | null, left: LeftAt, what: string) {
         if (!there) grows.observe(root!);
       });
     });
+    if (still) cancelAnimationFrame(frame);
     const BY_HAND = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
     for (const e of BY_HAND) host.addEventListener(e, arrive, { passive: true, once: true });
     const moved = () => {
@@ -765,13 +822,32 @@ function useKeptScroll(root: HTMLElement | null, left: LeftAt, what: string) {
       for (const e of BY_HAND) host.removeEventListener(e, arrive);
       host.removeEventListener("scroll", moved);
     };
-  }, [root, left, what]);
+  }, [root, left, what, still]);
 }
+
+/**
+ * What Rules brings into view stops under the slim bar, and not behind it: the Canvas that scrolls keeps as much room at its top as the bar
+ * is tall, which on a phone may be two lines. So the first words of what a press said, or of a row asked for, are never covered. The base's
+ * own part for this, keepClear, is not given out, and does not find a scroller across a Canvas' edge: door 29.
+ */
+const keepsClear = (bar: HTMLElement | null) => {
+  const at = bar?.getRootNode();
+  if (!bar || !(at instanceof ShadowRoot)) return;
+  const host = at.host as HTMLElement;
+  const grows = new ResizeObserver(() => {
+    host.style.scrollPaddingTop = `calc(${bar.offsetHeight}px + var(--wx-space-2))`;
+  });
+  grows.observe(bar);
+  return () => {
+    grows.disconnect();
+    host.style.scrollPaddingTop = "";
+  };
+};
 
 /** Where a change goes: one slim line, at the top of Rules whatever is under it. Nate's pick, Dec 11. */
 function Bar({ at, onPress }: { at: Folder; onPress: () => void }) {
   return (
-    <div data-rules-bar="" className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b border-border bg-bg-2 py-1 pr-1 pl-4">
+    <div ref={keepsClear} data-rules-bar="" className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b border-border bg-bg-2 py-1 pr-1 pl-4">
       {at.bar?.map((t) => (
         <span key={t.about} title={`${t.about}: ${t.words}`} className="flex min-w-0">
           <span className="sr-only">{t.about}: </span>
@@ -792,62 +868,54 @@ function Bar({ at, onPress }: { at: Folder; onPress: () => void }) {
 const notHeard = () => () => {};
 
 /**
- * Door 21, docs/handoff/door-missing.md: Rules is a Canvas, a shadow root, so a right click in it reaches the base's menu as the
- * Canvas's host, and the base's recordAt starts above every row. Until the base reads the event's path, as door 13 does for a field,
- * Lines marks the host as it is clicked, from inside the root: the row's record under the pointer, or Rules itself elsewhere. And the
- * menu's Open clicks what it found, the host, so a click on the host itself is passed to the row's name, the base's own Mention.
+ * Rules is a Canvas, a shadow root, and the base's menu reads a right click from the event's path since 0.6.8, door 21: a rule's row names
+ * its own record, and is found by itself. Anywhere else in Rules is Rules itself, so its host is marked once, as the base has an app do.
  */
 const RULES_RECORD = { app: "lines", type: "rules", id: "all", label: "Rules" };
-function useRecordsThroughCanvas(root: HTMLElement | null) {
-  useEffect(() => {
-    const shadow = root?.getRootNode();
-    if (!(shadow instanceof ShadowRoot)) return;
-    let opens: HTMLElement | null = null;
-    const mark = (e: Event) => {
-      const at = e.target instanceof Element ? e.target.closest<HTMLElement>("[data-record]") : null;
-      opens = at?.querySelector<HTMLElement>("[data-mention]") ?? null;
-      opensRef(at?.dataset["record"] ? { app: "lines", type: "rule", id: at.dataset["record"], label: at.dataset["recordLabel"] ?? at.dataset["record"] } : RULES_RECORD)(shadow.host);
-    };
-    // The menu's Open: a click on the host itself, not one that came up from inside it.
-    const open = (e: Event) => {
-      if (e.composedPath()[0] === shadow.host && opens?.isConnected) opens.click();
-    };
-    shadow.addEventListener("contextmenu", mark, true);
-    shadow.addEventListener("pointerdown", mark, true);
-    shadow.host.addEventListener("click", open);
-    return () => {
-      shadow.removeEventListener("contextmenu", mark, true);
-      shadow.removeEventListener("pointerdown", mark, true);
-      shadow.host.removeEventListener("click", open);
-    };
-  }, [root]);
-}
+const namesRules = (root: HTMLElement | null) => {
+  const at = root?.getRootNode();
+  if (at instanceof ShadowRoot) opensRef(RULES_RECORD)(at.host);
+};
 
 const noRuns: readonly Running[] = [];
-function Rules({ door, laps }: { door: RulesetDoor; laps: LapKeeper | null }) {
+function Rules({ door, laps, asks }: { door: RulesetDoor; laps: LapKeeper | null; asks: Asks }) {
   const ruleset = useSyncExternalStore(door.listen, door.now);
   const runs = useSyncExternalStore(laps?.listen ?? notHeard, laps?.now ?? (() => noRuns));
-  // Opened to sign a rule: the list shows, and a draft that was open is still there after.
-  const [toSign, setToSign] = useState<string | null>(null);
-  useEffect(() => setToSign(door.toSign?.() ?? null), [door]);
+  // Asked for something, by the page's address or a card: the list shows, and a draft that was open is still there after.
+  const [look, setLook] = useState<Look | null>(null);
   const [writing, setWritingNow] = useState<string | null>(() => door.left.read().writing);
   const [said, setSaid] = useState<Said | null>(null);
   // New rule, before a word is written: its type, then where it runs.
   const [starting, setStarting] = useState(false);
   const [root, setRoot] = useState<HTMLElement | null>(null);
-  const item = writing === null ? undefined : ruleset.items.find((i) => toSign === null && i.key === writing && i.state === "draft");
-  useKeptScroll(root, door.left, item ? item.key : "list");
-  useRecordsThroughCanvas(root);
+  useEffect(() => {
+    const show = (a: Ask) => {
+      setSaid(null);
+      setStarting(false);
+      setLook((l) => ({ ...a, n: (l?.n ?? 0) + 1 }));
+    };
+    const hear = () => {
+      const a = asks.take();
+      if (a) show(a);
+    };
+    const sign = door.toSign?.() ?? null;
+    if (sign !== null) show({ what: "race", rule: sign });
+    hear();
+    return asks.listen(hear);
+  }, [door, asks]);
+  const item = writing === null ? undefined : ruleset.items.find((i) => look === null && i.key === writing && i.state === "draft");
+  useKeptScroll(root, door.left, item ? item.key : "list", look !== null);
   const setWriting = (key: string | null) => {
     door.left.keep({ writing: key });
     setWritingNow(key);
   };
   const open = (key: string) => {
     setSaid(null);
-    setToSign(null);
+    setLook(null);
     if (key || !door.write) return setWriting(key ? door.edit(key) : door.start());
     setStarting(true);
   };
+  useEffect(() => namesRules(root), [root]);
   return (
     <div ref={setRoot} data-ruleset="" data-reading={ruleset.reading ? "" : undefined} className="[overflow-anchor:none] text-text">
       {ruleset.folder?.bar?.length || (ruleset.folder?.bar && ruleset.folder.press) ? <Bar at={ruleset.folder} onPress={() => void door.openFolder()} /> : null}
@@ -875,15 +943,15 @@ function Rules({ door, laps }: { door: RulesetDoor; laps: LapKeeper | null }) {
           door={door}
           laps={laps}
           run={runs.find((r) => rowOf(r, ruleset.items) === item.key) ?? null}
-          onBack={(words, lapped = false) => {
+          onBack={(words, lapped = false, no = false) => {
             // Back from a press in the form: the list opens at its top, where what it did is said. A lap then brings its row into view.
             if (words) door.left.keep({ scroll: { ...door.left.read().scroll, list: 0 } });
             setWriting(null);
-            setSaid(words && !lapped ? { words, on: null } : null);
+            setSaid(words && !lapped ? { words, on: null, no } : null);
           }}
         />
       ) : (
-        <List ruleset={{ ...ruleset, items: ruleset.items.filter((i) => i.state !== "draft" || !isBlank(i)) }} door={door} said={said} toSign={toSign} laps={laps} runs={runs} onOpen={open} onSaid={setSaid} />
+        <List ruleset={{ ...ruleset, items: ruleset.items.filter((i) => i.state !== "draft" || !isBlank(i)) }} door={door} said={said} look={look} laps={laps} runs={runs} onOpen={open} onSaid={setSaid} />
       )}
       </div>
     </div>
@@ -895,5 +963,9 @@ function Rules({ door, laps }: { door: RulesetDoor; laps: LapKeeper | null }) {
 const CSS = `${RULE_SURFACE_CSS}${RACE_CSS}${LAP_CSS}
 :host { color-scheme: inherit; }
 .rule-draft { padding: 0; max-width: none; font-family: var(--wx-font-ui); font-size: var(--wx-base); }
+[data-looked]:focus { outline: var(--wx-focus-width) solid var(--wx-focus-ink); outline-offset: calc(-1 * var(--wx-focus-width)); }
 `;
-export const rulesetSurface = (door: RulesetDoor): MountSurface => ({ what: "Rules", owner: "Lines", parts: true, css: CSS, body: <Rules door={door} laps={door.lap ? lapKeeper(door.lap, localStorage) : null} /> });
+export const rulesetSurface = (door: RulesetDoor, pages: SettingsPages | null = null): MountSurface => {
+  const asks = askStore();
+  return { what: "Rules", owner: "Lines", parts: true, css: CSS, open: opensIn(asks, pages), body: <Rules door={door} asks={asks} laps={door.lap ? lapKeeper(door.lap, localStorage) : null} /> };
+};

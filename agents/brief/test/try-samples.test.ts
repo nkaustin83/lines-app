@@ -1,16 +1,15 @@
 // The recorded answers a page shows in place of a live try. Once the file is here, it must be what the route would say.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import "./agent-imports.ts";
-Object.assign(process.env, { LINES_DECISION_MODEL: "mock", LINES_STORE_DIR: mkdtempSync(join(tmpdir(), "lines-samples-")) });
+import { tempFolder } from "./temp.ts";
+Object.assign(process.env, { LINES_DECISION_MODEL: "mock", LINES_STORE_DIR: tempFolder("lines-samples-") });
 // @ts-expect-error A script, with no types of its own.
-const { ISSUES, record } = await import("../scripts/try-samples.mjs");
+const { ISSUES, record, run } = await import("../scripts/try-samples.mjs");
 const { answerTry } = await import("../agent/lib/try.ts");
 
 const FILE = new URL("../try-samples.json", import.meta.url);
@@ -45,6 +44,31 @@ test("a try that is refused, or not answered in full, is recorded as nothing", a
   await assert.rejects(record(async () => new Response("", { status: 503 })), /503/);
   await assert.rejects(record(async () => Response.json({ rules: [{ rule: "type", pick: null, score: null, does: "asks" }] })), /not every rule/);
   await assert.rejects(record(async () => Response.json({ rules: [] })), /not every rule/);
+});
+
+test("however a run ends, it says what it asked and what that cost, and a call that said no cost is never taken as free", async () => {
+  type Call = { requestedModel: string; answeredModel: string | null; costUsd: number | null; outcome: string };
+  const PAID: Call = { requestedModel: "made-up/model-1", answeredModel: "made-up/model-1", costUsd: 0.00002, outcome: "answered" };
+  const FAILED: Call = { requestedModel: "made-up/model-2", answeredModel: null, costUsd: null, outcome: "error" };
+  const RULE = { rule: "type", pick: "bug", score: 0.9, does: "file" };
+  /** A run whose `failsAt`th issue is refused, with one paid call and one failed one made for it, and two paid for each before it. */
+  async function ends(failsAt: number, calls?: () => Call[]) {
+    const log: Call[] = [];
+    const wrote: unknown[] = [];
+    let n = 0;
+    const answer = async () => {
+      n += 1;
+      log.push(PAID, n === failsAt ? FAILED : PAID);
+      return n === failsAt ? new Response("", { status: 502 }) : Response.json({ rules: [RULE] });
+    };
+    return { ...(await run(answer, calls ?? (() => log), (samples: unknown) => wrote.push(samples))), wrote: wrote.length };
+  }
+  assert.deepEqual(await ends(0), { ok: true, said: "Asked 8, answered 8, failed 0. Spent 0.0160 cents. Models: made-up/model-1.", wrote: 1 });
+  const why = "buttons: the try route answered 502. Nothing was written.\n";
+  assert.deepEqual(await ends(3), { ok: false, said: `${why}Asked 6, answered 5, failed 1. Spent at least 0.0100 cents: 1 call said no cost. Models: made-up/model-1, made-up/model-2.`, wrote: 0 });
+  assert.deepEqual(await ends(3, () => []), { ok: false, said: `${why}Its log holds no call, so it knows of nothing spent.`, wrote: 0 });
+  const unread = "How many calls it made, and what they cost, could not be read. AI Gateway, in your Vercel dashboard, shows what the key spent.";
+  assert.deepEqual(await ends(3, () => { throw new Error("made up"); }), { ok: false, said: why + unread, wrote: 0 });
 });
 
 test("it says the cost first, and calls nothing without --go, or with no key", () => {

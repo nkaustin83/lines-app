@@ -47,7 +47,6 @@ const asItWas = readFileSync(ownerFile, "utf8");
 const putBack = () => {
   if (readFileSync(ownerFile, "utf8") !== asItWas) writeFileSync(ownerFile, asItWas);
 };
-process.on("exit", putBack);
 for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK"]) process.on(signal, () => process.exit(130));
 
 const RULES_REPO = "made-up/rules";
@@ -105,7 +104,10 @@ const putCopyBack = () => {
     } catch {}
   }
 };
-process.on("exit", putCopyBack);
+// Both come before anything else that runs when this ends, config/owner.json first. The harness takes its own folder away then, which can
+// take a while, and a window closed in the middle of that must not leave a copy's files in the checkout. Nothing above here writes one.
+process.prependListener("exit", putCopyBack);
+process.prependListener("exit", putBack);
 /**
  * The copy's next deploy, from its own repo: its rules, and the Brief's list the yeses wrote, in the checkout while it builds, since the
  * list imports each rule's own file. Every file is put back after.
@@ -498,6 +500,8 @@ for (const kind of KINDS) {
       await page.reload();
       await row(page, "stale").filter({ hasText: "Sent by" }).waitFor();
       await row(page, "stale").getByRole("button", { name: "Keep writing" }).click();
+      // It opens once the server has let the draft go. Until then the list shows, where other rows have a Convert of their own.
+      await page.locator("[data-write]").waitFor();
       await button(page, "Convert").click();
       await row(page, "stale").filter({ hasText: "Accepted" }).waitFor();
       const accepted = JSON.parse(repo()["rules/stale/rule.json"] ?? "{}").acceptedBy;

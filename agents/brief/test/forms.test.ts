@@ -1,14 +1,14 @@
 // Flags and Rates in the Brief, by Nate's order of Dec 18, Phase H: the cards, a sure no, each side by itself, and the label a
 // pick puts on. Made-up rules, the mock model, a stand-in GitHub, and a stand-in Slack in this process.
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, beforeEach, test } from "node:test";
 
 import "./agent-imports.ts";
+import { tempFolder } from "./temp.ts";
 
 const SANDBOX = "made-up/sandbox";
 const OWNER = "slack:T0LINES:U0NATE";
@@ -29,11 +29,8 @@ const github = createServer(async (req, res) => {
   res.end(JSON.stringify(at[2] ? (issue?.labels ?? []) : (issue ?? {})));
 });
 await new Promise<void>((done) => github.listen(0, "127.0.0.1", done));
-const dir = mkdtempSync(join(tmpdir(), "lines-forms-"));
-after(() => {
-  github.close();
-  rmSync(dir, { recursive: true, force: true });
-});
+const dir = tempFolder("lines-forms-");
+after(() => github.close());
 Object.assign(process.env, { LINES_REPO: SANDBOX, LINES_SPIKE: "1", LINES_DECISION_MODEL: "mock", LINES_OWNER: OWNER, LINES_STORE_DIR: dir, GITHUB_API_BASE_URL: `http://127.0.0.1:${(github.address() as AddressInfo).port}` });
 
 const { isSureNo, newDecisionId, newTicketId, optionList, TicketStore } = await import("@eve-lines/lane");

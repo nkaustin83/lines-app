@@ -1,5 +1,6 @@
 // The workbench's Rules, for its owner: the rules in their Lines folder, read live once they grant it, and the rules as the page
 // was built until then; the drafts kept on this device; and Convert, which writes to that folder. A visitor's is read-only-door.ts.
+import { NOT_THERE } from "./asks.ts";
 import type { Elsewhere } from "./elsewhere.ts";
 import type { Rule, Yes } from "@eve-lines/shapes";
 import type { Actor } from "@wxbase/contracts";
@@ -10,7 +11,7 @@ import type { FolderDoor } from "./browser-folder.ts";
 import { changer } from "./change.ts";
 import { converter, needsOf } from "./convert.ts";
 import type { Teller } from "./convert-lap.ts";
-import { formOf, keptDrafts, labelsOf } from "./drafts.ts";
+import { keptDrafts } from "./drafts.ts";
 import type { Dir } from "./folder.ts";
 import { leftIn } from "./left.ts";
 import { liveWatch, raceWaitsUntil } from "./live.ts";
@@ -24,12 +25,13 @@ import { type BriefAt, isBlank, type Labels, type Lists, noLabels, runAt, type R
 import { mayAccept } from "../seam/only-owner.ts";
 import { Refused } from "./place.ts";
 import type { Ruleset, RulesetDoor } from "./ruleset-view.tsx";
+import { SENT_AGAIN, takesIn, type TakenIn, wordsSent } from "./take-in.ts";
 import { typeOf } from "./types.ts";
 
 type Given = { built: Read; me: Actor & { id: string }; owner: string; /** Every form the owner is known by, when more than `owner`: C12 break 7. */ owners?: readonly string[]; store: Pick<Storage, "getItem" | "setItem">; drafter: string; /** A folder to pick, and where its rules are, or why it is not one. */ folder?: FolderDoor; placeOf?: (dir: Dir) => Promise<Place | string>; /** Or a place that is open already. */ host?: Host; /** Reopen shows on a rule's row. In the lab first: the workbench takes it once Nate has seen it there. */ reopens?: boolean; /** The owner's drafts sent by others. */ inbox?: Inbox; /** Where one who is not the owner sends a draft. */ outbox?: Outbox; /** Waits, between two looks for an update. */ wait?: (ms: number) => Promise<void> };
 /** What the floats read: every rule on the page, its labels, and whether it is committed. */
 export type RulesNow = { rules: ReadRule[]; items: readonly RulesetItem[]; live: boolean; /** What the Brief runs. */ brief: BriefAt; /** The rules are in a repo this Lines does not run. */ elsewhere?: boolean; /** The owner's yeses, oldest first, as last read. */ yeses: readonly Yes[] };
-export type RulesDoor = RulesetDoor & { rulesNow(): RulesNow; refresh(): Promise<void>; draftsElsewhere(): void };
+export type RulesDoor = RulesetDoor & { rulesNow(): RulesNow; refresh(): Promise<void>; /** Ends with the read under way, and says whether the rules could be read. */ settled?(): Promise<boolean>; draftsElsewhere(): void };
 
 // One he converted, whose folder is gone, is in no rule file: it shows only once the folder is open.
 const AS_BUILT = "These are your rules as this page was started, and one you converted may not be here.";
@@ -68,14 +70,14 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
     return { says: trouble ?? `${AS_BUILT} ${waiting ? "Open your Lines folder" : "Pick your Lines folder, the one with rules in it,"} to read them as they are now, and to convert.`, press: waiting ? "Open my Lines folder" : "Pick my Lines folder" };
   };
   const draftItems = (): RulesetItem[] => drafts.list().map((d) => ({ key: d.key, rule: d.rule, labels: d.labels, state: "draft", uncommitted: false, waiting: false, off: false, converted: false, noDelete: false, madeUp: false, needs: needsOf(d.rule, d.labels), advice: d.advice, sentAt: d.sentAt }));
-  // Sent by others, for the owner: each opens as a draft of the owner's own, and goes from the server as it does.
+  // Sent by others, for the owner: each opens as a draft of the owner's own, once the server has let it go.
   const sentItems = (): RulesetItem[] =>
     (inbox?.list() ?? []).map((s) => {
-      const rule = formOf(s.rule, `${s.by}, sent to the owner`);
-      const labels = labelsOf(s.labels);
+      const { rule, labels } = wordsSent(s.by, s.rule, s.labels);
       return { key: `sent:${s.id}`, rule, labels, state: "draft", uncommitted: false, waiting: false, off: false, converted: false, noDelete: false, madeUp: false, needs: needsOf(rule, labels), sentBy: s.by };
     });
   const sentOf = (k: string) => (k.startsWith("sent:") ? sentItems().find((i) => i.key === k) : undefined);
+  const takes = inbox ? takesIn({ inbox, drafts, store, key: key("taking"), drafter, start: (rule, labels) => door.start(rule, labels) }) : null;
   // What the running Lines does not have yet, asked again until it does.
   const live = liveWatch({ seen: { read: () => { try { return JSON.parse(store.getItem(key("seen-merged")) ?? "null"); } catch { return null; } }, keep: (s) => store.setItem(key("seen-merged"), JSON.stringify(s)) }, ask: () => (host?.behind ? host.behind() : Promise.resolve(null)), changed: () => changed(), ...(wait ? { wait } : {}) });
   const yesAt = (id: string): number | null => {
@@ -137,13 +139,10 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
     }
   };
   drafts.listen(changed);
-  inbox?.listen(changed);
-  void inbox?.refresh();
-  /** A sent draft, taken as the owner's own: a draft on this device, and gone from the server. */
-  const takeIn = (s: RulesetItem): string => {
-    const k = door.start(s.rule, s.labels);
-    void inbox?.take(s.key.slice("sent:".length));
-    return k;
+  /** A sent draft, taken as the owner's own: gone from the server, and then a draft on this device. */
+  const takeIn = async (k: string): Promise<TakenIn> => {
+    const s = sentOf(k);
+    return s && takes ? takes.take({ id: k.slice("sent:".length), by: s.sentBy ?? "", rule: s.rule, labels: s.labels }) : { why: NOT_THERE };
   };
 
   // Reads the folder as it is now. One read at a time, and each starts after the one before it ends, so what is read after
@@ -377,9 +376,8 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
           },
         }
       : {}),
+    ...(takes ? { takeIn } : {}),
     edit(k) {
-      const sent = sentOf(k);
-      if (sent) return takeIn(sent);
       const inFolder = inRules().find((i) => i.key === k);
       if (!inFolder) return k;
       // A rule no one has accepted yet, in rules/: the same words open as a draft here.
@@ -396,8 +394,13 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
     // Three where no deploy follows: a folder, the lab, and a commit in a repo that is not this Lines' own. A pull request is held at the fourth.
     lap: { sectors: host?.deploy ? 4 : 3, now: () => (host?.deploy && (!elsewhere || place?.waits?.()) ? 4 : 3), key: key(`convert-laps.${host ? "repo" : "folder"}`) },
     async convert(k, on) {
-      const sent = sentOf(k);
-      if (sent) return door.convert(takeIn(sent), on);
+      if (k.startsWith("sent:")) {
+        const got = await takeIn(k);
+        if (!("key" in got)) return { outcome: "refused", why: got.why };
+        // A yes is for the words a person saw. These are not, so they wait to be read.
+        if (got.changed) return { outcome: "refused", why: SENT_AGAIN(drafts.list().find((d) => d.key === got.key)?.rule.id ?? "") };
+        return door.convert(got.key, on);
+      }
       const d: { rule: Rule; labels: Labels } | undefined = drafts.list().find((x) => x.key === k) ?? inRules().find((x) => x.key === k);
       if (!d) return { outcome: "refused", why: "That draft is gone. Nothing changed." };
       if (!place && !(await openFolder())) return { outcome: "refused", why: trouble ?? "Convert writes to your Lines folder, and it is not open. Press Convert again to pick it, the one with rules in it. Nothing changed." };
@@ -413,7 +416,8 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
       if (sent && what === "delete") {
         const name = sent.rule.id || "This draft";
         if (!yes) return { outcome: "asks", says: `Delete ${name}, sent by ${sent.sentBy}? It goes from your Rules. Their own copy stays with them.` };
-        return (await inbox?.take(k.slice("sent:".length))) ? { outcome: "done", says: `${name} is gone from your Rules. ${sent.sentBy}'s own copy stays with them.` } : { outcome: "refused", why: "This Lines did not answer, so nothing changed. Try again." };
+        const why = takes ? await takes.remove(k.slice("sent:".length)) : NOT_THERE;
+        return why === null ? { outcome: "done", says: `${name} is gone from your Rules. ${sent.sentBy}'s own copy stays with them.` } : { outcome: "refused", why };
       }
       if (k.startsWith("rule:")) {
         if (!place && !(await openFolder().catch(() => false))) return { outcome: "refused", why: trouble ?? CLOSED };
@@ -436,6 +440,7 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
       return { live: place !== null, items, brief: read.briefOf ?? null, elsewhere: elsewhere !== null, yeses: read.yeses ?? [], rules: read.rules.map((r) => ("rule" in r ? { ...r, rule: items.find((i) => i.key === `rule:${r.folder}`)?.rule ?? r.rule } : r)) };
     },
     refresh: () => Promise.all([refresh(), inbox?.refresh()]).then(() => undefined),
+    settled: () => reading.then(() => unread === null),
     draftsElsewhere: () => drafts.refresh(),
     ...(outbox
       ? {
@@ -450,5 +455,11 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
         }
       : {}),
   };
+  // Last, since what was read may start a draft here: the words of a take whose page could not tell.
+  inbox?.listen((justRead) => {
+    if (justRead) takes?.settle();
+    changed();
+  });
+  void inbox?.refresh();
   return door;
 }

@@ -1,13 +1,12 @@
 // The morning's work, on a stand-in GitHub in this process: what it reads, asks, files, and leaves alone.
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { after, beforeEach, test } from "node:test";
 
 import "./agent-imports.ts";
+import { tempFolder } from "./temp.ts";
 import type { FlagLines, Line } from "@eve-lines/lane";
 
 const SANDBOX = "made-up/sandbox";
@@ -37,7 +36,7 @@ await new Promise<void>((r) => github.listen(0, "127.0.0.1", r));
 after(() => github.close());
 
 Object.assign(process.env, {
-  LINES_REPO: SANDBOX, LINES_ZONE: "America/Chicago", LINES_SPIKE: "1", LINES_DECISION_MODEL: "mock", LINES_OWNER: "slack:T0LINES:U0NATE", LINES_STORE_DIR: mkdtempSync(join(tmpdir(), "lines-morning-")),
+  LINES_REPO: SANDBOX, LINES_ZONE: "America/Chicago", LINES_SPIKE: "1", LINES_DECISION_MODEL: "mock", LINES_OWNER: "slack:T0LINES:U0NATE", LINES_STORE_DIR: tempFolder("lines-morning-"),
   GITHUB_API_BASE_URL: `http://127.0.0.1:${(github.address() as AddressInfo).port}`,
 });
 const { briefBlocks, issuesThatFit } = await import("../agent/lib/brief.ts");

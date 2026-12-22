@@ -4,10 +4,11 @@
 // that opens by itself, with nothing real in it and nothing asked of the web.
 //   node scripts/review.mjs <the folder to put them in> [variants or flow, for one]
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { dropFolder, tempFolder } from "../test/temp-folder.ts";
 
 const bench = fileURLToPath(new URL("..", import.meta.url));
 const [, , to, only] = process.argv;
@@ -19,7 +20,7 @@ mkdirSync(to, { recursive: true });
 const PAGES = { variants: "workbench-sign-in-variants.html", flow: "workbench-flow.html" };
 for (const [mode, name] of Object.entries(PAGES)) {
   if (only && mode !== only) continue;
-  const dir = mkdtempSync(join(tmpdir(), "lines-review-"));
+  const dir = tempFolder("lines-review-");
   const built = spawnSync(`pnpm exec vite build --mode ${mode} --outDir "${dir}" --emptyOutDir`, { cwd: bench, shell: true, encoding: "utf8" });
   if (built.status !== 0) {
     console.error(`${built.stdout}${built.stderr}`);
@@ -37,6 +38,6 @@ for (const [mode, name] of Object.entries(PAGES)) {
     process.exit(1);
   }
   writeFileSync(join(resolve(to), name), html);
-  rmSync(dir, { recursive: true, force: true });
+  dropFolder(dir);
   console.log(`${join(resolve(to), name)}, ${(html.length / 1e6).toFixed(1)} MB`);
 }

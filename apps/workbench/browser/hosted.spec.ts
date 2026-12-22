@@ -1,17 +1,17 @@
 // The hosted workbench, from a visitor's first look, to an account that waits, to an admin's commit: the built pages, this Lines' own routes, and a
 // browser. GitHub is made up, at both ends: its sign-in page, and the repo the rules are in.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { newRule } from "./new-rule.ts";
 
 import { build } from "./build.ts";
+import { dropFolder, tempFolder } from "../test/temp-folder.ts";
 import { looksAt } from "./looks-at.ts";
 import { inSettings, openMenu, signOut } from "./settings-at.ts";
 import { betterAuth } from "better-auth";
@@ -78,7 +78,7 @@ const env: Record<string, string> = {};
 
 test.beforeAll(async () => {
   test.setTimeout(120_000);
-  dir = mkdtempSync(join(tmpdir(), "lines-hosted-"));
+  dir = tempFolder("lines-hosted-");
   const run = (command: string) => {
     const r = spawnSync(command, { cwd: fileURLToPath(new URL("..", import.meta.url)), shell: true, encoding: "utf8" });
     expect(r.status, `${r.stdout}${r.stderr}`).toBe(0);
@@ -145,7 +145,7 @@ test.beforeAll(async () => {
 test.afterAll(() => {
   globalThis.fetch = realFetch;
   server?.close();
-  if (dir) rmSync(dir, { recursive: true, force: true });
+  if (dir) dropFolder(dir);
 });
 test.beforeEach(async () => {
   firstIssue = null;
@@ -342,6 +342,8 @@ test("off and on are commits, and another admin may look and change nothing", as
   await page.waitForTimeout(600);
   await button(page, "Turn it off").click();
   await expect(row(page, "type").getByText("Off", { exact: true })).toBeVisible();
+  // It was done, so its frame is the green one.
+  await expect(row(page, "type").locator('[data-said="done"]')).toHaveClass(/border-good/);
   expect(JSON.parse(file("rules/yeses.json")).yeses.at(-1)).toMatchObject({ kind: "off", rule: "type", by: owner });
   const writes = gitHub.messages().length;
   await signOut(page);
@@ -651,6 +653,24 @@ test("a rule's row is its record: Pin to the rail, Suggested, and a note on its 
   await menu.getByRole("menuitem", { name: "Pin to the rail", exact: true }).click();
   const pinned = page.getByRole("region", { name: "Pinned" });
   await expect(pinned).toContainText("type");
+  // Off any row it is Rules itself, before a row and after one: what was pressed last is never taken for it. Then a row's words, and its name.
+  const named = async (at: import("@playwright/test").Locator, of: string) => {
+    await at.click({ button: "right" });
+    await expect(page.getByRole("menu", { name: `The menu for ${of}` })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+  };
+  const count = page.locator("[data-rules-count]");
+  await named(count, "Rules");
+  await named(typeRow.locator("p").first(), "type");
+  await named(typeRow.locator("[data-mention]"), "type");
+  await named(count, "Rules");
+  // Open, off the name, opens the rule's own float, once.
+  await typeRow.locator("p").first().click({ button: "right" });
+  await page.getByRole("menu").getByRole("menuitem", { name: "Open", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await expect(page.getByRole("dialog")).toContainText("type");
+  await page.keyboard.press("Escape");
   await page.reload();
   await expect(page.getByRole("region", { name: "Pinned" })).toContainText("type");
   // Opened three times: Suggested names it.
@@ -735,6 +755,25 @@ test("pins, notes and Suggested follow the person to another device, are theirs 
   await expect(two.getByRole("region", { name: "Pinned" })).not.toContainText("type");
   await expect(row(two, "priority").getByRole("button", { name: /^Has a note/ })).toHaveCount(0);
   await two.context().close();
+});
+
+test("Forget what I kept here takes Done, Later and first out of this browser", async ({ browser }) => {
+  const page = await ownerWithOneWaiting(browser);
+  const card = page.locator('[data-card^="waiting-"]').first();
+  const marks = () => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("wx.lines.brief.")).length);
+  await page.goto(`${address}/admin.html?layout=brief`);
+  await card.getByRole("button", { name: "Done", exact: true }).click();
+  await expect.poll(marks).toBe(1);
+  await page.goto(`${address}/admin.html?layout=canvas&settings=integrations`);
+  await button(page, "Forget what I kept here").click();
+  const reloaded = page.waitForEvent("load");
+  await button(page, "Forget it all").click();
+  await reloaded;
+  expect(await marks()).toBe(0);
+  await page.goto(`${address}/admin.html?layout=brief`);
+  await expect(card).toBeVisible();
+  await expect(card).not.toHaveAttribute("data-receipt", "");
+  await page.context().close();
 });
 
 // Part 6: comments, in Nate's "now" order of Dec 17: each rule's channel, read by anyone signed in; a line that names a person in
@@ -1405,11 +1444,60 @@ test("Needs you shows what waits on the owner: a person waiting and a draft sent
     await expect(page.getByText("Nothing needs you right now.")).toHaveCount(0);
     await shot(page, `shell-0-needs-${scheme}-${width}`);
     if (width === 1280 && scheme === "light") {
-      await page.getByRole("button", { name: "Open it" }).first().click();
-      await expect(page.getByRole("dialog").first()).toContainText("Settings, People");
+      // A person waiting opens People, where the yes is: door 20. One Back is Needs you again.
+      await page.locator('[data-card^="waiting-"] [data-open-it]').first().click();
+      await expect(settingsPage(page)).toHaveAttribute("data-settings-page", "people");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await page.goBack();
+      await expect(page.getByText("mallory asks to join this Lines, and waits for your yes").first()).toBeVisible();
     }
     await page.context().close();
   }
+});
+
+/** A draft bo sent the owner, with an id as the server makes one: it takes no other. */
+const SENT = "0b7e1c52-94d3-4f0a-8c61-5d2f7a90e3b4";
+const sentDraft = () => made.db.query(`insert into "lines_drafts" ("id", "by", "key", "rule", "labels") values ($1, 'bo', 'k1', $2, '{}')`, [SENT, JSON.stringify({ id: "stale", question: "Is it stale?" })]);
+const sentCard = (page: Page) => page.locator(`[data-card="sent-${SENT}"]`);
+
+test("Open it on a draft sent to the owner shows its row in Rules, past a shut section, and takes nothing; its own presses do; light, dark and a phone", async ({ browser }) => {
+  test.setTimeout(90_000);
+  await sentDraft();
+  const held = async () => (await made.db.query(`select "id" from "lines_drafts"`)).rows.length;
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+  signsInAs(owner, 7);
+  await signIn(page);
+  await inRules(page);
+  // Every section shut, so the row is not on the page at all.
+  const heads = page.locator('[data-rules-section] h3 button[aria-expanded="true"]');
+  while (await heads.count()) await heads.first().click();
+  await expect(row(page, "stale")).toHaveCount(0);
+  const openIt = async () => {
+    await page.goto(`${address}/admin.html?layout=brief`);
+    await sentCard(page).locator("[data-open-it]").click();
+    await expect(row(page, "stale")).toBeInViewport({ timeout: 15_000 });
+    await expect(row(page, "stale")).toBeFocused();
+    await expect(row(page, "stale")).toContainText("Sent by bo");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  };
+  await openIt();
+  await whole(page, "20-draft-wide-light");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await whole(page, "20-draft-wide-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openIt();
+  await whole(page, "20-draft-phone-light");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  expect(await held()).toBe(1);
+  // Keep writing is the press that takes it in, and Rules says nothing of a draft that is gone.
+  await openIt();
+  await row(page, "stale").getByRole("button", { name: "Keep writing" }).click();
+  await expect(page.locator("[data-write]")).toBeVisible();
+  await expect.poll(held).toBe(0);
+  await button(page, "Back to Rules").first().click();
+  await expect(page.getByText("That draft is not among the ones sent to you now.")).toHaveCount(0);
+  await page.context().close();
 });
 
 // Part 2: At a glance. Each figure is read from what Lines keeps and opens what it counts; one with nothing says so in words.
@@ -1437,11 +1525,18 @@ test("Runs: the morning Brief, an eve draft, and a yes as a pull request each op
     await cards.filter({ hasText: title }).getByRole("button", { name: "Show it in the pane" }).click();
     await expect(pane.getByRole("region", { name: "Progress" })).toContainText(title);
   };
-  // The yes: its output is the pull request, with its address.
+  // The yes: its output links the pull request, in the pane and in its float, each in a new tab: door 22.
   await show("Your yes on stale, as a pull request.");
   await expect(pane.locator("[data-events]")).toContainText("Your press for stale is in a pull request");
+  await expect(pane.locator("[data-events]")).toContainText("It counts once that is merged, and not squashed.");
+  const linksPull = async (where: import("@playwright/test").Locator) => {
+    const link = where.getByRole("link", { name: "The pull request on GitHub, opens in a new tab" });
+    await expect(link).toHaveAttribute("href", `https://github.com/${owner}/lines/pull/1`);
+    await expect(link).toHaveAttribute("target", "_blank");
+  };
+  await linksPull(pane.getByRole("region", { name: "Outputs" }));
   await pane.getByRole("button", { name: "Open The pull request, its start and its finish" }).click();
-  await expect(page.locator("[data-output-float]")).toContainText(`The pull request on GitHub: https://github.com/${owner}/lines/pull/1`);
+  await linksPull(page.locator("[data-output-float]"));
   await page.keyboard.press("Escape");
   // eve's draft: the rule as eve wrote it, a draft until the owner converts it.
   await show("eve drafted has-steps.");
@@ -1743,6 +1838,14 @@ test("a page opened by its address has the focus and no ring around it, and one 
   await page.keyboard.press("Enter");
   await expect(page.locator('[data-settings-page="people"]')).toBeFocused();
   expect((await ring())[0]).toBe("solid");
+  // The one top heading is the page's own name, over Rules and over a record, and the place's once the page is closed.
+  await expect(page.locator("h1")).toHaveText(["People"]);
+  await page.goto(`${address}/admin.html?layout=record&of=lines/rule/type&settings=integrations`);
+  await expect(page.locator('[data-settings-page="integrations"]')).toBeVisible();
+  await expect(page.locator("h1")).toHaveText(["Integrations"]);
+  await page.goto(`${address}/admin.html?layout=canvas`);
+  await expect(page.locator("[data-ruleset]")).toBeVisible();
+  await expect(page.locator("h1")).toHaveText(["Rules"]);
   await page.context().close();
 });
 
@@ -1875,4 +1978,365 @@ test("one LINES_ADMINS names by the handle alone, with no number known, waits an
   } finally {
     env["LINES_ADMINS"] = was;
   }
+});
+
+test("a card marked Done stays done through a load that could not read it, and the Brief says what was not read; light, dark and a phone", async ({ browser }) => {
+  test.setTimeout(90_000);
+  const page = await ownerWithOneWaiting(browser);
+  const cards = page.locator('[data-card^="waiting-"]');
+  const notRead = page.getByText("Lines could not read the people who wait for your yes just now. Reload the page to look again.");
+  await page.goto(`${address}/admin.html?layout=brief`);
+  await expect(cards.first()).toBeVisible();
+  await expect(notRead).toHaveCount(0);
+  await cards.first().getByRole("button", { name: "Done", exact: true }).click();
+  await expect(cards.first()).toHaveAttribute("data-receipt", "");
+  // One load where People does not answer: no card, and the Brief says why. At a glance never says that nothing waits.
+  await page.route("**/eve/v1/lines/people", (r) => r.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ why: "Made up: no database." }) }));
+  await page.reload();
+  await expect(notRead).toBeVisible();
+  await expect(cards).toHaveCount(0);
+  await expect(page.locator('[data-region="glance"]')).toContainText("Not read");
+  await whole(page, "18-not-read-wide-light");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await whole(page, "18-not-read-wide-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(notRead).toBeVisible();
+  await whole(page, "18-not-read-phone-light");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // Read again: the card is there, and still done, with no word of a change.
+  await page.unroute("**/eve/v1/lines/people");
+  await page.reload();
+  await expect(cards.first()).toHaveAttribute("data-receipt", "");
+  await expect(page.getByText("Changed since you marked it done.")).toHaveCount(0);
+  await expect(notRead).toHaveCount(0);
+  await page.context().close();
+});
+
+// The four checks the orchestrator added on Dec 21, over the five changes of that night: here, and the race's card in types-race.spec.ts.
+const railGoes = (page: Page, name: string) => page.locator('[data-region="rail"]').getByRole("button", { name }).first().click();
+
+test("a rule half written is there again, as it was left, after Open it on a draft sent to the owner and the way back by the rail", async ({ browser }) => {
+  test.setTimeout(90_000);
+  await sentDraft();
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+  signsInAs(owner, 7);
+  await signIn(page);
+  await inRules(page);
+  await write(page, "half-written");
+  await page.locator('[data-rule-option="1"]').getByLabel("Sentence").fill("");
+  const form = page.locator("[data-write]");
+  // What every field of the form holds, and how far down it is.
+  const fields = () => form.locator("input, textarea, select").evaluateAll((all) => all.map((e) => ((e as HTMLInputElement).type === "checkbox" ? (e as HTMLInputElement).checked : (e as HTMLInputElement).value)));
+  const down = () => form.evaluate((e) => (e.getRootNode() as ShadowRoot).host.scrollTop);
+  await form.evaluate((e) => (e.getRootNode() as ShadowRoot).host.scrollTo(0, 180));
+  await expect.poll(down).toBe(180);
+  await page.waitForTimeout(300);
+  const left = await fields();
+  expect(left).toContain("half-written");
+  const asLeft = async () => {
+    await expect(form).toBeVisible();
+    expect(await fields()).toEqual(left);
+    await expect.poll(down).toBe(180);
+  };
+  for (const _ of ["first", "again"]) {
+    await railGoes(page, "Needs you");
+    await sentCard(page).locator("[data-open-it]").click();
+    await expect(row(page, "stale")).toBeInViewport({ timeout: 15_000 });
+    await expect(form).toHaveCount(0);
+    // It is in the list too, with its own way in.
+    await expect(row(page, "half-written").getByRole("button", { name: "Keep writing" })).toBeVisible();
+    await railGoes(page, "Needs you");
+    await expect(sentCard(page)).toBeVisible();
+    await railGoes(page, "Rules");
+    await asLeft();
+  }
+  // A reload after a card was followed opens it as well.
+  await railGoes(page, "Needs you");
+  await sentCard(page).locator("[data-open-it]").click();
+  await expect(row(page, "stale")).toBeInViewport({ timeout: 15_000 });
+  await page.reload();
+  await asLeft();
+  expect((await made.db.query(`select "id" from "lines_drafts"`)).rows.length).toBe(1);
+  await page.context().close();
+});
+
+test("Open it by the keyboard, with Enter: a person waiting opens People, and a draft sent shows its row", async ({ browser }) => {
+  test.setTimeout(90_000);
+  await sentDraft();
+  const page = await ownerWithOneWaiting(browser);
+  /** Tab from the card's own top until its Open it has the focus, as a person at the keyboard gets there. */
+  const enterOn = async (card: string) => {
+    await page.goto(`${address}/admin.html?layout=brief`);
+    const press = page.locator(`${card} [data-open-it]`).first();
+    await expect(press).toBeVisible();
+    for (let i = 0; i < 80 && !(await press.evaluate((e) => e === document.activeElement)); i++) await page.keyboard.press("Tab");
+    await expect(press).toBeFocused();
+    await page.keyboard.press("Enter");
+  };
+  await enterOn('[data-card^="waiting-"]');
+  await expect(settingsPage(page)).toHaveAttribute("data-settings-page", "people");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await enterOn(`[data-card="sent-${SENT}"]`);
+  await expect(row(page, "stale")).toBeInViewport({ timeout: 15_000 });
+  await expect(row(page, "stale")).toBeFocused();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect((await made.db.query(`select "id" from "lines_drafts"`)).rows.length).toBe(1);
+  await page.context().close();
+});
+
+test("two tabs: one tab's read fails while the other marks a card Done, and neither loses the other's mark, nor brings back one undone", async ({ browser }) => {
+  test.setTimeout(90_000);
+  await sentDraft();
+  const one = await ownerWithOneWaiting(browser);
+  const two = await one.context().newPage();
+  const person = (page: Page) => page.locator('[data-card^="waiting-"]').first();
+  const draft = sentCard;
+  const done = (card: import("@playwright/test").Locator) => card.getByRole("button", { name: "Done", exact: true }).click();
+  const kept = () => one.evaluate(() => Object.keys(JSON.parse(Object.entries(localStorage).find(([k]) => k.startsWith("wx.lines.brief."))?.[1] ?? "{}").done ?? {}).map((id) => id.split("-")[0]).sort());
+  await one.goto(`${address}/admin.html?layout=brief`);
+  await expect(person(one)).toBeVisible();
+  // The other tab's read of People is under way when the mark is made here, and then it fails.
+  let fail = () => {};
+  const until = new Promise<void>((r) => (fail = r));
+  await two.route("**/eve/v1/lines/people", async (r) => (await until, r.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ why: "Made up: no database." }) })));
+  await two.goto(`${address}/admin.html?layout=brief`);
+  await done(person(one));
+  await expect(person(one)).toHaveAttribute("data-receipt", "");
+  fail();
+  await expect(two.getByText("Lines could not read the people who wait for your yes just now.")).toBeVisible();
+  await expect(person(two)).toHaveCount(0);
+  await expect(draft(two)).toBeVisible();
+  expect(await kept()).toEqual(["waiting"]);
+  // Marked in the tab that could not read: here at once, and the first mark stays.
+  await done(draft(two));
+  await expect(draft(one)).toHaveAttribute("data-receipt", "");
+  await expect(person(one)).toHaveAttribute("data-receipt", "");
+  expect(await kept()).toEqual(["sent", "waiting"]);
+  // The failing tab again, and then this one: both marks are in both.
+  await two.reload();
+  await expect(draft(two)).toHaveAttribute("data-receipt", "");
+  expect(await kept()).toEqual(["sent", "waiting"]);
+  // Undone here, it is not brought back by a press in the tab that cannot see it.
+  await person(one).getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(person(one)).not.toHaveAttribute("data-receipt", "");
+  await draft(two).getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(draft(one)).not.toHaveAttribute("data-receipt", "");
+  expect(await kept()).toEqual([]);
+  await done(person(one));
+  await done(draft(two));
+  await two.unroute("**/eve/v1/lines/people");
+  for (const page of [two, one]) {
+    await page.reload();
+    await expect(person(page)).toHaveAttribute("data-receipt", "");
+    await expect(draft(page)).toHaveAttribute("data-receipt", "");
+    await expect(page.getByText("Changed since you marked it done.")).toHaveCount(0);
+  }
+  await one.context().close();
+});
+
+test("Rules that takes over 5 seconds to read holds no card back: the cards come, the Brief says the lines were not read, and a reload clears it", async ({ browser }) => {
+  test.setTimeout(90_000);
+  await sentDraft();
+  const page = await ownerWithOneWaiting(browser);
+  const notRead = page.getByText("Lines could not read the lines your races propose just now. Reload the page to look again.");
+  let answer = () => {};
+  const until = new Promise<void>((r) => (answer = r));
+  await page.route("**/eve/v1/lines/rules", async (r) => (await until, r.continue()));
+  await page.goto(`${address}/admin.html?layout=brief`);
+  const from = Date.now();
+  await expect(page.locator('[data-card^="waiting-"]').first()).toBeVisible({ timeout: 15_000 });
+  // Rules has not answered still. The cards waited for it, and no longer than they should.
+  expect(Date.now() - from).toBeLessThan(8000);
+  await expect(sentCard(page)).toBeVisible();
+  await expect(notRead).toBeVisible();
+  await expect(page.locator('[data-region="glance"]')).toContainText("At least 2");
+  // Nor is a count of rules said from when the page was built.
+  await expect(page.locator('[data-region="glance"]')).toContainText("Not read rules signed");
+  await whole(page, "18-slow-rules-wide-light");
+  // Rules answers at last. What the Brief says stays until the page is loaded again, as it says itself.
+  const answered = page.waitForResponse("**/eve/v1/lines/rules");
+  answer();
+  await (await answered).finished();
+  await expect(notRead).toBeVisible();
+  await page.unroute("**/eve/v1/lines/rules");
+  await page.reload();
+  await expect(sentCard(page)).toBeVisible();
+  await expect(notRead).toHaveCount(0);
+  await expect(page.locator('[data-region="glance"]')).not.toContainText("At least");
+  await expect(page.locator('[data-region="glance"]')).toContainText("0 rules signed");
+  await page.context().close();
+});
+
+test("a draft sent to the owner that the server does not let go: Keep writing and Convert open and convert nothing, and the row says so; one whose answer is lost opens, once", async ({ browser }) => {
+  test.setTimeout(90_000);
+  // Ready to convert, so both presses show.
+  const ready = { id: "stale", question: "Is it stale?", options: [{ id: "stale", sentence: "Nothing new in a year." }, { id: "not-stale", sentence: "Something new." }] };
+  await made.db.query(`insert into "lines_drafts" ("id", "by", "key", "rule", "labels") values ($1, 'bo', 'k1', $2, $3)`, [SENT, JSON.stringify(ready), JSON.stringify({ project: "eve", workflow: "new-issues", type: "mark", tags: [] })]);
+  const held = async () => (await made.db.query(`select "id" from "lines_drafts"`)).rows.length;
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+  signsInAs(owner, 7);
+  await signIn(page);
+  await inRules(page);
+  const own = row(page, "stale");
+  await expect(own).toContainText("Sent by bo");
+  let meets: "refuses" | "loses" | null = "refuses";
+  await page.route("**/eve/v1/lines/drafts", async (r) => {
+    if (r.request().method() !== "POST" || meets === null) return r.continue();
+    if (meets === "refuses") return r.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ why: "Made up: no database." }) });
+    // The server does it, and its answer never comes.
+    await r.fetch();
+    await r.abort();
+  });
+  const NO_ANSWER = "This Lines did not answer, so nothing changed. Try again.";
+  for (const press of ["Keep writing", "Convert"]) {
+    const asked = page.waitForResponse((r) => r.url().endsWith("/eve/v1/lines/drafts") && r.request().method() === "POST");
+    await own.getByRole("button", { name: press, exact: true }).click();
+    await asked;
+    await expect(own).toContainText(NO_ANSWER);
+    await expect(page.locator("[data-write]")).toHaveCount(0);
+    await expect(own).toHaveCount(1);
+    await expect(own).toContainText("Sent by bo");
+    expect(await held()).toBe(1);
+    // A look at Rules again takes the words away, so the next press is seen to say them itself.
+    await inRules(page);
+    await expect(own).toContainText("Sent by bo");
+    await expect(own).not.toContainText(NO_ANSWER);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await own.getByRole("button", { name: "Keep writing" }).click();
+  // On a phone the words come under the row's buttons, and are brought into view, as Delete's are.
+  await expect(own.getByText(NO_ANSWER)).toBeInViewport({ ratio: 1 });
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await whole(page, `27-refused-take-phone-${colorScheme}`);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // Its answer is lost, and it is gone on reading again: it opens from the words the page holds, and is there once.
+  meets = "loses";
+  await own.getByRole("button", { name: "Keep writing" }).click();
+  await expect(page.locator("[data-write]")).toBeVisible();
+  await expect(page.locator("[data-rule-question]")).toHaveValue("Is it stale?");
+  expect(await held()).toBe(0);
+  await button(page, "Back to Rules").first().click();
+  await expect(own).toHaveCount(1);
+  await expect(own).not.toContainText("Sent by bo");
+  await page.reload();
+  await expect(own).toHaveCount(1);
+  await page.context().close();
+});
+
+test("the buttons of a rule's row, a draft's or an accepted one's, and of a person's in People, stay together: beside its words on a wide screen, and under them, from their left edge, on a phone; light and dark", async ({ browser }) => {
+  test.setTimeout(90_000);
+  const ready = { id: "stale", question: "Is it stale?", options: [{ id: "stale", sentence: "Nothing new in a year." }, { id: "not-stale", sentence: "Something new." }] };
+  await made.db.query(`insert into "lines_drafts" ("id", "by", "key", "rule", "labels") values ($1, 'bo', 'k1', $2, $3)`, [SENT, JSON.stringify(ready), JSON.stringify({ project: "eve", workflow: "new-issues", type: "mark", tags: [] })]);
+  const page = await ownerWithOneWaiting(browser);
+  /** Where each button of a row is, and where the words they stand beside, or under, are. */
+  const placed = async (at: Locator) => {
+    const buttons = at.locator("[data-row-buttons] button");
+    const boxes = await buttons.evaluateAll((all) => all.map((b) => { const r = b.getBoundingClientRect(); return { top: Math.round(r.top), left: r.left, right: r.right }; }));
+    const words = await at.locator("[data-row-buttons]").evaluate((g) => { const r = g.previousElementSibling!.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right }; });
+    return { names: await buttons.allInnerTexts(), boxes, words };
+  };
+  const people = page.locator("[data-people]");
+  for (const [size, viewport] of [["wide", { width: 1280, height: 800 }], ["phone", { width: 390, height: 844 }]] as const) {
+    await page.setViewportSize(viewport);
+    for (const [what, names] of [["draft", ["Delete", "Keep writing", "Convert"]], ["rule", ["Label cases", "Race", "Where it runs", "Copy to project", "Turn off", "Undo"]], ["person", ["Admin", "Member", "No"]]] as const) {
+      await page.goto(`${address}/admin.html?layout=canvas${what === "person" ? "&settings=people" : ""}`);
+      const at = what === "person" ? people.locator('[data-person="mallory"]') : row(page, what === "draft" ? "stale" : "area");
+      await expect(at.locator("[data-row-buttons] button")).toHaveCount(names.length);
+      const { names: seen, boxes, words } = await placed(at);
+      expect(seen).toEqual(names);
+      // One line, whatever the size, but for the six of an accepted rule on a phone, which take more than one.
+      const lines = [...new Set(boxes.map((b) => b.top))].map((top) => boxes.filter((b) => b.top === top));
+      if (what === "rule" && size === "phone") expect(lines.length).toBeGreaterThan(1);
+      else expect(lines.length).toBe(1);
+      if (size === "phone") {
+        expect(boxes[0]!.top).toBeGreaterThanOrEqual(Math.floor(words.bottom));
+        for (const line of lines) {
+          expect(Math.abs(line[0]!.left - words.left)).toBeLessThanOrEqual(1);
+          expect(line.at(-1)!.right).toBeLessThanOrEqual(390);
+        }
+      } else expect(boxes[0]!.left).toBeGreaterThanOrEqual(words.right);
+      await at.scrollIntoViewIfNeeded();
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme });
+        await whole(page, `28-${what}-buttons-${size}-${colorScheme}`);
+      }
+    }
+  }
+  await page.context().close();
+});
+
+/** What a press did not do, said at the top of Rules, is in a warning's frame, and seen whole, under the slim bar and not behind it, where the press left it. With a picture, light and dark. */
+const seenWhole = async (page: Page, said: Locator, name: string) => {
+  await expect(said).toBeFocused();
+  await expect(said).toHaveAttribute("data-said", "no");
+  await expect(said.locator('[data-wx-never-folded="warning"]')).toHaveCount(1);
+  const under = async () => (await said.boundingBox())!.y - (await bar(page).boundingBox().then((b) => b!.y + b!.height));
+  await expect.poll(under).toBeGreaterThanOrEqual(0);
+  const box = (await said.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+  expect(await said.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await whole(page, `${name}-${colorScheme}`);
+  }
+};
+
+test("a draft sent again with other words since the page read it: Convert converts nothing, says so at the top, and leaves the newer words to read; the next press converts those", async ({ browser }) => {
+  test.setTimeout(90_000);
+  const words = (question: string) => JSON.stringify({ id: "stale", question, options: [{ id: "stale", sentence: "Nothing new in a year." }, { id: "not-stale", sentence: "Something new." }] });
+  await made.db.query(`insert into "lines_drafts" ("id", "by", "key", "rule", "labels") values ($1, 'bo', 'k1', $2, $3)`, [SENT, words("Is it stale?"), JSON.stringify({ project: "eve", workflow: "new-issues", type: "mark", tags: [] })]);
+  const page = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+  signsInAs(owner, 7);
+  await signIn(page);
+  await inRules(page);
+  const commits = () => gitHub.messages().length;
+  const before = commits();
+  await expect(row(page, "stale")).toContainText("Is it stale?");
+  // Bo sends it again: the same draft, with other words, in place.
+  await made.db.query(`update "lines_drafts" set "rule" = $2 where "id" = $1`, [SENT, words("Has it had nothing new in a year?")]);
+  await row(page, "stale").getByRole("button", { name: "Convert", exact: true }).click();
+  const said = page.locator("[data-said]");
+  await expect(said).toHaveText("stale was sent again with other words since this page read it, so it was not converted. It is a draft of your own now. Read it, and press Convert again.");
+  await expect(row(page, "stale")).toHaveCount(1);
+  await expect(row(page, "stale")).toContainText("Has it had nothing new in a year?");
+  await expect(row(page, "stale")).not.toContainText("Sent by bo");
+  expect([commits(), file("rules/stale/rule.json")]).toEqual([before, "null"]);
+  await seenWhole(page, said, "30-sent-again-phone");
+  await row(page, "stale").getByRole("button", { name: "Convert", exact: true }).click();
+  await expect(row(page, "stale")).toContainText("Accepted");
+  expect(JSON.parse(file("rules/stale/rule.json")).question).toBe("Has it had nothing new in a year?");
+  await page.context().close();
+});
+
+test("Convert on a draft sent to the owner that would replace a rule asks where it can be read, though the row it was pressed on has gone, and replaces nothing before a yes", async ({ browser }) => {
+  test.setTimeout(90_000);
+  // An id Rules holds already, accepted.
+  const over = { id: "area", question: "Pick the part of the app this is about.", options: [{ id: "front", sentence: "What a person sees." }, { id: "back", sentence: "What runs on the server." }] };
+  await made.db.query(`insert into "lines_drafts" ("id", "by", "key", "rule", "labels") values ($1, 'bo', 'k1', $2, $3)`, [SENT, JSON.stringify(over), JSON.stringify({ project: "eve", workflow: "new-issues", type: "mark", tags: [] })]);
+  const page = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+  signsInAs(owner, 7);
+  await signIn(page);
+  await inRules(page);
+  const now = () => [file("rules/area/rule.json"), gitHub.messages().length];
+  const before = now();
+  const drafts = row(page, "area").filter({ has: page.getByText("Draft", { exact: true }) });
+  await expect(drafts).toContainText("Sent by bo");
+  await drafts.getByRole("button", { name: "Convert", exact: true }).click();
+  // It is the owner's own draft now, so the row that was pressed is not there to say it: the top of Rules does.
+  const ask = page.locator("[data-said]");
+  await expect(ask).toContainText("Rules already holds area, and Convert would replace its words. Press Convert again to replace it");
+  await expect(ask).toBeInViewport();
+  await expect(drafts).toHaveCount(1);
+  await expect(drafts).not.toContainText("Sent by bo");
+  expect(now()).toEqual(before);
+  await seenWhole(page, ask, "29-sent-convert-asks-phone");
+  // A press within half a second of the ask is no yes, so this one comes later.
+  await page.waitForTimeout(700);
+  await drafts.getByRole("button", { name: "Convert", exact: true }).click();
+  await expect(drafts).toHaveCount(0);
+  await expect.poll(() => JSON.parse(file("rules/area/rule.json")).question).toBe(over.question);
+  await page.context().close();
 });

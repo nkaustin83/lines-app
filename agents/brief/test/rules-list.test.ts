@@ -1,10 +1,9 @@
 // The Brief's build makes its own list of rules right before anything else: scripts/rules-list.mjs, over the engine's listForBuild.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { briefRulesSource, GENERATED, giveYes, type Files } from "@eve-lines/rules";
@@ -12,16 +11,14 @@ import { briefRulesSource, GENERATED, giveYes, type Files } from "@eve-lines/rul
 import { withChange } from "../../../packages/rules/src/files.ts";
 import { NOT_PROVED } from "../../../packages/rules/src/yes.ts";
 import { accepted, files, given, json, labelsOf, ruleOf } from "../../../packages/rules/test/made-up.ts";
+import { tempFolder } from "./temp.ts";
 
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
-const temps: string[] = [];
-after(() => temps.forEach((t) => rmSync(t, { recursive: true, force: true })));
 const sorted = (text: string) => text.replaceAll("\r\n", "\n");
 
 /** A made-up copy on disk, with this lane's script in it and the packages it calls, and what the script does there. */
 function copyOf(at: Files) {
-  const dir = mkdtempSync(join(tmpdir(), "lines-list-"));
-  temps.push(dir);
+  const dir = tempFolder("lines-list-");
   const put = (path: string, text: string) => (mkdirSync(dirname(join(dir, path)), { recursive: true }), writeFileSync(join(dir, path), text));
   for (const [path, text] of Object.entries(at)) put(path, text);
   put("agents/brief/package.json", '{ "type": "module" }\n');

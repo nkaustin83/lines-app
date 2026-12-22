@@ -1,14 +1,14 @@
 // The page scripts/show-cards.mjs draws: Slack's marks are drawn, never shown as typed.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 // @ts-expect-error a plain script, with no types of its own
 import { drawWords } from "../scripts/slack-words.mjs";
+import { tempFolder } from "./temp.ts";
 
 test("bold and italics are drawn as Slack draws them, one inside the other too", () => {
   assert.equal(drawWords("Put *bug* on #7.\n_*bug*: Something is broken._"), "Put <b>bug</b> on #7.<br><i><b>bug</b>: Something is broken.</i>");
@@ -23,16 +23,12 @@ test("a mark inside a word, on its own, or never closed stays as it is written",
 });
 
 test("the whole page of cards shows no mark as typed, and its italics hold bold", () => {
-  const dir = mkdtempSync(join(tmpdir(), "lines-cards-page-"));
-  try {
-    const page = join(dir, "cards.html");
-    execFileSync(process.execPath, ["--no-deprecation", fileURLToPath(new URL("../scripts/show-cards.mjs", import.meta.url)), page], { stdio: "pipe" });
-    const html = readFileSync(page, "utf8");
-    const words = html.slice(html.indexOf("<main>")).replace(/<[^>]*>/g, "\n");
-    assert.deepEqual(words.split("\n").filter((line) => /[*_]/.test(line)), []);
-    assert.match(html, /<i><b>bug<\/b>: /);
-    assert.match(html, /<i>A button puts that label on the issue on GitHub, as you\. Undo takes it off\.<\/i>/);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  const dir = tempFolder("lines-cards-page-");
+  const page = join(dir, "cards.html");
+  execFileSync(process.execPath, ["--no-deprecation", fileURLToPath(new URL("../scripts/show-cards.mjs", import.meta.url)), page], { stdio: "pipe" });
+  const html = readFileSync(page, "utf8");
+  const words = html.slice(html.indexOf("<main>")).replace(/<[^>]*>/g, "\n");
+  assert.deepEqual(words.split("\n").filter((line) => /[*_]/.test(line)), []);
+  assert.match(html, /<i><b>bug<\/b>: /);
+  assert.match(html, /<i>A button puts that label on the issue on GitHub, as you\. Undo takes it off\.<\/i>/);
 });

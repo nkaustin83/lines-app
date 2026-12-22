@@ -275,11 +275,23 @@ Lines adds what `auto()` does not have: answers you wrote, a score, lines you se
 
 ## Mount a rule in your own EVE agent
 
-A rule's folder, such as [`rules/type`](rules/type), has a `SKILL.md` you can hand to a coding agent, and a ready-made mount. The mount takes a Sort alone today. It refuses a Flag or a Rate, and says why. Your coding agent can still ask those, as in step 7. By hand, it is three steps:
+A rule's folder, such as [`rules/type`](rules/type), has a `SKILL.md` you can hand to a coding agent, and a ready-made mount. The Sorts that came with Lines have both. For a Sort of your own, accept it, as in step 3, then run this. It writes both beside its `rule.json`:
+
+```sh
+node agents/brief/scripts/export-rules.mjs
+```
+
+The mount takes a Sort alone today. It refuses a Flag or a Rate, and says why. Your coding agent can still ask those, as in step 7.
+
+By hand, for a rule named `size`, it is five steps in your agent's own folder:
 
 1. Install the extension: `pnpm add @eve-lines/eve`.
-2. Copy the rule's `rule.json` and its mount into your agent.
-3. Fill in one function: what a yes should do.
+2. Copy the rule's `rule.json` to `agent/lib/rules/size/rule.json`, and its mount, `eve/size.ts`, to `agent/extensions/size.ts`.
+3. In `agent/extensions/size.ts`, fill in one function: what a yes should do.
+4. In your agent's instructions, say when to call the rule's tool, `size__decide`.
+5. Build it: `pnpm exec eve build`.
+
+A dash in a rule's name becomes an underscore in the mount's name and the tool's, but not in the folder's: `made-up-size` gives `agent/lib/rules/made-up-size/rule.json`, `eve/made_up_size.ts`, and `made_up_size__decide`.
 
 Your agent gets one tool. A person gets the question, and your function gets the answer. Your agent's own model never sees the options, so it cannot pick one.
 

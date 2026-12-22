@@ -2,26 +2,25 @@
 // page and its real server, over stand-ins, as one file opened by itself. It is also what checks that a race and a sign work on the
 // page, until Nate has seen them and the workbench shows them.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { expect, type Page, test } from "@playwright/test";
 import { signOut } from "./settings-at.ts";
+import { dropFolder, tempFolder } from "../test/temp-folder.ts";
 
 test.describe.configure({ mode: "serial" });
 let dir = "";
 let page_ = "";
 test.beforeAll(() => {
   test.setTimeout(120_000);
-  dir = mkdtempSync(join(tmpdir(), "lines-walk-"));
+  dir = tempFolder("lines-walk-");
   const r = spawnSync(`node scripts/review.mjs "${dir}" flow`, { cwd: fileURLToPath(new URL("..", import.meta.url)), shell: true, encoding: "utf8" });
   expect(r.status, `${r.stdout}${r.stderr}`).toBe(0);
   page_ = pathToFileURL(join(dir, "workbench-flow.html")).href;
 });
 test.afterAll(() => {
-  if (dir) rmSync(dir, { recursive: true, force: true });
+  if (dir) dropFolder(dir);
 });
 
 const button = (page: Page, name: string | RegExp) => page.getByRole("button", { name, exact: true });

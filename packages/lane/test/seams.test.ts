@@ -1,21 +1,21 @@
 // The runs lane's three seams, by planning's answers, Dec 10: the model off, a ticket for every option, and the undo
 // guard. Each planted. Everything here is made up.
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { Experimental_DecisionMockModelV4 } from "ai/test";
 
 import { decide, questionFingerprint, shutFileLines, TicketStore, UNDO_GUARD, type Job, type Line, type Ticket } from "../src/index.ts";
+import { tempDir } from "./temp.ts";
 
 const job: Job = { id: "type", instructions: "Pick the one label.", options: { bug: "Broken.", enhancement: "New.", docs: "Docs.", question: "Asks." }, undo: true, outsideEffect: false, floor: "ask" };
 const line: Line = {
   job: "type", model: "m/1", file: 0.95, call: 0.6, zeroDataRetention: true, signedBy: "test", signedAt: "2026-12-10T00:00:00.000Z",
   evidence: { model: "m/1", questionFingerprint: questionFingerprint(job), cases: 400, rightRate: 0.9, aboveCall: { cases: 300, right: 285 }, aboveFile: { cases: 120, right: 117 }, askedWith: [], report: "test", measuredAt: "2026-12-10T00:00:00.000Z" },
 };
-const dir = () => mkdtempSync(join(tmpdir(), "lines-seams-"));
+const dir = () => tempDir("lines-seams-");
 let calls = 0;
 const model = () =>
   new Experimental_DecisionMockModelV4({

@@ -1,16 +1,16 @@
 // A visitor's try: it decides and never applies, keeps nothing typed, and spends one key alone.
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import "./agent-imports.ts";
+import { tempFolder } from "./temp.ts";
 import { TicketStore, type Sql } from "@eve-lines/lane";
 
-const dir = mkdtempSync(join(tmpdir(), "lines-try-"));
+const dir = tempFolder("lines-try-");
 Object.assign(process.env, { LINES_SPIKE: "1", LINES_DECISION_MODEL: "mock", LINES_STORE_DIR: dir });
 const { answerPreflight, answerTry } = await import("../agent/lib/try.ts");
 const { PostgresTries, TRIES_AN_HOUR, TRIES_TABLE, visitorOf } = await import("../agent/lib/tries.ts");

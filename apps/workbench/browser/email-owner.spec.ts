@@ -3,9 +3,8 @@
 // email owner has none. A stranger's copy, as the one-button path leaves it: a setup code and Resend, the owner kept by the setup
 // page from an email sign-in, and the copy's own App writing for them. Light and dark. GitHub and Resend are stand-ins, and the
 // rules repo is packages/rules' own stand-in, written by the real convert.
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 
 import { type Browser, expect, type Page, test } from "@playwright/test";
@@ -20,6 +19,7 @@ import { githubRepo } from "@eve-lines/rules/github";
 
 import { type StandIn, standInGitHub } from "../../../packages/rules/test/stand-in-github.ts";
 import { build } from "./build.ts";
+import { dropFolder, tempFolder } from "../test/temp-folder.ts";
 import { hostedRoutes, type Rules } from "../server/hosted.ts";
 import { madeUpAuth, TOKEN } from "../server/made-up-auth.mjs";
 import { forgetSettings, settingsEnv, settingsVersion } from "../server/settings.ts";
@@ -48,7 +48,7 @@ const file = (path: string) => gitHub?.files()[path] ?? "null";
 
 test.beforeAll(async () => {
   test.setTimeout(120_000);
-  dir = mkdtempSync(join(tmpdir(), "lines-email-owner-"));
+  dir = tempFolder("lines-email-owner-");
   build(`pnpm exec vite build --mode admin --outDir "${dir}" --emptyOutDir`);
   build(`pnpm exec vite build --mode setup --outDir "${dir}" --emptyOutDir=false`);
   globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
@@ -96,7 +96,7 @@ test.beforeAll(async () => {
 test.afterAll(() => {
   globalThis.fetch = realFetch;
   server?.close();
-  if (dir) rmSync(dir, { recursive: true, force: true });
+  if (dir) dropFolder(dir);
 });
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });

@@ -1,5 +1,5 @@
 // The rules a person is writing, kept on this device as they type, finished or not. Planning's word, Dec 9: "I can leave and
-// come back. A half-filled form survives a reload." The base keeps only a draft that fits its shape, door 15, so Lines keeps
+// come back. A half-filled form survives a reload." The base kept only a draft that fits its shape until 0.7.5, door 15, so Lines keeps
 // its own: what was typed is kept as typed, and only Convert asks whether it fits.
 import { doesOf, type Rule } from "@eve-lines/shapes";
 

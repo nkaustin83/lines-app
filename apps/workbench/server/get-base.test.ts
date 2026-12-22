@@ -4,10 +4,11 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+
+import { dropFolder, tempFolder } from "../test/temp-folder.ts";
 
 const bench = fileURLToPath(new URL("..", import.meta.url));
 type Got = "here" | "got" | "nowhere";
@@ -30,7 +31,7 @@ const put = (root: string, path: string, bytes: Buffer | string) => {
 };
 before(() => {
   if (skip) return;
-  dir = mkdtempSync(join(tmpdir(), "lines-base-"));
+  dir = tempFolder("lines-base-");
   repo = join(dir, "wxbase.git");
   mkdirSync(repo);
   for (const f of Object.keys(REAL.files)) if (/^packages\/|^tsconfig\.base\.json$|^LICENSE$/.test(f)) put(repo, f, readFileSync(join(COPY, f)));
@@ -42,7 +43,7 @@ before(() => {
   commit = git("rev-parse", "HEAD");
 });
 after(() => {
-  if (dir) rmSync(dir, { recursive: true, force: true });
+  if (dir) dropFolder(dir);
 });
 
 /** A workbench as a clone has it: the pull script, and the lock alone. */

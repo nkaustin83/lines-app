@@ -3,9 +3,15 @@ import { test } from "node:test";
 
 import type { ProgressEvent } from "@wxbase/contracts";
 
+import { register } from "node:module";
+
 import type { Race } from "../ruleset/race.ts";
 import type { RaceProgress } from "../ruleset/race-track.tsx";
 import { type BriefToday, draftStep, runBook, yesStep } from "./runs.ts";
+
+// The base's own contracts, as written: its source imports without extensions, so a resolve hook in this test alone tries ".ts".
+register("data:text/javascript,export async function resolve(s,c,n){try{return await n(s,c)}catch(e){if(s.startsWith('.')&&!/\\.[a-z]+$/.test(s))return n(s+'.ts',c);throw e}}", import.meta.url);
+const { isAddress, Output } = (await import(new URL("../../wxbase/packages/contracts/src/index.ts", import.meta.url).href)) as typeof import("@wxbase/contracts");
 
 const T0 = Date.parse("2026-12-17T21:00:00.000Z");
 const progress = (seq: number, back: number, failed = 0): RaceProgress => ({ calls: 40, back, spentUsd: 0, capUsd: 0.05, seq, at: T0 + seq * 250, from: T0, models: [{ id: "made-up/swift-1", calls: 40, back, right: back - failed, failed, spentUsd: 0, dropped: false }] });
@@ -119,14 +125,23 @@ test("an eve draft is a run of this page: the rule as eve wrote it, a draft unti
   assert.equal((book.outputs(run!.id)[0]!.finish as { text: string }).text, "A Sort.\nIs this issue stale?\nstale: It is stale.\nfresh: It is not.");
 });
 
-test("a yes that becomes a pull request: its output names the pull request's address; a yes by commit names the commit", () => {
+test("a yes that becomes a pull request: its output links the pull request; a yes by commit links the commit, and one with no web address says so", () => {
   const book = runBook({});
   const pull = ["https://github.com", "ana", "rules", "pull", "7"].join("/");
   book.note(yesStep(1, "stale", "Your press for stale is in a pull request.", { url: pull, via: "pr" }, "2026-12-17T22:00:00.000Z"));
   const [run] = book.runs();
   assert.equal(run!.title, "Your yes on stale, as a pull request.");
   const [out] = book.outputs(run!.id);
-  assert.deepEqual([out!.title, (out!.finish as { text: string }).text], ["The pull request", `The pull request on GitHub: ${pull}\nIt counts once that is merged, and not squashed.`]);
+  assert.deepEqual([out!.title, Output.parse(out).finish], ["The pull request", { kind: "link", label: "The pull request on GitHub", address: pull }]);
+  assert.ok(isAddress(pull), "the base draws it as a link");
   book.note(yesStep(2, "stale", "stale is in Rules, accepted.", { url: null, via: "commit" }));
   assert.deepEqual(book.outputs("yes:2"), []);
+  const commit = ["https://github.com", "ana", "rules", "commit", "0a1b2c3"].join("/");
+  book.note(yesStep(3, "stale", "stale is in Rules, accepted.", { url: commit, via: "commit" }));
+  assert.deepEqual(Output.parse(book.outputs("yes:3")[0]).finish, { kind: "link", label: "The commit on GitHub", address: commit });
+  // No address, or one no page should open, is never a link.
+  for (const url of [null, "javascript:alert(1)", "not an address"]) {
+    const [none] = yesStep(4, "stale", "In a pull request.", { url, via: "pr" }).outputs!;
+    assert.deepEqual(Output.parse(none).finish, { kind: "empty", says: "GitHub gave no address for it." });
+  }
 });

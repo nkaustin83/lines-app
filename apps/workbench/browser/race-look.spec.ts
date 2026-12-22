@@ -2,14 +2,14 @@
 // race. Nate's words, Dec 12, 9:58 a.m.: "some type of processing visual aide ... and another for the actual race (some kind of
 // racing visual, like race cars/F1 type of thing that fits Lines aesthetic)." No model is called: the stand-in answers from the
 // case's own words, and each call waits until the test lets it come back.
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 
 import { expect, type Page, test } from "@playwright/test";
 
 import { build } from "./build.ts";
+import { dropFolder, tempFolder } from "../test/temp-folder.ts";
 import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 
@@ -68,7 +68,7 @@ const MOTION = process.env["LINES_RACE_MOTION"];
 
 test.beforeAll(async () => {
   test.setTimeout(180_000);
-  dir = mkdtempSync(join(tmpdir(), "lines-race-look-"));
+  dir = tempFolder("lines-race-look-");
   build(`pnpm exec vite build --outDir "${dir}" --emptyOutDir`);
   build(`pnpm exec vite build --mode admin --outDir "${dir}" --emptyOutDir=false`);
   const kit = {
@@ -137,7 +137,7 @@ test.beforeAll(async () => {
 test.afterAll(() => {
   globalThis.fetch = realFetch;
   server?.close();
-  if (dir) rmSync(dir, { recursive: true, force: true });
+  if (dir) dropFolder(dir);
 });
 test.beforeEach(async () => {
   signsIn.says = { login: owner, id: 7, name: owner, email: `${owner}@example.com`, verified: true, expires: 28800 };

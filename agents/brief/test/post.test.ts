@@ -1,13 +1,11 @@
 // The Brief the owner asks for by a mention, on a stand-in GitHub and Slack in this process.
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { after, beforeEach, test } from "node:test";
 
 import "./agent-imports.ts";
+import { tempFolder } from "./temp.ts";
 
 type Made = { number: number; title: string; body: string; labels: { name: string }[] };
 let issues: Made[] = [];
@@ -26,7 +24,7 @@ const github = createServer(async (req, res) => {
 await new Promise<void>((r) => github.listen(0, "127.0.0.1", r));
 after(() => github.close());
 Object.assign(process.env, {
-  LINES_REPO: "made-up/sandbox", LINES_SPIKE: "1", LINES_DECISION_MODEL: "mock", LINES_OWNER: "slack:T0LINES:U0NATE", LINES_STORE_DIR: mkdtempSync(join(tmpdir(), "lines-post-")),
+  LINES_REPO: "made-up/sandbox", LINES_SPIKE: "1", LINES_DECISION_MODEL: "mock", LINES_OWNER: "slack:T0LINES:U0NATE", LINES_STORE_DIR: tempFolder("lines-post-"),
   GITHUB_API_BASE_URL: `http://127.0.0.1:${(github.address() as AddressInfo).port}`,
 });
 const { asksForBrief, briefOnAsk, postBrief } = await import("../agent/lib/post.ts");

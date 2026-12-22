@@ -1,9 +1,8 @@
 // A Flag and a Rate on the web, from Convert to a signed line, over the server's own code with a made-up GitHub, database and model: the
 // cases another rule was raced on, the report, the sign screen, and what Rules says while Lines updates. Nate's order of Dec 18, Phase H,
 // items 8, 13 and 14, and the orchestrator's dec18-h-updating. No model is called, and nothing leaves this machine.
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 
 import { PGlite } from "@electric-sql/pglite";
@@ -20,6 +19,7 @@ import { lineOf, TRACKS } from "../src/ruleset/lap-tracks.ts";
 import { yesesFor } from "../src/ruleset/made-up-folder.ts";
 import { withPulls, type WithPulls } from "../test/stand-in-pulls.ts";
 import { build } from "./build.ts";
+import { dropFolder, tempFolder } from "../test/temp-folder.ts";
 import { looksAt } from "./looks-at.ts";
 
 const ROOT = new URL("../../../", import.meta.url);
@@ -94,7 +94,7 @@ const deploy = async () => {
 
 test.beforeAll(async () => {
   test.setTimeout(180_000);
-  dir = mkdtempSync(join(tmpdir(), "lines-types-"));
+  dir = tempFolder("lines-types-");
   build(`pnpm exec vite build --mode admin --outDir "${dir}" --emptyOutDir`);
   db = new PGlite();
   await db.exec(text("apps/workbench/server/tables.sql"));
@@ -138,7 +138,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   server?.close();
   await db?.close();
-  if (dir) rmSync(dir, { recursive: true, force: true });
+  if (dir) dropFolder(dir);
 });
 
 /** A press, as the page makes it, for what a check needs to be there already. */
@@ -865,9 +865,14 @@ test("an address that cannot open a sign box says why: no race, a draft, no such
   };
   await says("?sign=priority", "No race of priority has run here, so there is nothing to sign yet. Race it first.");
   await looksAt(page, "sign-at-2-no-race", row(page, "priority"));
+  // Nothing was done, so each is in a warning's frame, and not in the green one.
+  const warned = page.locator('[data-said="no"] [data-wx-never-folded="warning"]');
   await says("?sign=is-bug", "is-bug is a draft, so it has no lines to sign. Accept it first, then race it.");
+  await expect(warned).toHaveCount(1);
   await says("?sign=no-such-rule", "There is no rule named no-such-rule here.");
+  await expect(warned).toHaveCount(1);
   await says("?sign=%3Cb%3Ehello", "That address names no rule.");
+  await expect(warned).toHaveCount(1);
   await racedBefore("type", ISSUES, { lines: true });
   // With anything more in it the address is no errand: the page opens where it does for anyone, and Rules opens nothing after.
   await opened(page, "?sign=type&typed=type");
@@ -913,4 +918,53 @@ test("a rule's row and its float say what its lines come to: none in use, one th
   await looksAt(page, "lines-2-not-in-use", row(page, "type"));
   await row(page, "type").getByText("type", { exact: true }).first().click();
   await expect(page.getByText(/^Its signed line is not in use: fewer than 30 cases stand above it\./).first()).toBeVisible();
+});
+
+test("Open it on a race's proposed lines opens the race panel at its sign box, and again after it was closed; it signs nothing", async ({ page }) => {
+  test.setTimeout(90_000);
+  await racedBefore("type", ISSUES, { lines: true });
+  const before = signs();
+  for (const _ of ["first", "again"]) {
+    await opened(page, "?layout=brief");
+    await page.locator('[data-card^="lines-"] [data-open-it]').first().click();
+    await expect(boxOf(page, "type")).toBeInViewport({ timeout: 15_000 });
+    await expect(boxOf(page, "type").getByRole("textbox")).toHaveValue("");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  }
+  expect(signs()).toBe(before);
+  // Back is Needs you, and Rules by its own row opens no panel.
+  await page.goBack();
+  await expect(page.locator('[data-card^="lines-"]').first()).toBeVisible();
+  await inRules(page);
+  await expect(page.locator("[data-race-panel]")).toHaveCount(0);
+});
+
+test("a race's card by the keyboard, and through a slow read of Rules: Enter opens its sign box and signs nothing, and its Done stays", async ({ page }) => {
+  test.setTimeout(90_000);
+  await racedBefore("type", ISSUES, { lines: true });
+  const before = signs();
+  const card = page.locator('[data-card^="lines-"]').first();
+  await opened(page, "?layout=brief");
+  const press = card.locator("[data-open-it]");
+  await expect(press).toBeVisible();
+  for (let i = 0; i < 80 && !(await press.evaluate((e) => e === document.activeElement)); i++) await page.keyboard.press("Tab");
+  await expect(press).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(boxOf(page, "type")).toBeInViewport({ timeout: 15_000 });
+  await expect(boxOf(page, "type").getByRole("textbox")).toHaveValue("");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(signs()).toBe(before);
+  // Marked Done, then a load where Rules takes longer than the cards wait.
+  await opened(page, "?layout=brief");
+  await card.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(card).toHaveAttribute("data-receipt", "");
+  const notRead = page.getByText("Lines could not read the lines your races propose just now. Reload the page to look again.");
+  const answer = holdOn("GET");
+  await opened(page, "?layout=brief");
+  await expect(notRead).toBeVisible({ timeout: 15_000 });
+  answer();
+  await page.reload();
+  await expect(card).toHaveAttribute("data-receipt", "");
+  await expect(page.getByText("Changed since you marked it done.")).toHaveCount(0);
+  await expect(notRead).toHaveCount(0);
 });

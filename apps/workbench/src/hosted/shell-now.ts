@@ -10,6 +10,8 @@ import type { PeopleDoor } from "./people-door.ts";
 
 export const BRIEF_TODAY = "/eve/v1/lines/brief-today";
 const KEEP_MS = 10_000;
+/** How long the cards wait for Rules. After that the rules are said to be not read. */
+const RULES_MS = 5_000;
 
 export type ShellParts = {
   readonly owner: boolean;
@@ -19,9 +21,20 @@ export type ShellParts = {
   readonly race: RaceDoor | undefined;
   /** Rules' items, as Rules shows them. */
   readonly rules: () => readonly { key: string; state: string; signedLines?: readonly SignedLine[] | undefined }[];
+  /** Ends when Rules has read what it is reading, with whether it could. Waited on for the owner alone, whose cards need it. */
+  readonly rulesRead?: () => Promise<boolean>;
   readonly get: typeof fetch;
   readonly now?: () => number;
+  /** How long the cards wait for Rules, for a test. */
+  readonly rulesMs?: number;
 };
+
+/** What it says, or false when it fails or takes longer than this. */
+const within = (what: Promise<boolean>, ms: number) =>
+  new Promise<boolean>((done) => {
+    const late = setTimeout(() => done(false), ms);
+    void what.catch(() => false).then((v) => (clearTimeout(late), done(v)));
+  });
 
 const ruleIdOf = (rule: unknown): string => (rule && typeof rule === "object" && typeof (rule as { id?: unknown }).id === "string" ? (rule as { id: string }).id : "");
 
@@ -62,7 +75,7 @@ export function shellReader(parts: ShellParts): () => Promise<ShellNow> {
     const sent = parts.inbox
       ? parts.inbox
           .refresh()
-          .then(() => parts.inbox!.list().map((d) => ({ key: d.id, rule: ruleIdOf(d.rule), by: d.by, at: d.sentAt })))
+          .then((read) => (read ? parts.inbox!.list().map((d) => ({ key: d.id, rule: ruleIdOf(d.rule), by: d.by, at: d.sentAt })) : null))
           .catch(() => null)
       : Promise.resolve([]);
     const races = parts.race
@@ -71,9 +84,13 @@ export function shellReader(parts: ShellParts): () => Promise<ShellNow> {
           .then((l) => ("why" in l ? null : (l.races as unknown as RaceNow[])))
           .catch(() => null)
       : Promise.resolve(null);
-    const [w, s, r, brief] = await Promise.all([waiting, sent, races, briefOf(parts.get)]);
+    const ruled =
+      parts.owner && parts.rulesRead
+        ? within(parts.rulesRead(), parts.rulesMs ?? RULES_MS)
+        : Promise.resolve(true);
+    const [w, s, r, brief, rulesRead] = await Promise.all([waiting, sent, races, briefOf(parts.get), ruled]);
     const rules = parts.rules().flatMap((i) => (i.key.startsWith("rule:") ? [{ id: i.key.slice("rule:".length), state: i.state, signedLines: i.signedLines }] : []));
-    return { owner: parts.owner, ownerId: parts.ownerId, readAt: new Date(clock()).toISOString(), waiting: w, sent: s, rules, races: r, brief };
+    return { owner: parts.owner, ownerId: parts.ownerId, readAt: new Date(clock()).toISOString(), waiting: w, sent: s, rules, rulesRead, races: r, brief };
   };
   return () => {
     if (!kept || clock() - kept.at > KEEP_MS) kept = { at: clock(), now: read() };

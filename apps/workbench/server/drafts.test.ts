@@ -54,7 +54,7 @@ const someone = async (login: string | null, id: number, role?: "member" | "admi
   }
   const call = async (method: "GET" | "POST", body?: unknown, origin = ADDRESS) => {
     const r = await route(method)(ask(DRAFTS, { method, ...(method === "POST" ? { headers: { origin, "content-type": "application/json" }, body: JSON.stringify(body) } : {}) }));
-    return { status: r.status, body: (await r.json()) as { id?: string; why?: string; drafts?: { id: string; by: string; rule: Record<string, unknown>; labels: Record<string, unknown> }[] } };
+    return { status: r.status, body: (await r.json()) as { id?: string; why?: string; taken?: boolean; rule?: Record<string, unknown>; labels?: Record<string, unknown>; drafts?: { id: string; by: string; rule: Record<string, unknown>; labels: Record<string, unknown> }[] } };
   };
   return { call };
 };
@@ -83,7 +83,23 @@ test("the owner takes one, and it goes; no one else sees or takes any", async ()
     assert.equal((await who.call("GET")).status, 403);
     assert.equal((await who.call("POST", { do: "take", id: d!.id })).status, 403);
   }
-  assert.equal((await ana.call("POST", { do: "take", id: d!.id })).status, 200);
+  assert.deepEqual(await ana.call("POST", { do: "take", id: d!.id }), { status: 200, body: { id: d!.id, taken: true, rule: d!.rule, labels: d!.labels } });
+  // Once more, as from another tab whose page still shows it: nothing was taken, and it says so.
+  assert.deepEqual(await ana.call("POST", { do: "take", id: d!.id }), { status: 200, body: { id: d!.id, taken: false } });
+  assert.deepEqual((await ana.call("GET")).body.drafts, []);
+});
+
+test("a draft sent again keeps its id, and a take gives back the words it let go, not the ones read before, with no name that may be an address", async () => {
+  const m = await someone("mallory", 99, "member");
+  const ana = await someone("ana", 7);
+  await m.call("POST", { do: "send", key: "draft-a", rule: RULE, labels: LABELS });
+  const [read] = (await ana.call("GET")).body.drafts!;
+  await m.call("POST", { do: "send", key: "draft-a", rule: { ...RULE, question: "Pick, again." }, labels: { ...LABELS, project: "other" } });
+  // As one was kept before names were written as they are now.
+  await made.db.query(`update "lines_drafts" set "rule" = jsonb_set("rule"::jsonb, '{draftedBy}', '"mal@at-google.example, by hand"')`);
+  const { status, body } = await ana.call("POST", { do: "take", id: read!.id });
+  assert.deepEqual([status, body.id, body.taken], [200, read!.id, true]);
+  assert.deepEqual([read!.rule["question"], body.rule!["question"], body.labels!["project"], body.rule!["draftedBy"], body.rule!["acceptedBy"]], [RULE.question, "Pick, again.", "other", "Lines account, by hand", null]);
   assert.deepEqual((await ana.call("GET")).body.drafts, []);
 });
 

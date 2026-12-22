@@ -1,12 +1,13 @@
 // Nate's secrets sit in .env.real.local, which eve's dev server never loads. Asked of eve's own loader, with made-up values.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { tempFolder } from "./temp.ts";
 
 const agentDir = fileURLToPath(new URL("..", import.meta.url));
 const eveDir = dirname(createRequire(import.meta.url).resolve("eve/package.json"));
@@ -14,7 +15,7 @@ const loader = pathToFileURL(join(eveDir, "dist/src/cli/dev/environment.js")).hr
 
 /** What eve's dev server would hold, in a folder with these env files. */
 function loadedFrom(files: Record<string, string>): Record<string, string | null> {
-  const dir = mkdtempSync(join(tmpdir(), "lines-env-"));
+  const dir = tempFolder("lines-env-");
   writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "made-up", dependencies: { eve: "1.19.0" } }));
   for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
   const code = `const m = await import(${JSON.stringify(loader)}); await m.loadDevelopmentEnvironmentFiles(${JSON.stringify(dir)});

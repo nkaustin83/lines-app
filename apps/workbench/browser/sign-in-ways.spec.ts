@@ -2,9 +2,8 @@
 // sends a code, in Lines' look. Light and dark. Its browser checks cover each way, a wrong code, a spent code, the limit, the wait,
 // and a visitor." The built pages and this Lines' own routes, over Better Auth 1.7.30 with its own email code plugin. GitHub, Google
 // and Resend are made up: nothing leaves this machine, and no email is sent.
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 
 import { expect, type Page, test } from "@playwright/test";
@@ -14,6 +13,7 @@ import { getMigrations } from "better-auth/db/migration";
 import { emailOTP } from "better-auth/plugins";
 
 import { build } from "./build.ts";
+import { dropFolder, tempFolder } from "../test/temp-folder.ts";
 import { inSettings } from "./settings-at.ts";
 import { hostedRoutes, type Rules } from "../server/hosted.ts";
 import { CLIENT_SECRET, madeUpAuth, madeUpGitHub } from "../server/made-up-auth.mjs";
@@ -45,7 +45,7 @@ const WAYS = {
 
 test.beforeAll(async () => {
   test.setTimeout(120_000);
-  dir = mkdtempSync(join(tmpdir(), "lines-ways-"));
+  dir = tempFolder("lines-ways-");
   build(`pnpm exec vite build --mode admin --outDir "${dir}" --emptyOutDir`);
   globalThis.fetch = async (input, init) => {
     const request = new Request(input as RequestInfo, init);
@@ -95,7 +95,7 @@ test.beforeAll(async () => {
 test.afterAll(() => {
   globalThis.fetch = realFetch;
   server?.close();
-  if (dir) rmSync(dir, { recursive: true, force: true });
+  if (dir) dropFolder(dir);
 });
 test.beforeEach(async () => {
   Object.assign(env, WAYS.google, WAYS.email);

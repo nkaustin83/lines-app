@@ -1,4 +1,4 @@
-// A half-written rule is kept as typed. The base keeps only one that fits its shape, door 15.
+// A half-written rule is kept as typed. The base kept only one that fits its shape until 0.7.5, door 15.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

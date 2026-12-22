@@ -1,7 +1,5 @@
-// The workbench's front page: Lines on the base's mount, from the base's read-only copy at release 0.6.5. Release 0.3.0's
-// note: "Replace the app's hand wiring with AppMount." At 0.6.5 by Nate's pick, Dec 9, on planning's card "Does keeping
-// Workbench in sync with WX mean taking WX 0.6.5 now?": "Yes, take WX 0.6.5 now". Each later release comes on Nate's yes:
-// config/base-pin.json.
+// The workbench's front page: Lines on the base's mount, from the base's read-only copy. Release 0.3.0's note: "Replace the app's
+// hand wiring with AppMount." Each release comes on Nate's yes, and config/base-pin.json names the one it is at, with his words.
 import { folderRepo } from "@eve-lines/rules/folder";
 import { thinkingPort } from "@wxbase/seam";
 
@@ -35,7 +33,7 @@ const seam = seamOver(door, owner, "in your Lines folder");
 // wb-eve, the drafting agent, on Nate's machine only: "The hosted page has no route that starts a model call." Plugged in
 // only in development, through Vite's dev server to eve's on this machine. Its draft lands in Rules, and covers no other
 // place. A visitor's dock has no agent, and says so in words, by Nate's notes on judge-browser, Dec 8, and by code alone:
-// scripts/check-hosted.mjs fails a build that reaches eve. Lines' own words, since the base's name its demo's actions, door 16.
+// scripts/check-hosted.mjs fails a build that reaches eve. Lines' own words: door 16.
 const NO_AGENT = "No agent is plugged in here. This page shows Lines' rules, to read.";
 const plug = import.meta.env.DEV && me.id === owner
   ? thinkingPort(seam, rulesThink({ eve: eveDrafts(location.origin), drafts: () => door.now().items.filter((i) => i.state === "draft"), start: (rule, advice) => void door.start(rule, undefined, advice), eveSays: false }), { plug: "eve", generated: true, unread: EVE_UNREAD, failed: EVE_FAILED })

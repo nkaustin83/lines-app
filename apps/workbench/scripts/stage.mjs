@@ -15,7 +15,7 @@
 //   stop        {}
 import { execSync, spawn } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
 import { createServer, request as ask } from "node:http";
 import { join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,12 +24,15 @@ import { chromium } from "@playwright/test";
 
 import { agentDir, freePort, seedCatalog, wait, watcher, work } from "../../../agents/brief/scripts/harness.mjs";
 import { postgresHere } from "../../../agents/brief/scripts/postgres-here.mjs";
+import { dropAtEnd } from "../test/temp-folder.ts";
 
 const bench = fileURLToPath(new URL("..", import.meta.url));
 const flag = (name) => process.argv.includes(name);
 const after = (name) => (flag(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined);
 const pictures = after("--pictures") ?? join(work, "pictures");
 mkdirSync(pictures, { recursive: true });
+// With the pictures put elsewhere, nothing in its folder is looked at once it has stopped. Else they are in it, and it stays.
+if (after("--pictures")) dropAtEnd(work);
 const plain = Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(path|systemroot|temp|tmp|tmpdir|home|userprofile|comspec|pathext|appdata|localappdata|programdata|lang)$/i.test(name)));
 const OWNER = { id: "stage-owner", login: "made-up-owner", name: "Made-up Owner", githubId: "4242" };
 const OTHER = { id: "stage-member", login: "made-up-member", name: "Dana Made-up", githubId: "4243" };
@@ -125,7 +128,6 @@ const stop = async (code = 0) => {
   await browser?.close().catch(() => {});
   if (app) kill(app);
   await postgres.close().catch(() => {});
-  if (after("--pictures")) rmSync(work, { recursive: true, force: true });
   process.exit(code);
 };
 for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK"]) process.on(signal, () => void stop());

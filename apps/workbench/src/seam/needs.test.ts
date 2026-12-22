@@ -10,9 +10,10 @@ import { register } from "node:module";
  * resolve hook in this test alone tries ".ts". Every card, figure, and float here is parsed by the real schemas.
  */
 register("data:text/javascript,export async function resolve(s,c,n){try{return await n(s,c)}catch(e){if(s.startsWith('.')&&!/\\.[a-z]+$/.test(s))return n(s+'.ts',c);throw e}}", import.meta.url);
-const { Card, EntityView, Feed, Glance } = (await import(new URL("../../wxbase/packages/contracts/src/index.ts", import.meta.url).href)) as typeof import("@wxbase/contracts");
+const { Card, EntityView, Feed, Glance, isPlace, placeRef, Ref } = (await import(new URL("../../wxbase/packages/contracts/src/index.ts", import.meta.url).href)) as typeof import("@wxbase/contracts");
 
-import { feedOf, glanceOf, needViews, proposedOf, REFS, type ShellNow } from "./needs.ts";
+import { askOf } from "../ruleset/asks.ts";
+import { feedOf, glanceOf, needViews, opensFrom, placeOf, proposedOf, REFS, type ShellNow } from "./needs.ts";
 
 const AT = "2026-12-16T20:00:00.000Z";
 const RACE = { id: "r1", rule: "type", endedAt: "2026-12-12T18:10:47.000Z", run: { spentUsd: 0.0094, models: [{ id: "typesafe-ai/jev-1.14.0", asked: 150, right: 140, rightRate: 0.93, line: { call: 0.62, file: 0.92 } }] } };
@@ -104,4 +105,41 @@ test("every float a card or a figure opens resolves, fits the base's contract, a
   assert.match(JSON.stringify(views(REFS.brief)), /vercel\/eve#12/);
   assert.equal(views({ app: "lines", type: "sent", id: "gone" }), null);
   assert.equal(views({ app: "other", type: "people", id: "waiting" }), null);
+});
+
+test("Open it on each card goes to where the yes is given: People, the draft sent, the rule's race; and the card stays about its own record", () => {
+  const cards = Feed.parse(feedOf(NOW)).cards;
+  const goes = cards.map((c) => placeOf(c.about[0]!));
+  // As the base's own placeRef writes a place, so the base goes there.
+  assert.deepEqual(goes, [placeRef("rules", "People waiting", "people"), placeRef("rules", "stale, sent to you", "sent-d1"), placeRef("rules", "type's last race", "race-type")]);
+  for (const g of goes) assert.ok(isPlace(Ref.parse(g)));
+  assert.deepEqual(goes.map((g) => askOf(g!.open!)), [null, { what: "draft", id: "d1" }, { what: "race", rule: "type" }]);
+  // The base tells a card's note, pin and tray chip by app, type and id: each kind of card has its own, and none is the place's.
+  assert.equal(new Set(cards.map((c) => `${c.about[0]!.app}/${c.about[0]!.type}/${c.about[0]!.id}`)).size, 3);
+  assert.ok(cards.every((c) => c.about.every((r) => !isPlace(r))));
+  // A figure, a rule, and another app's record are no such place, so they open as they did.
+  for (const r of [REFS.waitingAll, REFS.rules, REFS.brief, REFS.rule("type"), { app: "other", type: "race", id: "type", label: "type" }]) assert.equal(placeOf(r), null);
+  // An id the base would not take as a word opens Rules, and the card still fits the base's contract.
+  assert.deepEqual(Ref.parse(placeOf(REFS.sent("Not A Word", "x"))), placeRef("rules", "x, sent to you"));
+});
+
+test("in the floats, each row of what waits, and In Lines, go there too", () => {
+  const views = needViews(NOW);
+  assert.deepEqual(views(REFS.waitingAll)!.sections[0]!.rows.map((r) => (r.opens as { open?: string }).open), ["people", "sent-d1", "race-type"]);
+  for (const r of [REFS.people, REFS.sent("d1", "stale"), REFS.race("type")]) assert.deepEqual(views(r)!.sections[1]!.rows[0]!.opens, placeOf(r));
+  // What is not in one place of Lines' stays as it was.
+  assert.deepEqual(views(REFS.brief)!.sections[1]!.rows[0]!.opens, REFS.brief);
+});
+
+test("a press on a card finds where it goes from the cards the page was last given, and the feed is as it was", async () => {
+  let now: ShellNow = NOW;
+  const seam = { asked: 0, async feed() { this.asked++; return feedOf(now); } };
+  const opens = opensFrom(seam);
+  assert.equal(opens("waiting-u1"), null, "no card has been shown yet");
+  assert.deepEqual([await seam.feed(), seam.asked], [feedOf(NOW), 1]);
+  assert.deepEqual(["waiting-u1", "sent-d1", "lines-r1"].map((c) => opens(c)?.open), ["people", "sent-d1", "race-type"]);
+  assert.equal(opens("filed-1"), null, "a card that is not one of these opens what it is about");
+  now = { ...NOW, waiting: [] };
+  await seam.feed();
+  assert.equal(opens("waiting-u1"), null);
 });

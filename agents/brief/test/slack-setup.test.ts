@@ -2,8 +2,7 @@
 // Vercel: each is a stand-in, and the one real program run is a made-up `vercel`.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
@@ -11,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 // @ts-expect-error A script, with no types of its own.
 import * as setup from "../scripts/slack-setup.mjs";
+import { tempFolder } from "./temp.ts";
 
 const { addressOf, channelId, createLink, memberId, saveVariable, setupSlack, slackManifest, terminal, whoHas } = setup as Record<string, any>;
 
@@ -158,7 +158,7 @@ test("when Vercel refuses, it says which were saved, and shows no value", async 
 });
 
 test("the real CLI is handed a value by stdin alone", async (t) => {
-  const bin = mkdtempSync(join(tmpdir(), "lines-vercel-"));
+  const bin = tempFolder("lines-vercel-");
   const got = join(bin, "got.json");
   mkdirSync(bin, { recursive: true });
   writeFileSync(join(bin, "fake.mjs"), `import { readFileSync, writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(got)}, JSON.stringify({ args: process.argv.slice(2), input: readFileSync(0, "utf8"), env: Object.values(process.env) }));\n`);

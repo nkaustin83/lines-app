@@ -45,25 +45,28 @@ function Row({ p, door, onDone }: { p: Person; door: PeopleDoor; onDone: (words:
     <li data-person={p.login ?? p.id} className="grid gap-2 border-b border-border px-3 py-2 last:border-0">
       <div className="flex flex-wrap items-center gap-2">
         <Who p={p} />
-        {p.role === "waiting" ? (
-          <>
-            {a("Admin", "admin", `${nameOf(p)} is an admin.`)}
-            {a("Member", "member", `${nameOf(p)} is a member.`)}
-            {a("No", "remove", `You said no to ${nameOf(p)}, and nothing of them is kept.`)}
-          </>
-        ) : (
-          <>
-            <Tag>{ROLE[p.role]}</Tag>
-            {p.role === "owner" ? null : (
-              <>
-                {p.named ? null : p.role === "member" ? a("Make admin", "admin", `${nameOf(p)} is an admin.`) : a("Make member", "member", `${nameOf(p)} is a member.`)}
-                <Button disabled={busy} aria-expanded={sure} aria-label={`Remove: ${nameOf(p)}`} onClick={() => setSure(true)}>
-                  Remove
-                </Button>
-              </>
-            )}
-          </>
-        )}
+        {/* Together: beside the name where they fit, and under it, on a line of their own, where they do not. */}
+        <div data-row-buttons="" className="flex max-w-full flex-wrap items-center gap-2">
+          {p.role === "waiting" ? (
+            <>
+              {a("Admin", "admin", `${nameOf(p)} is an admin.`)}
+              {a("Member", "member", `${nameOf(p)} is a member.`)}
+              {a("No", "remove", `You said no to ${nameOf(p)}, and nothing of them is kept.`)}
+            </>
+          ) : (
+            <>
+              <Tag>{ROLE[p.role]}</Tag>
+              {p.role === "owner" ? null : (
+                <>
+                  {p.named ? null : p.role === "member" ? a("Make admin", "admin", `${nameOf(p)} is an admin.`) : a("Make member", "member", `${nameOf(p)} is a member.`)}
+                  <Button disabled={busy} aria-expanded={sure} aria-label={`Remove: ${nameOf(p)}`} onClick={() => setSure(true)}>
+                    Remove
+                  </Button>
+                </>
+              )}
+            </>
+          )}
+        </div>
       </div>
       {waysSaid(p) ? <p data-their-ways="" className="m-0 text-sm text-text-2">{waysSaid(p)}</p> : null}
       {p.named && p.role !== "owner" ? <p className="m-0 text-sm text-text-2">In by LINES_ADMINS, which is changed on Vercel.</p> : null}

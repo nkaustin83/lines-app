@@ -2,7 +2,7 @@
 // "Integrations" and moved into settings. People also needs to be moved into settings."
 //
 // The base's Settings is in the rail, which is too narrow for either, so a row there opens its page on the stage. The base's places are
-// its own, and an app has one Canvas, door 18. So a page is a mark in the address, ?settings=people, beside the base's own, and one entry
+// its own, and until 0.6.7 an app had one Canvas, door 18. So a page is a mark in the address, ?settings=people, beside the base's own, and one entry
 // in the browser's history: Back leaves it, a reload keeps it, and going to any place closes it.
 import { leave } from "../ruleset/leave.ts";
 

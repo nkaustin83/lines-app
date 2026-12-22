@@ -1,16 +1,16 @@
 // G2, Nate's redo order of Dec 18: one ask tool for the owner's signed rules over MCP, made from the list the Brief runs.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { GENERATED, giveYes, type Ask, type Files, type Given } from "@eve-lines/rules";
 import { parseRule, wordsFingerprint } from "@eve-lines/shapes";
 
 import "./agent-imports.ts";
+import { tempFolder } from "./temp.ts";
 
 import { withChange } from "../../../packages/rules/src/files.ts";
 import { NOT_PROVED } from "../../../packages/rules/src/yes.ts";
@@ -30,14 +30,10 @@ const SLACK = as("slack");
 type Tool = { description: string; approval: { request(ctx: unknown): unknown }; execute(input: unknown, ctx: unknown): Promise<unknown> };
 const toolOf = async (name: string) => ((await import(`../agent/tools/${name}.ts`)) as unknown as { default: Tool }).default;
 
-const temps: string[] = [];
-after(() => temps.forEach((t) => rmSync(t, { recursive: true, force: true })));
-
 /** Starts the agent on a copy's files, in a process of its own, and says what it loaded and what ask lists. */
 type Up = { tools: string[]; channels: string[]; description: string; answer: unknown; slack: [number, string]; mcp: number; keyed: number; signsIn: number; routes: string[]; input: unknown; told: [number, string]; quiet: string };
 function start(at: Files, name?: string, settings: Record<string, string> = {}): Up {
-  const dir = mkdtempSync(join(tmpdir(), "lines-ask-"));
-  temps.push(dir);
+  const dir = tempFolder("lines-ask-");
   for (const [path, text] of Object.entries(at)) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), text);

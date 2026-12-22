@@ -1,15 +1,15 @@
 // A tap on the Brief, with the mock model, made-up issues, and a stand-in Slack in this process.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, test } from "node:test";
 
 import "./agent-imports.ts";
+import { tempFolder } from "./temp.ts";
 import { TicketStore, type BriefRecord } from "@eve-lines/lane";
 
 const OWNER = "slack:T0LINES:U0NATE";
-Object.assign(process.env, { LINES_SPIKE: "1", LINES_DECISION_MODEL: "mock", LINES_OWNER: OWNER, LINES_STORE_DIR: mkdtempSync(join(tmpdir(), "lines-tap-")) });
+Object.assign(process.env, { LINES_SPIKE: "1", LINES_DECISION_MODEL: "mock", LINES_OWNER: OWNER, LINES_STORE_DIR: tempFolder("lines-tap-") });
 delete process.env.GITHUB_API_BASE_URL;
 
 const { briefBlocks } = await import("../agent/lib/brief.ts");

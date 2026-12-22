@@ -2,9 +2,9 @@
 // their own machine, and admin.tsx, for an admin signed in on the web. The mount owns the wiring: the dock, the pane, the
 // floats, the rail, Find, and an error boundary around each region. Lines gives it its app, its owner, its seam, its places,
 // and Rules.
-import { findIn, type Person, prepare } from "@wxbase/contracts";
+import { findIn, type Person, prepare, type Ref } from "@wxbase/contracts";
 import { AppMount, appStore, defaultSettings, type KeyStore, modeShown, type MountParts, type MountPlace, plantFromUrl, type Settings, settingsStore, ShellPage, useSystemDark } from "@wxbase/shell";
-import { type ComponentProps, StrictMode, useEffect, useState } from "react";
+import { type ComponentProps, StrictMode, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 
 import { defaults, looks, MARK } from "./page.ts";
@@ -41,10 +41,10 @@ export const seamOver = (door: RulesDoor, owner: string, where: string, shell?: 
     },
   });
 
-const places: MountPlace[] = [
+const placesSaying = (unread: string | null): MountPlace[] => [
   // Needs you says only "Nothing needs you right now.", Nate's words on wb-needs-you-words, Dec 9, through door 12, taken at
   // 0.6.4: checked is null, so the base leaves out "I checked". browser/needs-you.spec.ts.
-  { id: "brief", name: "Needs you", find: "Needs you, the Brief", layout: "brief", rail: "home", scope: "Lines", back: "the Brief", brief: { checked: null, stale: null } },
+  { id: "brief", name: "Needs you", find: "Needs you, the Brief", layout: "brief", rail: "home", scope: "Lines", back: "the Brief", brief: { checked: null, stale: unread } },
   // Every rule, in sections, with New rule in it. Nate passed it in the lab, Dec 9.
   { id: "rules", name: "Rules", layout: "canvas", scope: "Every rule", back: "Rules", surface: "rules" },
 ];
@@ -54,8 +54,8 @@ const places: MountPlace[] = [
  * layout. Planning's shell order, Part 3: "Current work in the rail lists runs going."
  */
 const RUNS: MountPlace = { id: "runs", name: "Runs", layout: "run", scope: "Lines' runs", back: "Runs", find: "Runs: races, Briefs, drafts and yeses" };
-export const placesWith = (going: readonly { id: string; title: string | { text: string } }[]): MountPlace[] => [
-  ...places,
+export const placesWith = (going: readonly { id: string; title: string | { text: string } }[], unread: string | null = null): MountPlace[] => [
+  ...placesSaying(unread),
   RUNS,
   ...going.map((r) => ({ id: `going:${r.id}`, name: (typeof r.title === "string" ? r.title : r.title.text).replace(/\.$/, ""), layout: "run" as const, rail: "current" as const, back: "Runs" })),
 ];
@@ -64,8 +64,12 @@ export const placesWith = (going: readonly { id: string; title: string | { text:
 /** Who a comment may name, read when it comes and again each time the page is looked at, so a slow first answer is never final. */
 type PeopleSource = () => Promise<readonly Person[]>;
 
+/** What Needs you could not read just now, in words, or null: the Brief says it in the open. */
+type Unread = { says(): string | null; listen(heard: () => void): () => void };
+const ALL_READ: Unread = { says: () => null, listen: () => () => {} };
+
 /** What the rail's foot and Settings show: who is here, and Settings' own pages, where there are any. */
-export type ForShell = { here: Here; pages?: SettingsPages | undefined; bodies?: Bodies | undefined };
+export type ForShell = { here: Here; pages?: SettingsPages | undefined; bodies?: Bodies | undefined; /** Where a card's Open it goes, by the card's id, or null for what it is about. */ opens?: ((card: string) => Ref | null) | undefined };
 
 /**
  * The person's settings, kept by this page in place of the mount, through the mount's own `settings`, so the menu at the rail's foot and the
@@ -92,7 +96,8 @@ function useOwnSettings(store: KeyStore, user: string) {
   return { value, onChange };
 }
 
-function Mounted({ runs, people: peopleOf, shell, ...props }: Omit<ComponentProps<typeof AppMount>, "places" | "people" | "settings" | "bench"> & { runs?: RunBook | undefined; people?: PeopleSource | undefined; shell: ForShell }) {
+function Mounted({ runs, people: peopleOf, shell, unread = ALL_READ, ...props }: Omit<ComponentProps<typeof AppMount>, "places" | "people" | "settings" | "bench"> & { runs?: RunBook | undefined; people?: PeopleSource | undefined; shell: ForShell; unread?: Unread | undefined }) {
+  const notRead = useSyncExternalStore(unread.listen, unread.says);
   const settings = useOwnSettings(props.store ?? localStorage, props.me.id);
   const [going, setGoing] = useState(() => runs?.going() ?? []);
   const [people, setPeople] = useState<readonly Person[] | undefined>(undefined);
@@ -113,24 +118,24 @@ function Mounted({ runs, people: peopleOf, shell, ...props }: Omit<ComponentProp
     void runs.refresh();
     return stop;
   }, [runs]);
-  const { here, pages, bodies = {} } = shell;
+  const { here, pages, bodies = {}, opens } = shell;
   const bench = {
-    frame: (parts: MountParts) => <LinesFrame parts={parts} here={here} pages={pages ?? null} bodies={bodies} mode={settings.value.mode} onMode={(mode) => settings.onChange({ mode })} />,
+    frame: (parts: MountParts) => <LinesFrame parts={parts} opens={opens} here={here} pages={pages ?? null} bodies={bodies} mode={settings.value.mode} onMode={(mode) => settings.onChange({ mode })} />,
     ...(pages ? { settings: () => <SettingsRows pages={pages} waiting={here.waiting} /> } : {}),
   };
-  return <AppMount {...props} {...(people ? { people } : {})} settings={settings} bench={bench} places={runs ? placesWith(going) : places} />;
+  return <AppMount {...props} {...(people ? { people } : {})} settings={settings} bench={bench} places={runs ? placesWith(going, notRead) : placesSaying(notRead)} />;
 }
 
 type Chat = ComponentProps<typeof AppMount>["chat"];
 /** `chat` is the dock's chat: false where no agent answers, or its own words. Door 17, opened at 0.6.6. */
 /** `store`: where the base keeps what a person keeps, when it is not this browser alone: shell Part 5, on the signed-in page. */
-export function mountWorkbench({ door, seam, plug, me, chat, runs, store, people, shell }: { door: RulesDoor; seam: ReturnType<typeof seamOver>; plug: ComponentProps<typeof AppMount>["plug"]; me: Looking; chat?: Chat; runs?: RunBook; store?: KeyStore; /** Who a comment may name: People's, shell Part 6, read after the page is up, never waited on. */ people?: PeopleSource; /** Who is here, for the rail's foot, and Settings' own pages. */ shell: ForShell }): void {
+export function mountWorkbench({ door, seam, plug, me, chat, runs, store, unread, people, shell }: { door: RulesDoor; seam: ReturnType<typeof seamOver>; plug: ComponentProps<typeof AppMount>["plug"]; me: Looking; chat?: Chat; runs?: RunBook; store?: KeyStore; unread?: Unread; /** Who a comment may name: People's, shell Part 6, read after the page is up, never waited on. */ people?: PeopleSource; /** Who is here, for the rail's foot, and Settings' own pages. */ shell: ForShell }): void {
   // What another window or program changed is read when this page is looked at again.
   addEventListener("focus", () => void door.refresh());
   addEventListener("storage", () => door.draftsElsewhere());
   if (runs) addEventListener("focus", () => void runs.refresh());
 
-  const surfaces = { rules: rulesetSurface(door) };
+  const surfaces = { rules: rulesetSurface(door, shell.pages ?? null) };
   // The base's door for a planted failure, by 0.5.0's note: ?break=stage, pane, float, dock, or surface makes that region
   // throw until its Try again. Only in development, where the kit's browser checks run. A person never meets it.
   const plant = import.meta.env.DEV ? plantFromUrl() : undefined;
@@ -139,7 +144,7 @@ export function mountWorkbench({ door, seam, plug, me, chat, runs, store, people
   createRoot(root).render(
     <StrictMode>
       <ShellPage>
-        <Mounted app={{ id: "lines", name: "Lines", scope: project ? `${project}'s issues` : "Decision rules", mark: { image: MARK } }} me={me} seam={seam} plug={plug} agent="eve" chat={chat} surfaces={surfaces} looks={looks} defaults={defaults} plant={plant} runs={runs} shell={shell} {...(store ? { store } : {})} {...(people ? { people } : {})} />
+        <Mounted app={{ id: "lines", name: "Lines", scope: project ? `${project}'s issues` : "Decision rules", mark: { image: MARK } }} me={me} seam={seam} plug={plug} agent="eve" chat={chat} surfaces={surfaces} looks={looks} defaults={defaults} plant={plant} runs={runs} shell={shell} unread={unread} {...(store ? { store } : {})} {...(people ? { people } : {})} />
       </ShellPage>
     </StrictMode>,
   );

@@ -14,7 +14,7 @@ import { RUNNING } from "../../server/running.ts";
 import { ROUTES } from "../../server/sign-in.ts";
 import { WAYS } from "../../server/ways.ts";
 import { type Host, Refused } from "../ruleset/place.ts";
-import { AT, hostedPlace, madeBy, signsOut, whoIsIn } from "./hosted-place.ts";
+import { AT, hostedPlace, inbox, madeBy, signsOut, whoIsIn } from "./hosted-place.ts";
 
 const rule = { ...emptyRule("A test"), id: "stale", question: "Is it stale?", options: [{ id: "a", sentence: "A." }, { id: "b", sentence: "B." }] };
 const labels = { project: "shop", workflow: "orders", type: "flag", tags: [] };
@@ -211,4 +211,15 @@ test("who is in: no answer, or one that is not an answer, is no one", async () =
   // Which ways are on, and the name to show, as the server says: a way it does not say is off.
   assert.deepEqual(await of(() => Response.json({ setUp: true, ways: { github: true, email: true, google: "yes" }, handle: "lines:Xk3 Dana", name: "Dana", github: null })), { setUp: true, ways: { github: true, google: false, email: true }, handle: "lines:Xk3 Dana", name: "Dana", github: null });
   for (const bad of [() => Response.json({ handle: "ana" }, { status: 500 }), () => new Response("<html>"), () => Promise.reject(new Error("offline")), () => Response.json({ handle: 5 })]) assert.equal((await of(bad)).handle, null);
+});
+
+test("the drafts sent to the owner say whether they could be read, and stay as last read when they could not", async () => {
+  const one = { id: "d1", by: "made-up-sender", rule, labels, sentAt: "2026-12-21T19:30:00.000Z" };
+  let answer = async (): Promise<Response> => Response.json({ drafts: [one] });
+  const box = inbox((() => answer()) as unknown as typeof fetch);
+  assert.deepEqual([await box.refresh(), box.list()], [true, [one]]);
+  for (const bad of [async () => Response.json({ why: "made up: no database" }, { status: 503 }), async () => new Response("<html>"), () => Promise.reject(new Error("offline")), async () => Response.json({})]) {
+    answer = bad;
+    assert.deepEqual([await box.refresh(), box.list()], [false, [one]]);
+  }
 });

@@ -1,9 +1,7 @@
 // A Flag and a Rate in the lane, by Nate's order of Dec 18, Phase H: how each is asked, read, banded, and kept, and what a
 // sure no never does. Everything here is made up, but for the answers Jev gave on made-up text, read from the probe.
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { Experimental_DecisionMockModelV4 } from "ai/test";
@@ -34,6 +32,7 @@ import {
   type Reading,
   type Ticket,
 } from "../src/index.ts";
+import { tempDir } from "./temp.ts";
 
 const example = (form: "flag" | "rate") => ({ ...JSON.parse(readFileSync(new URL(`../../shapes/examples/rule.${form}.made-up.json`, import.meta.url), "utf8")), madeUp: undefined });
 const flag = jobFromRule(example("flag"));
@@ -51,7 +50,7 @@ const sides = (yes: Partial<Line> | null, no: Partial<Line> | null): FlagLines =
   yes: yes && line(flag, { answer: "yes", ...yes }, "boolean"),
   no: no && line(flag, { answer: "no", ...no }, "boolean"),
 });
-const store = () => new TicketStore(mkdtempSync(join(tmpdir(), "lines-forms-")));
+const store = () => new TicketStore(tempDir("lines-forms-"));
 const boolean = (p: number): Reading => readBoolean({ type: "boolean", probability: p }, {}, "m/1", "pick");
 /** A model that answers as it is told, and keeps what it was asked. */
 function says(answer: object) {

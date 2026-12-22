@@ -3,7 +3,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { followingStore, keyOf, type Kind, type KeptDoor, sentOf, usesWith } from "./kept-store.ts";
+import { readFileSync } from "node:fs";
+
+import { forgetOlder } from "../own-keys.ts";
+import { followingStore, FORGOTTEN_HERE, keyOf, type Kind, type KeptDoor, sentOf, usesWith } from "./kept-store.ts";
 
 const USER = "99";
 const memory = (start: Record<string, string> = {}) => {
@@ -137,4 +140,22 @@ test("sentOf and usesWith keep to lists, and to the newest 500 uses", () => {
   assert.equal(sentOf("usage", JSON.stringify(many))!.length, 500);
   assert.equal(usesWith(many, null).length, 500);
   assert.deepEqual(usesWith("not a list", null), []);
+});
+
+test("Forget takes the Brief's marks out of this browser too, under every name of the account, and leaves everything else and everyone else", async () => {
+  // The base keeps them under this key: brief-marks.ts, named for the app by kept-keys.ts.
+  assert.match(readFileSync(new URL("../../wxbase/packages/shell/src/brief-marks.ts", import.meta.url), "utf8"), /marksKey = \(user: string, apart\?: string\) => `wx\.brief\.\$\{user\}/);
+  const [me, before, other] = ["lines:Xk3v9Qm Lines account", "lines:Xk3v9Qm Dana", "lines:other1 Bo"];
+  const marks = JSON.stringify({ done: { "waiting-u1": "Marked done by you." }, later: { "sent-d1": true }, first: "sent-d1" });
+  const kept = { [`wx.lines.brief.${other}`]: marks, [`wx.lines.settings.${me}`]: "{}", [`wx.lines.ruleset-drafts.${me}`]: "[1]" };
+  const all = { ...kept, [`wx.lines.brief.${me}`]: marks, [`wx.lines.brief.${before}`]: marks, [keyOf("pins", me)]: PINS };
+  const store = (m: ReturnType<typeof memory>) => ({ ...m, key: (i: number) => [...m.m.keys()][i] ?? null, get length() { return m.m.size; } });
+  // Refused, nothing goes: the marks stay with the rest.
+  const no = memory(all);
+  assert.match((await followingStore(no, me, fakeDoor({}, { refuse: true }).door).forget())!, /nothing was forgotten/);
+  assert.deepEqual(Object.fromEntries(no.m), all);
+  const yes = store(memory(all));
+  assert.equal(await followingStore(yes, me, fakeDoor().door).forget(), null);
+  forgetOlder(yes, me, FORGOTTEN_HERE);
+  assert.deepEqual(Object.fromEntries(yes.m), kept);
 });

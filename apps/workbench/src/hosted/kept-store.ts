@@ -2,7 +2,7 @@
 // and what they opened, pinned and unpinned, which Suggested is ranked from. The base keeps each in the browser, under
 // wx.lines.<kind>.<person>. This store is the base's store over the browser's own: every write lands in the browser first, as before,
 // and then goes to the server, under the person's own account alone, by the orchestrator's decision dec17-notes-who. Their presses
-// on cards stay in the browser alone.
+// on cards stay in the browser alone, and Forget takes the Brief's marks out of it with the rest: the orchestrator's decision, Dec 21.
 //
 // The server is the record. The first time a browser meets it, the browser's own copy becomes the person's. After that, what the
 // server holds is what the browser shows, so a Forget on one device clears the others the next time each opens Lines. A write that
@@ -13,6 +13,8 @@ import { AT } from "./hosted-place.ts";
 
 export const KINDS = ["pins", "notes", "usage"] as const;
 export type Kind = (typeof KINDS)[number];
+/** What Forget takes out of this browser: those, and the Brief's marks, Done, Later and first, which are kept in the browser alone. */
+export const FORGOTTEN_HERE = [...KINDS, "brief"].map((what) => `wx.lines.${what}`);
 /** Of usage, what Suggested is ranked from. The rest stays in this browser. */
 const FOLLOWS = new Set(["open", "pin", "unpin"]);
 /** As the base keeps them: the newest 500. */
@@ -66,7 +68,7 @@ export type FollowingStore = KeyStore & {
   start(): Promise<void>;
   /** Sends every write still waiting. */
   flush(): Promise<void>;
-  /** Forgets all of it: the server's rows, then this browser's copy. Null when done, or why not. */
+  /** Forgets all of it: the server's rows, then this browser's copy, and the Brief's marks here. Null when done, or why not. */
   forget(): Promise<string | null>;
 };
 
@@ -148,7 +150,7 @@ export function followingStore(base: KeyStore, user: string, door: KeptDoor, { w
       timers.clear();
       const why = await door.forget().catch(() => "This Lines did not answer, so nothing was forgotten. Try again.");
       if (why) return why;
-      for (const kind of KINDS) base.removeItem(keyOf(kind, user));
+      for (const what of FORGOTTEN_HERE) base.removeItem(`${what}.${user}`);
       base.removeItem(dirtyKey(user));
       return null;
     },

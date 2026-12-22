@@ -254,13 +254,19 @@ test("a race stopped part way, by its cap or by a person, leaves the models abou
   let calls = 0;
   const dear: Ask = async (m, job, state, o) => ({ ...(await asTold(m, job, state, o)), costUsd: 0.01 });
   const NONE = "No model finished, so there are no lines.";
-  const timed: Ask = async (m, job, state, o) => (await soon(4), asTold(m, job, state, o));
+  // Its time runs out at a counted call, as a person's stop does, with the very reason AbortSignal.timeout gives. How many calls fit
+  // in a real clock is the machine's to say: on one short of memory, Dec 21, a model was asked 9 in 150 ms.
+  const ranOut = AbortSignal.timeout(1);
+  while (!ranOut.aborted) await soon(1);
+  const late = new AbortController();
+  let timedCalls = 0;
+  const timed: Ask = async (m, job, state, o) => (await soon(4), ++timedCalls === 100 && late.abort(ranOut.reason), asTold(m, job, state, o));
   for (const [how, ask, words, next] of [
     [{ capUsd: 1 }, dear, "Stopped before passing 100.0 cents.", `${NONE} The cap stopped it: race fewer models or fewer cases, or give it a higher cap.`],
     [{ signal: stop.signal }, async (m, job, state, o) => (++calls === 100 && stop.abort(), asTold(m, job, state, o)), "Stopped when asked.", `${NONE} A person stopped it: race it again to the end, or with fewer models or fewer cases.`],
-    [{ signal: () => AbortSignal.timeout(150) }, timed, "Stopped when its time was up.", `${NONE} Its time ran out: race fewer models or fewer cases.`],
-  ] as [{ signal?: AbortSignal | (() => AbortSignal) }, Ask, string, string][]) {
-    const { run, apart } = await sideBySide(120, { ask, how: { ...how, ...(typeof how.signal === "function" ? { signal: how.signal() } : {}) }, more });
+    [{ signal: late.signal }, timed, "Stopped when its time was up.", `${NONE} Its time ran out: race fewer models or fewer cases.`],
+  ] as [{ signal?: AbortSignal }, Ask, string, string][]) {
+    const { run, apart } = await sideBySide(120, { ask, how, more });
     assert.equal(run.stopped, words);
     assert.ok(apart <= 7, `${apart} apart`);
     for (const m of run.models) {
@@ -386,22 +392,26 @@ test("an issue open again is on no list: it is found by number, and left out whe
 });
 
 test("a GitHub that hangs is given up on in time, by number and on the list, though what sends passes no signal on", async () => {
-  const short = { question: 30, questions: 60, page: 30, list: 120 };
+  // Short only where something hangs: a list that answers keeps its own time, since a slow machine may not fit its pages in less.
+  const hung = { question: 30, questions: 60 };
+  const short = { ...hung, page: 30, list: 120 };
   const by = standIn(250, { question: never });
-  assert.equal((await issuesByNumber(idsTo(250), by.reader, short)).words.size, 248, "the questions hang, and the list answers");
+  assert.equal((await issuesByNumber(idsTo(250), by.reader, hung)).words.size, 248, "the questions hang, and the list answers");
   const began = Date.now();
   await assert.rejects(issuesByNumber(idsTo(250), standIn(250, { question: never, page: never }).reader, short), /did not answer in time/);
-  assert.ok(Date.now() - began < 1_500);
+  // The package's own shortest limit is 15 seconds, for one question, so under 10 still proves the short ones were kept, and a stall
+  // of a few seconds fails nothing.
+  assert.ok(Date.now() - began < 10_000);
   // An answer whose body never ends is one that hangs too.
   const half = () => new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode("{")) }));
-  assert.equal((await issuesByNumber(idsTo(20), standIn(20, { question: half }).reader, short)).words.size, 18);
+  assert.equal((await issuesByNumber(idsTo(20), standIn(20, { question: half }).reader, hung)).words.size, 18);
 });
 
 test("a list that never ends, or is no list, ends all the same", async () => {
   const question = () => new Response("", { status: 403 });
   const full = () => Response.json(Array.from({ length: 100 }, (_, i) => ({ number: 5_000 + i, title: "x", body: null, labels: [] })));
   await assert.rejects(issuesByNumber(idsTo(20), standIn(20, { question, page: full }).reader, { list: 100 }), /did not answer in time/);
-  await assert.rejects(issuesByNumber(idsTo(20), standIn(20, { question, page: () => Response.json({ message: "Made up." }) }).reader, { list: 100 }), /could not be read/);
+  await assert.rejects(issuesByNumber(idsTo(20), standIn(20, { question, page: () => Response.json({ message: "Made up." }) }).reader), /could not be read/);
 });
 
 test("a page that fails for the moment is asked once more, and a list that breaks off is refused whole", async () => {

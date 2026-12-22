@@ -236,7 +236,13 @@ export function hostedPlace({ fetch: get, go, running = null, races = false, bui
 /** A draft a member sent the owner, as the server keeps it. */
 export type SentDraft = { id: string; by: string; rule: unknown; labels: unknown; sentAt: string };
 /** The owner's drafts sent by others: server/drafts.ts. */
-export type Inbox = { list(): readonly SentDraft[]; listen(heard: () => void): () => void; refresh(): Promise<void>; take(id: string): Promise<boolean> };
+export type Inbox = { list(): readonly SentDraft[]; /** `read` is whether it was just read, and not only changed here or as last read. */ listen(heard: (read: boolean) => void): () => void; /** Whether they could be read. When not, the list is as last read. */ refresh(): Promise<boolean>; take(id: string): Promise<{ took: Took; /** Its words as the server let them go, where it said them. One sent again keeps its id, so they may be newer than the list's. */ words?: { rule: unknown; labels: unknown } }> };
+/**
+ * What became of a draft on a press that takes it. Taken: by this press, the server says. Gone: before this press, by another. Still: not
+ * taken, and there on reading again. Lost: no answer came, and it is not there on reading again, so this press took it, or another did.
+ * Unknown: no answer came, and the drafts could not be read again either.
+ */
+export type Took = "taken" | "gone" | "still" | "lost" | "unknown";
 /** Sends a draft of one's own to the owner. Null when it was sent, or why not, in words. */
 export type Outbox = (draft: { key: string; rule: unknown; labels: unknown }) => Promise<string | null>;
 
@@ -244,9 +250,21 @@ const NOT_SENT = "This Lines did not answer, so it was not sent. Check that you 
 
 export function inbox(get: typeof fetch): Inbox {
   let all: readonly SentDraft[] = [];
-  const ears = new Set<() => void>();
-  const tell = () => {
-    for (const e of ears) e();
+  const ears = new Set<(read: boolean) => void>();
+  const tell = (read: boolean) => {
+    for (const e of ears) e(read);
+  };
+  const refresh = async (): Promise<boolean> => {
+    let read = false;
+    try {
+      const res = await get(AT.drafts, { headers: { accept: "application/json" } });
+      const b = (await res.json()) as { drafts?: SentDraft[] };
+      if (res.ok && Array.isArray(b.drafts)) [all, read] = [b.drafts, true];
+    } catch {
+      // As last read.
+    }
+    tell(read);
+    return read;
   };
   return {
     list: () => all,
@@ -254,22 +272,21 @@ export function inbox(get: typeof fetch): Inbox {
       ears.add(h);
       return () => void ears.delete(h);
     },
-    async refresh() {
-      try {
-        const res = await get(AT.drafts, { headers: { accept: "application/json" } });
-        const b = (await res.json()) as { drafts?: SentDraft[] };
-        if (res.ok && Array.isArray(b.drafts)) all = b.drafts;
-      } catch {
-        // As last read.
-      }
-      tell();
-    },
+    refresh,
     async take(id) {
       const res = await get(AT.drafts, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ do: "take", id }) }).catch(() => null);
-      if (!res?.ok) return false;
-      all = all.filter((d) => d.id !== id);
-      tell();
-      return true;
+      const b = (await res?.json().catch(() => null)) as { id?: unknown; taken?: unknown; rule?: unknown; labels?: unknown } | null | undefined;
+      // This Lines' own answer names the draft. Any other page's, as a network's own sign-in, is no answer.
+      if (res?.ok && b?.id === id) {
+        all = all.filter((d) => d.id !== id);
+        tell(false);
+        if (b.taken === false) return { took: "gone" };
+        return { took: "taken", ...(b.rule && b.labels ? { words: { rule: b.rule, labels: b.labels } } : {}) };
+      }
+      if (!(await refresh())) return { took: "unknown" };
+      if (all.some((d) => d.id === id)) return { took: "still" };
+      // Refused, so this press took nothing. Any other answer may have come after the server let it go.
+      return { took: res && res.status >= 400 && res.status < 500 ? "gone" : "lost" };
     },
   };
 }

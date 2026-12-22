@@ -1,11 +1,9 @@
 // The undo guard, as the Brief acts on it.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 
 import "./agent-imports.ts";
+import { tempFolder } from "./temp.ts";
 import { band, TicketStore, type Line, type Store, type Ticket } from "@eve-lines/lane";
 
 import { asActed, shutFor, shutRules, UNDO_GUARD_BUILT } from "../agent/lib/act.ts";
@@ -57,8 +55,7 @@ function oneRuleAtATime(store: Store, read: [string, string | undefined][]): Sto
 }
 
 test("one rule's own filings say whether its file line is shut, as every ticket does, with the owner's reopen of that rule", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "lines-guard-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = tempFolder("lines-guard-");
   const store = new TicketStore(dir);
   store.put(...history("type", `uuu${"a".repeat(17)}`), ...history("priority", `uuu${"a".repeat(18)}`), ...history("area", "uuaau"));
   const late = "2026-12-10T00:01:00.000Z";
@@ -74,10 +71,9 @@ test("one rule's own filings say whether its file line is shut, as every ticket 
 });
 
 test("the ask tool reads one rule's last filings and never every ticket, and a file line the guard shut answers likely", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "lines-guard-"));
+  const dir = tempFolder("lines-guard-");
   const before = { model: process.env.LINES_DECISION_MODEL, vercel: process.env.VERCEL_ENV };
   t.after(() => {
-    rmSync(dir, { recursive: true, force: true });
     for (const [name, was] of [["LINES_DECISION_MODEL", before.model], ["VERCEL_ENV", before.vercel]] as const) if (was === undefined) delete process.env[name]; else process.env[name] = was;
   });
   process.env.LINES_DECISION_MODEL = "mock";

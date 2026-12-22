@@ -4,17 +4,17 @@
 //
 //   node agents/brief/scripts/prove-mount.mjs
 import { execSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { check, finish, wait, withEve } from "./harness.mjs";
 import { packMount } from "./pack-mount.mjs";
 import { exported, RULES } from "./export-rules.mjs";
+import { tempFolder } from "../test/temp.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-const temp = mkdtempSync(join(tmpdir(), "lines-mount-"));
+const temp = tempFolder("lines-mount-");
 const app = join(temp, "app");
 const put = (file, text) => {
   mkdirSync(dirname(join(app, file)), { recursive: true });
@@ -30,8 +30,11 @@ try {
   check("It holds no source, no test, and no env file", files.every((f) => /^(dist\/|README\.md$|LICENSE$|package\.json$)/.test(f)));
   check("It is still marked private, so nothing can publish it", JSON.parse(readFileSync(join(temp, "packed/build/package.json"), "utf8")).private === true);
 
-  // A fresh eve app, and then SKILL.md's steps, for each rule.
-  put("package.json", JSON.stringify({ name: "fresh", private: true, type: "module", dependencies: { eve: "1.19.0" }, devDependencies: { "just-bash": "^3.6.2" } }, null, 2));
+  // A fresh eve app, and then SKILL.md's steps, for each rule. Its eve, and the ai that eve needs, are the ones the mount's own
+  // package.json names, so they cannot part from it. They are written in the app's file, as eve init writes them, and not in a
+  // command: on Windows the shell takes the ^ out of a range that has no quotes, and the lowest version is installed.
+  const { dependencies: { ai }, devDependencies: { eve } } = JSON.parse(readFileSync(join(root, "agents/brief/mount/package.json"), "utf8"));
+  put("package.json", JSON.stringify({ name: "fresh", private: true, type: "module", dependencies: { ai, eve }, devDependencies: { "just-bash": "^3.6.2" } }, null, 2));
   put("agent/instructions.md", "You are a test.\n");
   // Its model is scripted: it calls the tool its message names, then says what it heard.
   put("agent/agent.ts", `import { defineAgent } from "eve";
@@ -44,7 +47,7 @@ export default defineAgent({
 });
 `);
   const install = (what) => execSync(`pnpm add --ignore-workspace ${what}`, { cwd: app, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  install(`"${tarball}" ai@^7.1.1`); // step 1. ai is for the scripted decision model, below.
+  install(`"${tarball}"`); // step 1
   const rules = exported();
   const act = (text) => text.replace(/    \/\/ Your code goes here[\s\S]*?\n  \},/, '    appendFileSync(process.env.PROOF_FILE!, `${about} ${pick}\\n`);\n  },').replace("import lines", 'import { appendFileSync } from "node:fs";\nimport lines');
   for (const { id } of rules) {

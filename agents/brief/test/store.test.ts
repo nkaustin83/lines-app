@@ -1,18 +1,18 @@
 // Where the Brief keeps things: files here, Postgres in production alone. The whole Brief is run on a real Postgres,
 // PGlite, which answers later, as Neon does. So a call not waited for shows here.
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import "./agent-imports.ts";
+import { tempFolder } from "./temp.ts";
 import { makeTables, PostgresStore, TicketStore, type Sql } from "@eve-lines/lane";
 
 const OWNER = "slack:T0LINES:U0NATE";
-const dir = mkdtempSync(join(tmpdir(), "lines-store-"));
+const dir = tempFolder("lines-store-");
 Object.assign(process.env, { LINES_SPIKE: "1", LINES_DECISION_MODEL: "mock", LINES_OWNER: OWNER, LINES_STORE_DIR: dir });
 delete process.env.GITHUB_API_BASE_URL;
 const { openKeep, StoreError, useKeep } = await import("../agent/lib/store.ts");

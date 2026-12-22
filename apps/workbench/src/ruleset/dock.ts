@@ -1,5 +1,5 @@
 // The dock, for Rules. A rule asked for there lands in Rules as a draft, and the dock says so, so it covers no other place:
-// the base puts a plug's draft over the whole stage, door 15. And an ask to accept is answered by code, with no model: only
+// until 0.7.5 the base put a plug's draft over the whole stage, door 15. And an ask to accept is answered by code, with no model: only
 // Nate's press of Convert accepts a rule. Nate, Dec 9: "use the dock to create a rule and then convert that dock draft rule
 // into their ruleset".
 import type { Rule } from "@eve-lines/shapes";

@@ -2,16 +2,21 @@
 // this machine, and a watcher that writes down every call beyond this machine and stops it. No env file is read.
 import { execSync, spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { tempFolder } from "../test/temp.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const agentDir = join(here, "..");
 export const watcher = `--import ${pathToFileURL(join(here, "watch-network.mjs")).href}`;
-export const work = mkdtempSync(join(tmpdir(), "lines-proof-"));
+/**
+ * Where a proof keeps what it writes, gone when the proof ends. Run by anything else, what is in it stays: the workbench's stage.mjs
+ * leaves its pictures there, and says where, for a person to look at once it has stopped.
+ */
+export const work = tempFolder("lines-proof-", { keep: !basename(process.argv[1] ?? "").startsWith("prove-") });
 export const OUTSIDE = /(^|\.)(slack\.com|github\.com|githubusercontent\.com)$/;
 /** Made-up names, all of them: no proof names a real workspace, person, or repo. */
 export const BRIEF_CHANNEL = "C0MADEUP01";
