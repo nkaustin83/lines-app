@@ -66,9 +66,9 @@ Its lines
                                   made-up race. Add --look paper, or --look night, and --still for less motion. It is
                                   drawn in braille's dots. B switches to squares as it runs, and --blocks starts there.
                                   Squares are half-blocks in two colours and octants, so they need a font with octants.
-                                  Lines Grid Mono, in packages/watch/fonts, has them, and dots with no band between
-                                  rows. If you see boxes, press B again. --braille, the dots, is the default now, and
-                                  is still taken.
+                                  Lines Grid Mono, in packages/watch/fonts, draws the dots and the squares. The README
+                                  says how to install it, and which sizes to use. If you see boxes, press B again.
+                                  --braille, the dots, is the default now, and is still taken.
   lines watch --check-font        Shows how this terminal's font draws the dots and the squares. No race is started.
   lines except <rule> --model <id>
                                   Let a model that keeps what it is sent race it, on public or made-up cases only.

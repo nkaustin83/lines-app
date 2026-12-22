@@ -29,8 +29,8 @@ test("Squares reproduces every opaque Carbon pixel and both independent halves o
       const accents = look === "night"
         ? [["#84458e", "#e879f9", "#f1adfb"], ["#5f811a", "#a6e22e", "#c9ed80"]]
         : [["#4f245b", "#8a3fa0", "#b88ac5"], ["#1e410f", "#35721a", "#84a973"]];
-      for (const accent of accents) {
-        app.press("down");
+      for (const [i, accent] of accents.entries()) {
+        app.press(String(i + 2));
         app.advance(0);
         const palette = [...silver, ...accent];
         let pairs = 0;

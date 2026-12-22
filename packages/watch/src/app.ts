@@ -158,6 +158,8 @@ export function watchApp(
     leaving = true;
     quit();
   }
+  /** The moment on the screen. In less motion it goes on by the half second, and the board stands between. */
+  const shownAt = () => (reduced && playing ? Math.floor(at / 500) * 500 : at);
   function restart() {
     at = reduced ? 0 : -OUT_MS;
     playing = true;
@@ -199,10 +201,13 @@ export function watchApp(
         index = wrap(index + (key === "left" ? -1 : 1), TRACKS.length);
         break;
       case "up":
-      case "down":
-        selected = wrap(selected + (key === "up" ? -1 : 1), plan.grid.length);
+      case "down": {
+        // One row up or down the board as it stands now, and round at its ends. The race's file has an order of its own.
+        const board = stage.boardAt(shownAt());
+        selected = board[wrap(board.indexOf(selected) + (key === "up" ? -1 : 1), board.length)]!;
         camera = "focus";
         break;
+      }
       case "p": {
         const pass = stage.moves.find((m) => m.time > at + 1750) ?? stage.moves[0];
         if (pass) {
@@ -284,7 +289,7 @@ export function watchApp(
       );
       return next(frame);
     }
-    const shown = reduced && playing ? Math.floor(at / 500) * 500 : at;
+    const shown = shownAt();
     const key = [columns, rows, index, shown, look, camera, selected, reduced, playing, speed, stacked, blocks].join(":");
     if (!oldPage || key !== oldKey) {
       oldPage = drawing(blocks)({

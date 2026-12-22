@@ -22,10 +22,10 @@ export function fontCheck(): string[] {
   for (let i = 0; i < 256; i += 16) lines.push("  " + DOTS.slice(i, i + 16).join("") + "        " + SQUARES.slice(i, i + 16).join(""));
   lines.push(
     "",
-    "Even dots with no dark line between rows, and squares that fill their cells, mean the font is right.",
+    "Even dots with no dark line between rows, and squares that fill their cells, mean the font and its size are right.",
     "Squares paint most cells as a half-block in two colours, and the rest as octants. Boxes or diamonds mean this font",
-    "has no octants: in the race, press B for dots. Lines Grid Mono, in packages/watch/fonts, draws both with no band:",
-    "see THIRD-PARTY-NOTICES.md.",
+    "has no octants: in the race, press B for dots. Lines Grid Mono, in packages/watch/fonts, draws both.",
+    "The README says how to install it, and which sizes to use.",
   );
   return lines;
 }

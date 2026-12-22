@@ -217,12 +217,16 @@ Each says whether it is sure or likely, which model answered, and what the call 
 
 ## Watch a race in your terminal
 
+You need Node 24 or later and pnpm 10. Clone this repo, and run `pnpm install` in it first. Then:
+
 ```sh
 pnpm lines watch
-pnpm lines watch size
+pnpm lines watch type
 ```
 
-The first plays a made-up race that comes with Lines. The second plays your rule's last race again. Neither calls a model, and nothing is spent. Not at a terminal, such as in a pipe, it says the race's result in words instead.
+The first plays a made-up race that comes with Lines. The second plays the last race of the rule `type` again, once you have raced it. Neither calls a model, and nothing is spent. Not at a terminal, such as in a pipe, it says the race's result in words instead.
+
+It needs at least 80 columns by 24 rows. It opens in paper on a light terminal, and in night on a dark one, or where the terminal does not say which it is.
 
 It starts on the director, the camera that cuts between shots by itself. The keys:
 
@@ -231,33 +235,37 @@ It starts on the director, the camera that cuts between shots by itself. The key
 - **C** changes the camera: the director, the circuit, the chase, and focus.
 - **D** or **Escape** goes back to the director. The race starts there, so D changes nothing until you pick another camera.
 - **P** jumps to just before the next pass.
-- **1**, **2**, **3**, and on, follow that model. Its number again goes back to the director. **Up** and **Down** follow the model above or below.
+- **1**, **2**, **3**, and on, each follow one model, the same one all race, whatever its place. Its number again goes back to the director. **Up** and **Down** follow the model one row above or below it on the board, and go round at its ends.
 - **=** goes faster and **-** slower, from half speed to double.
 - **Left** and **Right** change the circuit.
 - **L** changes the look, paper or night. **M** changes the motion, as `--still` does. **T** changes the layout. **B** switches between dots and squares.
 - **Q** quits.
 
-Dots are the default. `--blocks` starts in squares, `--still` with less motion, and `--look paper` or `--look night` in that look. With `NO_COLOR` set, it draws in no colour, and keeps the shapes and each model's name.
+Dots are the default. `--blocks` starts in squares, `--still` with less motion, on the circuit's map, and `--look paper` or `--look night` in that look. With `NO_COLOR` set, it draws in no colour, and keeps the shapes and each model's name.
 
 ### The font
 
-The dots are braille, and in most fonts braille leaves a thin dark band between rows. The squares are half-blocks in two colours, and octants, and many fonts have no octants. Lines Grid Mono has both, with no band. It is in `packages/watch/fonts`, made from Microsoft's Cascadia Mono, under the SIL Open Font License. [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) says more.
+The dots are braille, and in many fonts braille leaves a thin dark band between rows. The squares are half-blocks in two colours, and octants, and many fonts have no octants. Lines Grid Mono draws both. It is in `packages/watch/fonts`, made from Microsoft's Cascadia Mono, under the SIL Open Font License. [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) says more.
+
+Use it at size 12 or 18. There the rows meet with no band, and the squares join with no seam. At some other sizes, such as 10, 13 and 16, a thin line can show between rows. All of this was measured at a screen scale of 100%.
 
 To install it:
 
 - **Windows:** select both `.ttf` files, right-click, and Install.
 - **macOS:** open each in Font Book, and press Install.
-- **Linux:** copy both to `~/.local/share/fonts`, and run `fc-cache -f`.
+- **Linux:** run `mkdir -p ~/.local/share/fonts && cp packages/watch/fonts/*.ttf ~/.local/share/fonts/ && fc-cache -f`. Then `fc-list | grep 'Lines Grid Mono'` shows two lines.
 
-Then choose Lines Grid Mono in your terminal, with no added line spacing:
+Then choose it in your terminal, with no added line spacing:
 
-- **Windows Terminal:** Settings, your profile, Appearance, Font face, Lines Grid Mono, and Line height 1.
-- **WezTerm:** `font = wezterm.font('Lines Grid Mono')`, `line_height = 1`, and `custom_block_glyphs = false`.
-- **Any other terminal:** choose Lines Grid Mono, and no added line spacing.
+- **Windows Terminal:** Settings, your profile, Appearance, Font face, Lines Grid Mono, and Font size 12. Leave Line height as it is.
+- **GNOME Terminal:** Preferences, your profile, Text, Custom font, Lines Grid Mono 12, and Cell spacing 1.00.
+- **Alacritty:** in `~/.config/alacritty/alacritty.toml`, under `[font]`, `size = 12` and `normal = { family = "Lines Grid Mono" }`.
+- **WezTerm:** in `.wezterm.lua` in your home folder, `config.font = wezterm.font('Lines Grid Mono')`, `config.font_size = 12`, and `config.custom_block_glyphs = false`. Not tried yet.
+- **Any other terminal:** choose Lines Grid Mono, size 12, and no added line spacing.
 
 `pnpm lines watch --check-font` shows how your terminal draws the dots and the squares. It starts no race.
 
-**What was tried:** Windows Terminal, on Windows, only. A Mac and Linux are not tried yet. If squares show as boxes, press B for dots.
+**What was tried:** Windows Terminal on Windows, and GNOME Terminal and Alacritty on Ubuntu 24.04, on a virtual screen. A Mac and WezTerm are not tried yet. If squares show as boxes, press B for dots.
 
 ## How it sits beside EVE's `auto()`
 

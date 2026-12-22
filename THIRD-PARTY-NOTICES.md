@@ -33,7 +33,7 @@ SOFTWARE.
 ## Lines Grid Mono, a font made from Cascadia Mono
 
 - **Where:** `packages/watch/fonts`, in Regular and Bold, with the license beside them in `OFL.txt`. Each file is held to its hash in `packages/watch/fonts/SHA256SUMS.txt`, so it is only ever copied, never re-saved.
-- **From:** Cascadia Mono 2407.24, by Microsoft, https://github.com/microsoft/cascadia-code/releases/tag/v2407.24. The letters are Cascadia's own outlines. The braille dots and the squares are redrawn on an even grid, so a race's rows meet with no dark band between them.
+- **From:** Cascadia Mono 2407.24, by Microsoft, https://github.com/microsoft/cascadia-code/releases/tag/v2407.24. The letters are Cascadia's own outlines. The braille dots and the squares are redrawn on an even grid, so at the sizes the README names a race's rows meet with no dark band between them.
 - **License:** the SIL Open Font License 1.1, in `packages/watch/fonts/OFL.txt`, word for word. It names "Cascadia Code" as a Reserved Font Name, which this font does not use. The MIT License does not cover it.
 
 ## The terminal framework behind `lines watch`

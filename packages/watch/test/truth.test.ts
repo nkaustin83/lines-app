@@ -94,7 +94,7 @@ test("on all 16 circuits no car lies over another, close by or from above, from 
       }
 });
 
-const open = (run: RaceRun, how: { madeUp?: boolean; kept?: string } = {}, columns = 120, rows = 38) => {
+const open = (run: RaceRun, how: { madeUp?: boolean; kept?: string; still?: boolean } = {}, columns = 120, rows = 38) => {
   const { app } = watchTest({ run, kept: "cases/race/one.json", madeUp: false, look: "night", date: "Dec 19, 2026", ...how }, { columns, rows });
   app.advance(1);
   return app;
@@ -138,6 +138,83 @@ test("pause, seek, the next pass, another circuit, another camera, a resize and 
     }
     assert.ok(seen > 90, `${seen} screens were read`);
   }
+});
+
+test("Up and Down follow the model one row up or down the board as it stands, and go round at its ends, while a number keeps its model", () => {
+  const shipped = parseRaceRun(JSON.parse(readFileSync(new URL("../../shapes/examples/race.made-up.json", import.meta.url), "utf8")));
+  const races = [
+    { run: shipped, how: { madeUp: true, kept: "packages/shapes/examples/race.made-up.json" }, moments: [4_550, 14_400, 60_000] },
+    { run: RACES.three, how: {}, moments: [700, 9_000, 60_000] },
+    { run: RACES.eight, how: {}, moments: [4_000, 15_000, 60_000] },
+  ];
+  let turned = 0;
+  for (const { run, how, moments } of races)
+    for (const at of moments) {
+      const app = open(run, how);
+      const key = (k: string) => { app.press(k); app.advance(1); };
+      key("x");
+      app.advance(OUT_MS + at);
+      // Paused, or at the flag, the board stands: each press is held to the very rows a person sees.
+      if (/ Ⅱ|^Ⅱ/.test(app.screen().join("\n"))) key("space");
+      const ids = run.models.map((m) => m.id);
+      const names = ids.map((id) => nameOf(id, ids));
+      const followed = () => names.findIndex((n) => app.screen().join("\n").includes(`FOLLOW / ${n.toUpperCase()}`));
+      const marked = () => app.screen().map((l) => /(?:^ *|│ )(?:\d\d|--) {2}▶\s*(\S+)/.exec(l)?.[1]).filter(Boolean);
+      // The rows a person sees. Eight models do not all fit, so there the rest of the order is the race's own at that moment.
+      const rows = app.screen().map((l) => /(?:^ *|│ )(?:\d\d|--) {2}[▌▶]\s*(\S+)\s+\d+\s+\d+\s/.exec(l)?.[1]).filter((n) => n !== undefined).map((n) => names.indexOf(n));
+      const plan = planOf(replayOf(run)), film = createStage(plan, false);
+      const board = rows.length === ids.length ? rows : sceneAt(plan.replay, plan, film.raceTime(Math.min(at, film.duration)), { still: true }).cars.map((c) => c.car);
+      assert.ok(rows.length >= 3 && rows.every((id, i) => id === board[i]), `${rows} is the top of ${board}`);
+      assert.deepEqual([...board].sort((a, b) => a - b), ids.map((_, i) => i));
+      if (board.some((id, i) => id !== i)) turned++;
+      for (const [from, step, k] of [[0, 1, "down"], [2, -1, "up"]] as const) {
+        key(String(from + 1));
+        assert.equal(followed(), from, "a number follows its own model, wherever it stands");
+        for (let i = 1; i <= ids.length + 1; i++) {
+          key(k);
+          const want = board[(((board.indexOf(from) + step * i) % ids.length) + ids.length) % ids.length]!;
+          assert.equal(followed(), want, `${k} ${i} from ${names[from]} at ${at}, on the board ${board.map((id) => names[id])}: ${names[followed()]} and not ${names[want]}`);
+          assert.deepEqual(marked(), [names[want]], "and the marker is on its row");
+        }
+        // Off again, so the next number is not a second press of the same one.
+        key("d");
+      }
+    }
+  assert.ok(turned >= 5, `the board stood in another order than the race's file at ${turned} of 9 moments`);
+});
+
+test("in still motion Up and Down go by the board on the screen, which stands for half a second, and not by one that is not shown yet", () => {
+  const shipped = parseRaceRun(JSON.parse(readFileSync(new URL("../../shapes/examples/race.made-up.json", import.meta.url), "utf8")));
+  // Moments inside a half second whose board changed after it began: the screen still shows the board of its start.
+  const races = [
+    { run: shipped, how: { madeUp: true, kept: "packages/shapes/examples/race.made-up.json" }, moments: [5_750, 11_460, 19_300, 25_900, 36_200] },
+    { run: RACES.three, how: {}, moments: [800, 6_430] },
+  ];
+  for (const { run, how, moments } of races)
+    for (const at of moments) {
+      const names = run.models.map((m) => nameOf(m.id, run.models.map((x) => x.id)));
+      const board = (app: ReturnType<typeof open>) => app.screen().map((l) => /(?:^ *|│ )\d\d {2}([▌▶])\s*(\S+)\s+\d+\s+\d+\s/.exec(l)).filter((m) => m !== null).map((m) => ({ name: m[2]!, marked: m[1] === "▶" }));
+      const at0 = (ms: number) => {
+        const app = open(run, { ...how, still: true });
+        app.advance(ms);
+        return app;
+      };
+      const rows = board(at0(at)).map((r) => r.name);
+      assert.deepEqual(rows, board(at0(Math.floor(at / 500) * 500)).map((r) => r.name), "the screen stands at the start of its half second");
+      assert.notDeepEqual(rows, board(at0(Math.ceil(at / 500) * 500)).map((r) => r.name), "and the board changes before the next one");
+      for (const [from, name] of names.entries())
+        for (const [k, step] of [["down", 1], ["up", -1]] as const) {
+          const app = at0(at);
+          for (const key of [String(from + 1), k]) {
+            app.press(key);
+            app.advance(0);
+          }
+          const seen = board(app);
+          assert.deepEqual(seen.map((r) => r.name), rows, "the screen has not moved on");
+          const want = rows[(rows.indexOf(name) + step + rows.length) % rows.length];
+          assert.deepEqual(seen.filter((r) => r.marked).map((r) => r.name), [want], `${k} from ${name} at ${at}, on the board ${rows}`);
+        }
+    }
 });
 
 test("the clock goes as time goes, stands while paused, is at the pass after the key for it, and is not moved by another circuit, camera or look", () => {

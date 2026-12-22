@@ -78,9 +78,42 @@ test("with a rule it is that rule's newest kept race, a real one before the mock
   assert.match(r.said, /^size's race of Dec 10, 2026\. No model is called\./);
   assert.match(r.said, /Kept in cases\/race\/size-new\.json\./);
   assert.deepEqual(everything(root), before);
-  const none = await lines(root, "watch shape");
-  assert.equal(none.code, 1);
-  assert.equal(none.said, "There is no kept race of shape. lines race shape runs one, and lines watch alone replays a made-up one.");
+});
+
+test("with no kept race it says whether there is such a rule at all, and sends no one to race a rule that is not there", async () => {
+  const rule = (id: string) => JSON.stringify({ kind: "lines-rule", version: 1, id, question: "Made up: which is it?", options: [{ id: "big", sentence: "It is big." }, { id: "small", sentence: "It is small." }], wayOut: null, floor: "ask", undo: true, outsideEffect: false, askOnly: [], draftedBy: "made-up-person", acceptedBy: null, acceptedAt: null });
+  const put = (root: string, id: string, text = rule(id)) => {
+    mkdirSync(join(root, "rules", id), { recursive: true });
+    writeFileSync(join(root, "rules", id, "rule.json"), text);
+  };
+  const today = (id: string) => `There is no kept race of ${id}. lines race ${id} runs one, and lines watch alone replays a made-up one.`;
+  const said = async (root: string, id: string) => {
+    const before = everything(root);
+    const r = await lines(root, `watch ${id}`);
+    assert.deepEqual(everything(root), before);
+    return [r.code, r.said];
+  };
+
+  const root = folder({ "gone.json": race({ rule: "gone", ranAt: "2026-12-10T12:00:00.000Z" }) });
+  put(root, "shape");
+  put(root, "color");
+  assert.deepEqual(await said(root, "size"), [1, "There is no rule size. There is: color, shape. lines watch alone replays a made-up race."]);
+  assert.deepEqual(await said(root, "shape"), [1, today("shape")], "a rule that is there, and has no race yet");
+  const gone = await lines(root, "watch gone");
+  assert.equal(gone.code, 0, "a kept race still plays when its rule was removed");
+  assert.match(gone.said, /^gone's race of Dec 10, 2026\. No model is called\./);
+
+  // Its own file is there and cannot be read, or names another rule: lines race says what is wrong with it.
+  put(root, "torn", "{ not a rule");
+  put(root, "misnamed", rule("other"));
+  for (const id of ["torn", "misnamed"]) assert.deepEqual(await said(root, id), [1, today(id)]);
+  assert.deepEqual(await said(root, "size"), [1, "There is no rule size. There is: color, shape. lines watch alone replays a made-up race."], "another rule's torn file hides nothing");
+
+  // No rules at all, and rules that cannot be read at all.
+  assert.deepEqual(await said(folder(), "size"), [1, "There is no rule size. lines watch alone replays a made-up race."]);
+  const shut = folder();
+  writeFileSync(join(shut, "rules"), "a file, where the folder goes");
+  assert.deepEqual(await said(shut, "size"), [1, today("size")]);
 });
 
 test("a race pressed on the web counts too, and the newest of the two places wins", async () => {
@@ -186,7 +219,12 @@ test("--check-font prints every dot and every square the race draws, in the engi
     assert.match(said[2]!, /^ {2}Dots +Squares +Top halves$/);
     assert.match(r.said, /A top half in one colour fills only the top of its cell, so stripes there are right\./);
     assert.match(r.said, /press B for dots/);
+    // The font's own words: where it is, and where to read how to install it. It promises no size: at some, a thin line remains.
+    assert.deepEqual(said.slice(-1), ["The README says how to install it, and which sizes to use."]);
+    assert.match(said.at(-2)!, /Lines Grid Mono, in packages\/watch\/fonts, draws both\.$/);
+    assert.doesNotMatch(r.said, /no band|THIRD-PARTY/);
   }
+  assert.doesNotMatch(HELP, /no band/);
   assert.deepEqual(everything(root), before);
 });
 

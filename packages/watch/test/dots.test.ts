@@ -30,8 +30,8 @@ test("Follow retains the garage pinstripes on both masters and changes accent wi
       app.advance(OUT_MS + 4549);
       app.press("t");
       app.advance(0);
-      for (const accent of look === "night" ? ["#e879f9", "#a6e22e"] : ["#8a3fa0", "#35721a"]) {
-        app.press("down");
+      for (const [i, accent] of (look === "night" ? ["#e879f9", "#a6e22e"] : ["#8a3fa0", "#35721a"]).entries()) {
+        app.press(String(i + 2));
         app.advance(0);
         let solid = 0;
         for (let y = 0; y < master.length; y += 4) {

@@ -4,6 +4,8 @@
 import { readFileSync } from "node:fs";
 
 import { parseRaceRun, reportOf, type RaceRun } from "@eve-lines/race";
+import { readRuleset } from "@eve-lines/rules";
+import { diskRepo } from "@eve-lines/rules/disk";
 
 import { Stop, type Flags, type Io } from "./cli.ts";
 import { database, latestRun, newest } from "./race.ts";
@@ -43,13 +45,27 @@ async function webRaces(io: Io, id: string): Promise<Kept[]> {
   }
 }
 
+/** Every rule here, when this one is not among them. Null when it is, in any state: its own file may be the one that cannot be read. */
+async function rulesWithout(io: Io, id: string): Promise<string[] | null> {
+  try {
+    const { rules, problems } = await readRuleset((await diskRepo(io.root).read()).files);
+    return rules.some((r) => r.id === id) || problems.some((p) => p.file.startsWith(`rules/${id}/`)) ? null : rules.map((r) => r.id);
+  } catch {
+    // The rules cannot be read at all, so nothing is said of them.
+    return null;
+  }
+}
+
 async function find(io: Io, id: string | undefined): Promise<Kept> {
   if (id === undefined) return { run: parseRaceRun(JSON.parse(readFileSync(MADE_UP, "utf8"))), kept: "packages/shapes/examples/race.made-up.json", madeUp: true };
   const here = latestRun(io, id);
   const all = [...(here ? [{ run: here.run, kept: here.path, madeUp: false }] : []), ...(await webRaces(io, id))];
   const found = newest(all);
-  if (!found) throw new Stop(`There is no kept race of ${id}. lines race ${id} runs one, and lines watch alone replays a made-up one.`);
-  return found;
+  if (found) return found;
+  // A race is looked for first, so one that is kept still plays after its rule is gone.
+  const others = await rulesWithout(io, id);
+  if (others) throw new Stop(`There is no rule ${id}.${others.length ? ` There is: ${others.join(", ")}.` : ""} lines watch alone replays a made-up race.`);
+  throw new Stop(`There is no kept race of ${id}. lines race ${id} runs one, and lines watch alone replays a made-up one.`);
 }
 
 const LOOKS = ["paper", "night"] as const;

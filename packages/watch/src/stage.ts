@@ -481,12 +481,15 @@ export function createStage(plan: Plan, illustrated = false, dense = false) {
       return { ...line, id, d, a: line.a + slip, v, slip, brake: p.braking };
     });
   }
+  const sceneOf = (t: number) => (t < 0 ? sceneAt(plan.replay, plan, t + OUT_MS) : sceneAt(plan.replay, plan, t, { still: true }));
+  /** The models in the order of the board's rows at a moment of the film: the very scene that frame() draws its board from. */
+  const boardAt = (ms: number): number[] => sceneOf(raceTime(ms)).cars.map((c) => c.car);
   type State = ReturnType<typeof stateAt>;
   function stateAt(route: Route, ms: number) {
     const t = raceTime(ms);
     const world = roadWorld(route),
       cars = poses(world, t);
-    const scene = t < 0 ? sceneAt(plan.replay, plan, t + OUT_MS) : sceneAt(plan.replay, plan, t, { still: true });
+    const scene = sceneOf(t);
     return {
       route,
       world,
@@ -1124,5 +1127,5 @@ export function createStage(plan: Plan, illustrated = false, dense = false) {
     const screen = view.map ? aerial(grid, state, route, art) : racingView(grid, state, view, art);
     return { grid, view, screen, state, art };
   }
-  return { frame, moves, duration: demo.ms, filmTime, raceTime, marks: plan.lines.map(filmTime), cuts };
+  return { frame, boardAt, moves, duration: demo.ms, filmTime, raceTime, marks: plan.lines.map(filmTime), cuts };
 }
