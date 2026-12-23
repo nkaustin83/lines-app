@@ -1,5 +1,5 @@
 // The rule surface's words, at 4.5 to 1 or more in light and dark, read from the CSS it ships and Lines' look. Planned
-// to fail on the old colors: system colors, which the Canvas's shadow root keeps light, so the labels drew black on the
+// to fail on the old colors: system colors, which the Canvas's shadow root kept light then, so the labels drew black on the
 // dark frame.
 import assert from "node:assert/strict";
 import { test } from "node:test";

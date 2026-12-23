@@ -483,6 +483,8 @@ test("a race going is in Current work, and the Work pane follows it live to its 
     await shot(page, `shell-3-race-live-${scheme}`);
     gate.allowed = 15;
     await expect(events.last()).toContainText("The race of type finished: 40 of 40 calls came back.", { timeout: 10_000 });
+    // It spent money and changed no rule. Its event says what it did, and the pane never says that nothing happened.
+    await expect(pane).not.toContainText(/What really happened|Nothing has happened yet|Nothing used yet|Nothing on the trail yet/);
     // Each model's output: its proposed lines, or why it proposes none. Forty made-up cases may be too few for lines.
     await expect(pane.getByRole("region", { name: "Outputs" })).toContainText(/made-up\/swift-1('s proposed lines| proposes no lines) for type/, { timeout: 10_000 });
     // Its lines are an output, never a yes in the pane: no proposal, no Yes button. Signing stays the typed press in Rules.

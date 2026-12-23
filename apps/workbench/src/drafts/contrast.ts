@@ -1,6 +1,7 @@
 // Contrast for the rule surface's words, by the WCAG formula, from the CSS it ships and Lines' look. No import here runs,
 // so plain Node tests it. Each text is read on the background it sits on: the draft frame's, the base's bg-surface
-// (shell/src/draft.tsx:25), or its own. A system color is its light value: the Canvas's shadow root resets color-scheme.
+// (shell/src/draft.tsx:25), or its own. A system color is read at its light value, the harder case on a dark page: it is
+// what a surface gets that is not told the page is dark. None is in the styles that ship.
 
 export type Look = { light: Record<string, string>; dark: Record<string, string> };
 export type Mode = "light" | "dark";

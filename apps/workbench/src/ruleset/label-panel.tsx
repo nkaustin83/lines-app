@@ -7,10 +7,10 @@ import { useEffect, useState } from "react";
 
 import { IssueView } from "./issue-view.tsx";
 import type { LabelDoor, LabelLook } from "./race.ts";
+import { reveal } from "./reveal.ts";
 
 /** A line needs about this many cases above it, as a race finds one. */
 const ENOUGH = 35;
-const reveal = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
 
 export function LabelPanel({ rule, door, onDone }: { rule: string; door: LabelDoor; onDone: () => void }) {
   const [look, setLook] = useState<LabelLook | null>(null);

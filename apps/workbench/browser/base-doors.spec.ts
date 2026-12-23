@@ -37,9 +37,9 @@ test("a Canvas place's crumb is its own name", async ({ page }) => {
 });
 
 // Rules draws a Button and a Tag, and, with a draft open that says what it lacks, the form. Each is drawn again on the page itself,
-// the same words and classes in the same width, and every style the browser computes for it must be the same but four a
+// the same words and classes in the same width, and every style the browser computes for it must be the same but three a
 // Canvas resets and the base leaves reset. None shows in these parts: no field, no tab, no hyphen, no phone's text growing.
-const RESET = ["color-scheme", "tab-size", "text-size-adjust", "-webkit-locale"];
+const RESET = ["tab-size", "text-size-adjust", "-webkit-locale"];
 for (const mode of ["light", "dark"] as const) {
   test(`the base's parts in Rules look as they do on the page, in ${mode}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: mode });

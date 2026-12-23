@@ -7,6 +7,7 @@ import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStor
 import { CELLS, cellsOf, DRAWN_EVERY_MS, drawnAt, type LapNow, lapNow, lapTime, mayFlash, type Running, type Sector, type ServerSplits, stepOf, tenths } from "./convert-lap.ts";
 import { HIGH, lineOf, namesOn, trackOf, WIDE } from "./lap-tracks.ts";
 import { linked } from "./linked.tsx";
+import { reveal } from "./reveal.ts";
 
 /** Two of one flash, so a second one starts again though the first has just ended. With less motion asked for there is none. */
 export const LAP_CSS = `
@@ -271,7 +272,7 @@ export function ConvertLap({ run, next, named = false, arrives }: { run: Running
       inFrames(4, () => {
         const here = saved && asked.current();
         if (here) words.current?.focus({ preventScroll: true });
-        if (here || (!saved && begun.current)) root.current?.scrollIntoView({ block: "nearest" });
+        if (here || (!saved && begun.current)) reveal(root.current);
       }),
     [saved],
   );

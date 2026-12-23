@@ -7,7 +7,7 @@
 // It knows nothing of where rules are kept. A door is given to it: the workbench's, rules-door.ts, or the lab's, which
 // pretends.
 import type { Rule } from "@eve-lines/shapes";
-import { Mention, type MountSurface, opensRef } from "@wxbase/shell";
+import { keepClear, Mention, type MountSurface, opensRef } from "@wxbase/shell";
 import { Button, cx, Notice, Tag } from "@wxbase/ui";
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 
@@ -32,6 +32,7 @@ import { asType, type Form, oneSided, TYPE_WORDS, typeOf, TYPES } from "./types.
 import { LabelPanel } from "./label-panel.tsx";
 import type { LabelDoor, RaceDoor } from "./race.ts";
 import { RacePanel } from "./race-panel.tsx";
+import { reveal } from "./reveal.ts";
 import { ConvertLap, LAP_CSS } from "./convert-lap-view.tsx";
 import { RACE_CSS } from "./race-track.tsx";
 import {
@@ -109,7 +110,6 @@ export type RulesetDoor = {
 };
 
 const focus = (el: HTMLElement | null) => el?.focus({ preventScroll: true });
-const reveal = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
 /** What a press did: focused, so it is heard, and brought into view, so it is seen. */
 const arrive = (el: HTMLElement | null) => {
   focus(el);
@@ -127,7 +127,7 @@ type Look = Ask & { readonly n: number };
 function SaidHere({ words, no = false }: { words: string; no?: boolean | undefined }) {
   if (no) {
     return (
-      <div role="status" data-said="no" ref={arrive} tabIndex={-1} className="max-w-[46rem] rounded-sm">
+      <div role="status" data-said="no" ref={arrive} tabIndex={-1} className="max-w-[46rem] rounded-sm text-pretty">
         <Notice kind="warning">{linked(words)}</Notice>
       </div>
     );
@@ -261,7 +261,7 @@ function ChangePanel({ changing }: { changing: ReturnType<typeof useChange> }) {
   if (!changing.asking) return null;
   return (
     <div ref={reveal} data-change-panel="" className="grid max-w-[46rem] gap-2 rounded-sm border border-border-2 bg-bg-2 p-3">
-      <p className="m-0 text-sm wrap-anywhere">{linked(changing.asking.says)}</p>
+      <p className="m-0 text-sm text-pretty wrap-anywhere">{linked(changing.asking.says)}</p>
       <div className="flex flex-wrap gap-2">
         {changing.asking.ok ? (
           <Button tone="primary" disabled={changing.busy} onClick={() => (changing.asking ? changing.press(changing.asking.change, true) : undefined)}>
@@ -443,7 +443,7 @@ function Row({ item, ruleset, door, under, said, toSign = false, looked = false,
       </div>
       {draft && !door.readOnly && !door.send && !item.needs ? <RaceGoes racing={goes} merges={ruleset.merges ?? false} /> : null}
       {told ? (
-        <div ref={reveal} data-told="">
+        <div ref={reveal} data-told="" className="text-pretty">
           <Notice kind="warning">{linked(told)}</Notice>
         </div>
       ) : null}
@@ -732,7 +732,11 @@ function Write({ item, ruleset, door, laps, run, onBack }: { item: RulesetItem; 
         <RuleFields value={rule} change={(next) => change(next)} does={labels.type} asked={whereOf(labels, brief) === "asked"} />
         {item.pull ? <PullOpen pull={item.pull} /> : null}
         {run ? <ConvertLap run={run} next={null} arrives={() => false} /> : null}
-        {told ? <Notice kind="warning">{linked(told)}</Notice> : null}
+        {told ? (
+          <div className="text-pretty">
+            <Notice kind="warning">{linked(told)}</Notice>
+          </div>
+        ) : null}
         <Insights item={item} brief={brief} elsewhere={Boolean(ruleset.elsewhere)} />
         <p data-convert-waits={!door.send && item.needs ? "" : undefined} className={cx("m-0 text-sm", !door.send && item.needs ? "text-attn" : "text-text-2")}>{door.send ? "Send to owner puts a copy in the owner's Rules, who may change it and convert it. Yours stays here." : item.needs ? `Before it can be converted, ${item.needs}${item.needs === pickOf(labels) ? ", at the top of this form" : ""}.` : `${ruleset.merges ? "Convert opens a pull request. Once you merge it, the rule is in Rules, accepted." : "Convert puts it in Rules, accepted."} Its lines are signed apart, after a race.`}</p>
         <div className="flex flex-wrap gap-2">
@@ -827,27 +831,14 @@ function useKeptScroll(root: HTMLElement | null, left: LeftAt, what: string, /**
 
 /**
  * What Rules brings into view stops under the slim bar, and not behind it: the Canvas that scrolls keeps as much room at its top as the bar
- * is tall, which on a phone may be two lines. So the first words of what a press said, or of a row asked for, are never covered. The base's
- * own part for this, keepClear, is not given out, and does not find a scroller across a Canvas' edge: door 29.
+ * is tall, which on a phone may be two lines. So the first words of what a press said, or of a row asked for, are never covered.
  */
-const keepsClear = (bar: HTMLElement | null) => {
-  const at = bar?.getRootNode();
-  if (!bar || !(at instanceof ShadowRoot)) return;
-  const host = at.host as HTMLElement;
-  const grows = new ResizeObserver(() => {
-    host.style.scrollPaddingTop = `calc(${bar.offsetHeight}px + var(--wx-space-2))`;
-  });
-  grows.observe(bar);
-  return () => {
-    grows.disconnect();
-    host.style.scrollPaddingTop = "";
-  };
-};
+const staysOnTop = (bar: HTMLElement | null) => (bar ? keepClear(bar, "top", () => true) : undefined);
 
 /** Where a change goes: one slim line, at the top of Rules whatever is under it. Nate's pick, Dec 11. */
 function Bar({ at, onPress }: { at: Folder; onPress: () => void }) {
   return (
-    <div ref={keepsClear} data-rules-bar="" className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b border-border bg-bg-2 py-1 pr-1 pl-4">
+    <div ref={staysOnTop} data-rules-bar="" className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b border-border bg-bg-2 py-1 pr-1 pl-4">
       {at.bar?.map((t) => (
         <span key={t.about} title={`${t.about}: ${t.words}`} className="flex min-w-0">
           <span className="sr-only">{t.about}: </span>
@@ -958,10 +949,8 @@ function Rules({ door, laps, asks }: { door: RulesetDoor; laps: LapKeeper | null
   );
 }
 
-// The Canvas resets the color scheme with everything else, so a pick's own list would draw in light on a dark page. Given
-// back here, and the rule fields take the page's own type.
+// The rule fields take the page's own type.
 const CSS = `${RULE_SURFACE_CSS}${RACE_CSS}${LAP_CSS}
-:host { color-scheme: inherit; }
 .rule-draft { padding: 0; max-width: none; font-family: var(--wx-font-ui); font-size: var(--wx-base); }
 [data-looked]:focus { outline: var(--wx-focus-width) solid var(--wx-focus-ink); outline-offset: calc(-1 * var(--wx-focus-width)); }
 `;

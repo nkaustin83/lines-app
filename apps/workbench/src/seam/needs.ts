@@ -52,9 +52,9 @@ export const REFS = {
 /** One of the base's places, as its own placeRef writes it: door 20. A word the base would not take is left out, and Rules opens. */
 const inRules = (label: string, open?: string): Ref => ({ app: "wx", type: "place", id: "rules", label, ...(open && /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(open) ? { open } : {}) });
 /**
- * Where what waits is acted on, from the record its card is about, or null for any other. The card stays about its record and does not name
- * the place itself: the base keeps a card's note, its pin and its place in the tray by what it is about, and tells two places apart by the
- * place alone, so every card would share one. Door 26.
+ * Where what waits is acted on, from the record its card is about, or null for any other. The card stays about its record, and names this
+ * place as what it opens: the base keeps a card's note, its pin and its place in the tray by what it is about, and tells two places apart
+ * by the place alone, so cards that were about the place would share one.
  */
 export function placeOf(r: Pick<Ref, "app" | "type" | "id" | "label">): Ref | null {
   if (r.app !== APP) return null;
@@ -63,22 +63,14 @@ export function placeOf(r: Pick<Ref, "app" | "type" | "id" | "label">): Ref | nu
   return r.type === "race" ? inRules(r.label, raceWord(r.id)) : null;
 }
 
-/** Where a card's Open it goes, by the card's id, or null. It hears each feed on its way to the page, so it knows the cards as shown. */
-export function opensFrom(seam: { feed(): Promise<Feed> }): (card: string) => Ref | null {
-  const read = seam.feed.bind(seam);
-  let cards: Feed["cards"] = [];
-  seam.feed = async () => {
-    const feed = await read();
-    cards = feed.cards;
-    return feed;
-  };
-  return (card) => {
-    const about = cards.find((c) => c.id === card)?.about[0];
-    return about ? placeOf(about) : null;
-  };
-}
+/** How the id of a card for someone who asks to join begins. Its Open it is People, a page over the place: src/shell/frame.tsx. */
+const JOINS = "waiting-";
+export const asksToJoin = (card: string): boolean => card.startsWith(JOINS);
+/** What a card is about, and what its Open it opens: the place where the yes is given. */
+const at = (record: Ref): Pick<Extract<Card, { section: "decide" }>, "about" | "opens"> => ({ about: [record], opens: placeOf(record) ?? record });
 
-const when = (iso: string) => new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+/** A day and its time, as one statement: "Dec 22 at 8:00 AM". The base ends a figure's statement at a comma, so one between them would let a line end there. */
+const when = (iso: string) => new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).replace(",", " at");
 const money = (usd: number) => (usd < 0.01 ? `${(usd * 100).toFixed(2)} cents` : `$${usd.toFixed(2)}`);
 const pct = (r: number | null) => (r === null ? "none" : `${Math.floor(r * 100)}%`);
 
@@ -107,11 +99,11 @@ export function proposedOf(now: ShellNow): { race: RaceNow; model: string; lines
 }
 
 const listed = (all: readonly string[]) => (all.length < 3 ? all.join(" and ") : `${all.slice(0, -1).join(", ")}, and ${all.at(-1)}`);
-/** The owner's cards whose source could not be read just now: how their ids begin, what each is and where it is, and a line for the Brief that says so, or null. */
+/** The owner's cards whose source could not be read just now: how their ids begin, for the feed; what each is and where it is; and a line for the Brief that says so, or null. */
 export function unreadIn(now: ShellNow): { starts: readonly string[]; what: readonly { what: string; at: Ref }[]; says: string | null } {
   if (!now.owner) return { starts: [], what: [], says: null };
   const not = [
-    ...(now.waiting === null ? [{ starts: "waiting-", what: "the people who wait for your yes", at: placeOf(REFS.people)! }] : []),
+    ...(now.waiting === null ? [{ starts: JOINS, what: "the people who wait for your yes", at: placeOf(REFS.people)! }] : []),
     ...(now.sent === null ? [{ starts: "sent-", what: "the drafts sent to you", at: inRules("Rules") }] : []),
     // A race's lines wait only while they differ from the rule's signed ones, so they are read from both.
     ...(now.races === null || now.rulesRead === false ? [{ starts: "lines-", what: "the lines your races propose", at: inRules("Rules") }] : []),
@@ -122,31 +114,34 @@ export function unreadIn(now: ShellNow): { starts: readonly string[]; what: read
 const evidence = (source: string, asOf: string): Evidence => ({ source, asOf, by: "system", stale: false });
 const OPEN = { id: "open", verb: "Open", effect: { reach: "nothing" }, takeBack: { way: "none" } } as const;
 
-/** Needs you: a card for each thing that waits on the owner. For anyone else, none. The Brief ends each title with its own period. */
+/**
+ * Needs you: a card for each thing that waits on the owner. For anyone else, none. The Brief ends each title with its own period. What could
+ * not be read is named by how its cards' ids begin, so the Brief says only what it could read, and a person's Done, Later and first on those
+ * cards stay.
+ */
 export function feedOf(now: ShellNow): Feed {
   const cards: Card[] = [];
   if (now.owner) {
     let rank = 0;
     for (const p of now.waiting ?? [])
-      cards.push({ id: `waiting-${p.id}`, kind: "person", rank: rank++, since: p.since, section: "decide", band: "likely", title: `${p.name} asks to join this Lines, and waits for your yes`, about: [REFS.people], evidence: [evidence("Lines' accounts", now.readAt)], rows: [], call: { says: `Open ${WHERE.people}, and say Member, Admin, or No.`, action: OPEN }, alternates: [], waitsOn: { who: now.ownerId } });
+      cards.push({ id: `${JOINS}${p.id}`, kind: "person", rank: rank++, since: p.since, section: "decide", band: "likely", title: `${p.name} asks to join this Lines, and waits for your yes`, ...at(REFS.people), evidence: [evidence("Lines' accounts", now.readAt)], rows: [], call: { says: `Open ${WHERE.people}, and say Member, Admin, or No.`, action: OPEN }, alternates: [], waitsOn: { who: now.ownerId } });
     for (const d of now.sent ?? [])
-      cards.push({ id: `sent-${d.key}`, kind: "draft", rank: rank++, since: d.at, section: "decide", band: "likely", title: `${d.by} sent you a draft, ${d.rule || "with no id yet"}, to change or convert`, about: [REFS.sent(d.key, d.rule)], evidence: [evidence("Drafts sent to the owner", now.readAt)], rows: [], call: { says: "Open it in Rules, where Keep writing and Convert are.", action: OPEN }, alternates: [], waitsOn: { who: now.ownerId } });
+      cards.push({ id: `sent-${d.key}`, kind: "draft", rank: rank++, since: d.at, section: "decide", band: "likely", title: `${d.by} sent you a draft, ${d.rule || "with no id yet"}, to change or convert`, ...at(REFS.sent(d.key, d.rule)), evidence: [evidence("Drafts sent to the owner", now.readAt)], rows: [], call: { says: "Open it in Rules, where Keep writing and Convert are.", action: OPEN }, alternates: [], waitsOn: { who: now.ownerId } });
     for (const p of proposedOf(now))
-      cards.push({ id: `lines-${p.race.id}`, kind: "lines", rank: rank++, ...(p.race.endedAt ? { since: p.race.endedAt } : {}), section: "decide", band: "likely", title: `${p.race.rule}'s race proposes lines for ${p.model}, ${linesShort(p.lines)}, not yet signed`, about: [REFS.race(p.race.rule)], evidence: [evidence(`The race of ${p.race.endedAt ? when(p.race.endedAt) : "now"}`, now.readAt)], rows: [], call: { says: "Open its race in Rules, where Sign these lines is.", action: OPEN }, alternates: [], waitsOn: { who: now.ownerId } });
+      cards.push({ id: `lines-${p.race.id}`, kind: "lines", rank: rank++, ...(p.race.endedAt ? { since: p.race.endedAt } : {}), section: "decide", band: "likely", title: `${p.race.rule}'s race proposes lines for ${p.model}, ${linesShort(p.lines)}, not yet signed`, ...at(REFS.race(p.race.rule)), evidence: [evidence(`The race of ${p.race.endedAt ? when(p.race.endedAt) : "now"}`, now.readAt)], rows: [], call: { says: "Open its race in Rules, where Sign these lines is.", action: OPEN }, alternates: [], waitsOn: { who: now.ownerId } });
   }
-  return { app: APP, asOf: now.readAt, cards };
+  const { starts } = unreadIn(now);
+  return { app: APP, asOf: now.readAt, cards, ...(starts.length ? { notRead: [...starts] } : {}) };
 }
 
 /**
- * A figure's small line, from its statements. A space inside a statement does not break, so on a narrow screen a line ends only between
- * two of them, and no piece of one is left on the next line. Each is short enough for a figure's column at its narrowest, and a line of one
- * statement fits there whole, so it keeps its plain spaces. A longer fact, as a model's name, is in the float the figure opens.
+ * A figure's small line, from its statements. The base starts a new line only after a comma, a semicolon or a full stop, so each statement
+ * stays whole where it fits, and each here fits a figure's column at its narrowest, 120 px. A longer fact, as a model's name, is in the
+ * float the figure opens.
  */
-const small = (...statements: readonly string[]) => statements.map((s) => s.replace(/\s/g, "\u00a0")).join("; ");
+const small = (...statements: readonly string[]) => statements.join("; ");
 /** The most letters of a rule's name that its race's small line takes. The float names a longer one. */
 const NAME = 15;
-/** A rule's name for a small line: a word joiner after each dash, which draws nothing, so that a line never ends inside the name. */
-const whole = (name: string) => name.replace(/-/g, "-\u2060");
 /** Where something could not be read, the value says so, and what it was is in the float. */
 const AGAIN = "Reload to look again.";
 
@@ -159,7 +154,7 @@ export function glanceOf(now: ShellNow): Glance[] {
   if (now.owner) {
     const n = (now.waiting?.length ?? 0) + (now.sent?.length ?? 0) + proposedOf(now).length;
     const unread = unreadIn(now).says;
-    figures.push(unread ? { label: "Waiting for your yes", value: n ? `${n} or more` : "Not read", reading: AGAIN, opens: REFS.waitingAll } : { label: "Waiting for your yes", value: n, reading: n ? "people, drafts, and\u00a0lines" : "nothing waits on you", opens: REFS.waitingAll });
+    figures.push(unread ? { label: "Waiting for your yes", value: n ? `${n} or more` : "Not read", reading: AGAIN, opens: REFS.waitingAll } : { label: "Waiting for your yes", value: n, reading: n ? "people, drafts, and lines" : "nothing waits on you", opens: REFS.waitingAll });
   }
   const signed = now.rules.filter((r) => r.state === "signed").length;
   const drafts = now.rules.filter((r) => r.state === "draft").length;
@@ -182,9 +177,10 @@ export function glanceOf(now: ShellNow): Glance[] {
   else if (!last?.run) same("None yet", "No race has run here.");
   else {
     const best = [...last.run.models].sort((a, b) => (b.rightRate ?? -1) - (a.rightRate ?? -1))[0];
-    const [right, cost, ended] = [last.rule.length > NAME ? "right" : `right, ${whole(last.rule)}`, money(last.run.spentUsd), last.endedAt ? when(last.endedAt) : null];
+    // Read down, it is one sentence: "94% right", "on has-proof".
+    const [on, cost, ended] = [last.rule.length > NAME ? `of ${best?.asked ?? 0} asked` : `on ${last.rule}`, money(last.run.spentUsd), last.endedAt ? when(last.endedAt) : null];
     race(
-      { value: best && best.rightRate !== null ? pct(best.rightRate) : "None right", reading: apart ? right : `${right}; ${small(`cost ${cost}`, ...(ended ? [ended] : []))}`, opens: REFS.race(last.rule) },
+      { value: best && best.rightRate !== null ? `${pct(best.rightRate)} right` : "None right", reading: apart ? on : small(on, `cost ${cost}`, ...(ended ? [ended] : [])), opens: REFS.race(last.rule) },
       { value: cost, reading: ended ?? "Its time was not kept." },
     );
   }

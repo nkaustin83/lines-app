@@ -339,6 +339,8 @@ test("off and on are commits, and another admin may look and change nothing", as
   await signIn(page);
   await inRules(page);
   await row(page, "type").getByRole("button", { name: /Turn off/ }).first().click();
+  // Half a second counts from the question, and it comes only once the rules are read again.
+  await button(page, "Turn it off").waitFor();
   await page.waitForTimeout(600);
   await button(page, "Turn it off").click();
   await expect(row(page, "type").getByText("Off", { exact: true })).toBeVisible();
@@ -418,10 +420,66 @@ test("a write whose sign-in was lost says so, and changes nothing", async ({ pag
   expect(gitHub.messages()).toHaveLength(1);
 });
 
+/** The lines an element's words are drawn on, top to bottom. */
+const drawnLines = (at: Locator) =>
+  at.evaluate((el) => {
+    const lines: string[][] = [];
+    let top = Number.NaN;
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+      const text = walk.currentNode;
+      for (const word of (text.textContent ?? "").matchAll(/\S+/g)) {
+        const range = document.createRange();
+        range.setStart(text, word.index);
+        range.setEnd(text, word.index + word[0].length);
+        const y = range.getBoundingClientRect().top;
+        if (!(Math.abs(y - top) < 4)) {
+          lines.push([]);
+          top = y;
+        }
+        lines.at(-1)!.push(word[0]);
+      }
+    }
+    return lines.map((l) => l.join(" "));
+  });
+
+test("a question asked again says why, its first words whole on one line and no word alone on the last, at each width; and its yes is then taken", async ({ page }) => {
+  await signIn(page);
+  await inRules(page);
+  await row(page, "type").getByRole("button", { name: /Turn off/ }).first().click();
+  await button(page, "Turn it off").waitFor();
+  await page.waitForTimeout(600);
+  // While the owner reads the question, someone else changes the rule's tags.
+  const labels = JSON.parse(file("rules/type/labels.json"));
+  gitHub.someoneElse("rules/type/labels.json", JSON.stringify({ ...labels, tags: [...(labels.tags ?? []), "looked-at"] }));
+  const writes = gitHub.messages().length;
+  await button(page, "Turn it off").click();
+  const words = row(page, "type").locator("[data-change-panel] p");
+  await expect(words).toHaveText("The rule changed while you read this, so it asks again. It is still on. Turn off type? It stays accepted, and its signed lines stay signed. Nothing runs it until you turn it on.");
+  expect(gitHub.messages().length).toBe(writes);
+  for (const width of [1280, 1024, 430, 420, 410, 400, 390, 380, 370, 360]) {
+    await page.setViewportSize({ width, height: width < 600 ? 844 : 800 });
+    await words.scrollIntoViewIfNeeded();
+    const lines = await drawnLines(words);
+    expect(lines[0], `the first line at ${width}`).toMatch(/^The rule changed while you read this,/);
+    if (lines.length > 1) expect(lines.at(-1)!.split(" ").length, `the last line at ${width}: ${lines.at(-1)}`).toBeGreaterThan(1);
+    expect(await words.evaluate((e) => e.scrollWidth <= e.clientWidth), `nothing past the edge at ${width}`).toBe(true);
+    if (width !== 1280 && width !== 390) continue;
+    for (const colorScheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await shot(page, `asked-again-${width}-${colorScheme}`);
+    }
+  }
+  await button(page, "Turn it off").click();
+  await expect(row(page, "type").getByText("Off", { exact: true })).toBeVisible();
+});
+
 test("a press over rules that moved since is refused, and what moved is kept", async ({ page }) => {
   await signIn(page);
   await inRules(page);
   await row(page, "type").getByRole("button", { name: /Turn off/ }).first().click();
+  // Half a second counts from the question, and it comes only once the rules are read again.
+  await button(page, "Turn it off").waitFor();
   await page.waitForTimeout(600);
   // Between the server's read and its write, someone else commits.
   const send = gitHub.send;
@@ -1524,6 +1582,8 @@ test("Runs: the morning Brief, an eve draft, and a yes as a pull request each op
   const show = async (title: string) => {
     await cards.filter({ hasText: title }).getByRole("button", { name: "Show it in the pane" }).click();
     await expect(pane.getByRole("region", { name: "Progress" })).toContainText(title);
+    // Each of these did something, and its own event says what. Lines gives no effect, so the pane says nothing of it, and never that there is none.
+    await expect(pane).not.toContainText(/What really happened|Nothing has happened yet|Nothing used yet|Nothing made yet|Nothing on the trail yet/);
   };
   // The yes: its output links the pull request, in the pane and in its float, each in a new tab: door 22.
   await show("Your yes on stale, as a pull request.");
@@ -1573,6 +1633,8 @@ test("Find finds a rule by name, question and signer, and its record's history i
   await inRules(page);
   // One commit to see in the trail: type, turned off.
   await row(page, "type").getByRole("button", { name: /Turn off/ }).first().click();
+  // Half a second counts from the question, and it comes only once the rules are read again.
+  await button(page, "Turn it off").waitFor();
   await page.waitForTimeout(600);
   await button(page, "Turn it off").click();
   await expect(row(page, "type").getByText("Off", { exact: true })).toBeVisible();
@@ -1642,10 +1704,9 @@ test("At a glance: waiting, rules signed, the last race, and the last Brief, eac
 });
 
 /**
- * What a person sees wrong in the open glance's labels and small lines: a statement that ends on another line than it began, words past
- * their figure's edge, and, where asked, a first four figures that do not stand two by two. A statement ends at a comma, a semicolon or a
- * full stop with a space after it. A day and its time are one. The value is not looked at: how a long one wraps is the base's. Where one runs past
- * its figure's edge the small line under it is as wide, so there the edge is not asked of it.
+ * What a person sees wrong in the open glance: a statement that ends on another line than it began, words past their figure's edge, and,
+ * where asked, a first four figures that do not stand two by two. The label, the value and the small line are each read. A statement ends
+ * at a comma, a semicolon or a full stop with a space after it, and a day and its time are one, however they are written.
  */
 const amiss = (page: Page, twoByTwo: boolean) =>
   page.locator("[data-glance-open]").evaluate((glance, two) => {
@@ -1653,10 +1714,7 @@ const amiss = (page: Page, twoByTwo: boolean) =>
     const figures = [...glance.querySelectorAll<HTMLElement>("[data-figure]")];
     for (const figure of figures) {
       const edge = figure.getBoundingClientRect().right;
-      const value = document.createRange();
-      value.selectNodeContents(figure.querySelector("b")!);
-      const fits = value.getBoundingClientRect().right <= edge;
-      for (const words of figure.querySelectorAll(":scope > span")) {
+      for (const words of figure.querySelectorAll(":scope > span, :scope > b")) {
         const nodes: Text[] = [];
         const walk = document.createTreeWalker(words, NodeFilter.SHOW_TEXT);
         while (walk.nextNode()) nodes.push(walk.currentNode as Text);
@@ -1670,9 +1728,8 @@ const amiss = (page: Page, twoByTwo: boolean) =>
           range.setStart(...at(m.index));
           range.setEnd(...at(m.index + m[0].length));
           const lines = [...range.getClientRects()].filter((r) => r.width > 0);
-          const says = m[0].replace(/\s/g, " ");
-          if (new Set(lines.map((r) => Math.round(r.top))).size > 1) out.push(`breaks: ${says}`);
-          if (fits && lines.some((r) => r.right > edge + 0.5)) out.push(`past its edge: ${says}`);
+          if (new Set(lines.map((r) => Math.round(r.top))).size > 1) out.push(`breaks: ${m[0]}`);
+          if (lines.some((r) => r.right > edge + 0.5)) out.push(`past its edge: ${m[0]}`);
         }
       }
     }
@@ -1681,20 +1738,40 @@ const amiss = (page: Page, twoByTwo: boolean) =>
     return out;
   }, twoByTwo);
 
+/** The open glance's rows, by where its figures are drawn: how many figures each has, and how many of the base's places it leaves empty. */
+const rowsIn = (page: Page) =>
+  page.locator("[data-glance-open]").evaluate((glance) => {
+    const columns = getComputedStyle(glance).gridTemplateColumns.split(" ").map(Number.parseFloat);
+    const rows = new Map<number, { figures: number; empty: number }>();
+    for (const f of glance.querySelectorAll("[data-figure]")) {
+      const place = f.parentElement!.getBoundingClientRect();
+      const row = rows.get(Math.round(place.top)) ?? { figures: 0, empty: columns.length };
+      rows.set(Math.round(place.top), { figures: row.figures + 1, empty: row.empty - Math.round(place.width / columns[0]!) });
+    }
+    return [...rows.values()];
+  });
+/** As Settings writes a person's pick of Spacing. */
+const spaced = (page: Page, spacing: "comfortable" | "compact") => page.evaluate((s) => void (document.documentElement.dataset["spacing"] = s), spacing);
+const SPACINGS = ["comfortable", "compact"] as const;
+
 const json = (body: object, status = 200) => ({ status, contentType: "application/json", body: JSON.stringify(body) });
 /** A race that ended, made up, as the page reads it. Its best model was right 94% of the time. */
 const aRace = (rule: string, model: string, ended: string, spentUsd: number) => ({ id: "r1", rule, by: "7", startedAt: ended, endedAt: ended, why: null, run: { spentUsd, capUsd: 1, stopped: null, cases: {}, models: [{ id: model, asked: 750, failed: 0, right: 707, rightRate: 0.943, lowestRate: 0.92, spentUsd, line: null, why: "Made up." }] } });
 
-test("At a glance, its words: no label and no small line breaks inside a statement, with the longest names, counts of one and two digits, or nothing read; the words before are planted, and fail", async ({ browser }) => {
-  test.setTimeout(120_000);
+test("At a glance, its words: no label, value or small line breaks inside a statement or leaves its figure, on a phone, on a desktop and in its narrowest columns, in both spacings; a date with a comma, one statement too long, and a value too wide are planted, and fail", async ({ browser }) => {
+  test.setTimeout(180_000);
   const page = await ownerWithOneWaiting(browser, { width: 390, height: 844 });
   const LONGEST = "openai/gpt-6-luna-decisions";
   // The times name no zone, so they read the same wherever this runs.
+  const [EIGHT, HALF] = ["2026-12-22T08:00:00", "2026-12-22T12:30:00"];
   const said = [
-    { name: "0-and-0", filed: 0, asked: 0, sureNo: 0, at: "2026-12-22T08:00:00", when: "Dec 22, 8:00 AM", race: aRace("has-proof", "typesafe-ai/jev-1.14.0", "2026-12-22T08:00:00", 0.02), cost: "$0.02", model: "typesafe-ai/jev-1.14.0" },
-    { name: "3-and-2", filed: 3, asked: 2, sureNo: 1, at: "2026-12-22T08:00:00", when: "Dec 22, 8:00 AM", race: aRace("has-proof", LONGEST, "2026-12-22T08:00:00", 0.02), cost: "$0.02", model: LONGEST },
+    { name: "0-and-0", ran: true, filed: 0, asked: 0, sureNo: 0, at: EIGHT, when: "Dec 22 at 8:00 AM", race: aRace("has-proof", "typesafe-ai/jev-1.14.0", EIGHT, 0.02), on: "on has-proof", cost: "$0.02", model: "typesafe-ai/jev-1.14.0" },
+    { name: "3-and-2", ran: true, filed: 3, asked: 2, sureNo: 1, at: EIGHT, when: "Dec 22 at 8:00 AM", race: aRace("has-proof", LONGEST, EIGHT, 0.02), on: "on has-proof", cost: "$0.02", model: LONGEST },
     // A rule's name as long as the small line takes.
-    { name: "12-and-14", filed: 12, asked: 14, sureNo: 12, at: "2026-12-22T12:30:00", when: "Dec 22, 12:30 PM", race: aRace("wrong-component", LONGEST, "2026-12-22T12:30:00", 0.0094), cost: "0.94 cents", model: LONGEST },
+    { name: "12-and-14", ran: true, filed: 12, asked: 14, sureNo: 12, at: HALF, when: "Dec 22 at 12:30 PM", race: aRace("wrong-component", LONGEST, HALF, 0.0094), on: "on wrong-component", cost: "0.94 cents", model: LONGEST },
+    // With no Brief yet what the race cost, and when it ended, are in its small line, after that name; and after a name too long for it.
+    { name: "none-yet", ran: false, filed: 0, asked: 0, sureNo: 0, at: null, when: "Dec 22 at 12:30 PM", race: aRace("wrong-component", LONGEST, HALF, 0.0094), on: "on wrong-component", cost: "0.94 cents", model: LONGEST },
+    { name: "long-name", ran: false, filed: 0, asked: 0, sureNo: 0, at: null, when: "Dec 22 at 8:00 AM", race: aRace("needs-more-information", LONGEST, EIGHT, 0.02), on: "of 750 asked", cost: "$0.02", model: LONGEST },
   ];
   let now: (typeof said)[number] | null = said[0]!;
   await page.route("**/eve/v1/lines/brief-today", (r) => r.fulfill(now ? json({ at: now.at, filed: now.filed, asked: now.asked, sureNo: now.sureNo, items: [] }) : json({ why: "Made up: no database." }, 503)));
@@ -1702,8 +1779,8 @@ test("At a glance, its words: no label and no small line breaks inside a stateme
   const glance = page.locator('[data-region="glance"]');
   const figures = page.locator("[data-glance-open] [data-figure]");
   const SIZES = [[360, 800], [390, 844], [768, 900], [1024, 800], [1280, 800]] as const;
-  /** With nothing read the Brief's value is short, so the race's cost has no figure of its own. */
-  const many = () => (now ? 5 : 4);
+  /** Where the Brief's value is short, the race's cost has no figure of its own. */
+  const many = () => (now?.ran ? 5 : 4);
   const open = async () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${address}/admin.html?layout=brief`);
@@ -1713,28 +1790,47 @@ test("At a glance, its words: no label and no small line breaks inside a stateme
     await expect(figures).toHaveCount(many(), { timeout: 15_000 });
     await page.evaluate(() => document.fonts.ready);
   };
-  /** What is amiss at each size. With `old`, each figure's small line is first put back to the one given, or left when empty. */
-  const look = async (as: string, old?: string[], spacing: "comfortable" | "compact" = "comfortable") => {
+  type Plant = { figure: number; value?: string; small?: string };
+  /** What is amiss at each size, in one spacing. A plant is drawn as the base draws words: a small line by its statements, a number in one piece. */
+  const look = async (spacing: (typeof SPACINGS)[number], as = "", plant?: Plant) => {
     const wrong: Record<string, string[]> = {};
+    const put = async () => {
+      if (!plant) return;
+      await figures.nth(plant.figure).evaluate((f, p) => {
+        const small = f.querySelector("[data-reading]")!;
+        const one = small.querySelector("[data-statement]")!;
+        if (p.small) small.replaceChildren(...p.small.split(/(?<=[,;.])\s+/).flatMap((s, i) => { const at = one.cloneNode() as Element; at.textContent = s; return i ? [" ", at] : [at]; }));
+        if (p.value) f.querySelector("b")!.textContent = p.value;
+      }, plant);
+    };
     await page.mouse.move(0, 0);
-    // As Settings writes a person's pick.
-    await page.evaluate((s) => void (document.documentElement.dataset["spacing"] = s), spacing);
+    await spaced(page, spacing);
     for (const [width, height] of SIZES) {
       await page.setViewportSize({ width, height });
       // A page that turns from a phone's into a desk's is drawn again, so it is read, and planted, once that is done.
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
       await expect(figures).toHaveCount(many());
-      if (old) await figures.evaluateAll((all, lines) => all.forEach((f, i) => void (lines[i] && (f.querySelector("[data-reading]")!.textContent = lines[i]!))), old);
-      wrong[width] = await amiss(page, width < 400 && spacing === "comfortable");
-      if (SHOTS && as && [360, 390, 1280].includes(width)) await glance.screenshot({ path: join(SHOTS, `glance-${as}-${width}.png`) });
+      await put();
+      wrong[width] = await amiss(page, width < 400);
+      if (SHOTS && as && [360, 390, 1280].includes(width)) await glance.screenshot({ path: join(SHOTS, `glance-${as}-${spacing}-${width}.png`) });
     }
-    // And where a desk's columns are as narrow as the base makes them.
+    // And where a desk's columns are as narrow as the base makes them, by its own measure: ten letters of a value, and a figure's padding.
     const inside = page.locator("[data-glance-open]");
-    await inside.evaluate((el) => {
-      const least = 3 * Number.parseFloat(getComputedStyle(el).getPropertyValue("--wx-space-7"));
-      el.style.width = `${el.querySelectorAll("[data-figure]").length * (least + 1) - 1}px`;
+    const least = await inside.evaluate((el) => {
+      const probe = document.createElement("div");
+      probe.style.cssText = "position:absolute;width:calc(var(--wx-text-xl)*6 + var(--wx-space-3)*2)";
+      el.append(probe);
+      const one = probe.getBoundingClientRect().width;
+      probe.remove();
+      // The Brief's two counts take two places.
+      const places = [...el.querySelectorAll("[data-figure] > b")].reduce((n, b) => n + ((b.textContent ?? "").length > 10 ? 2 : 1), 0);
+      el.style.width = `${places * (one + 1)}px`;
+      return one;
     });
+    const columns = await inside.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").map(Number.parseFloat));
+    expect(Math.max(...columns) - least, "the narrowest columns are that narrow").toBeLessThan(1);
     wrong["narrowest"] = await amiss(page, false);
+    if (SHOTS && as) await inside.screenshot({ path: join(SHOTS, `glance-${as}-${spacing}-narrowest.png`) });
     await inside.evaluate((el) => el.style.removeProperty("width"));
     return wrong;
   };
@@ -1743,45 +1839,46 @@ test("At a glance, its words: no label and no small line breaks inside a stateme
   for (const one of said) {
     now = one;
     await open();
-    // What each says: both counts together, how often it was right, what it cost, and when.
-    await expect(figures.locator("b")).toHaveText(["1", /^\d+$/, "94%", one.cost, `${one.filed} filed, ${one.asked} asked`]);
-    // A word joiner after its dash holds a rule's name together.
-    await expect(figures.nth(2).locator("[data-reading]")).toHaveText(`right, ${one.race.rule.replace("-", "-\u2060")}`);
-    await expect(figures.nth(3).locator("[data-reading]")).toHaveText(one.when);
-    await expect(figures.nth(4).locator("[data-reading]")).toHaveText(`${one.when}${no(one.sureNo)}`);
-    expect(await look(`five-${one.name}`), one.name).toEqual(right);
-    // And in the closer spacing a person may pick, on a phone. At other sizes its columns are narrower than the labels.
-    expect((await look("", undefined, "compact"))[390], `${one.name}, compact`).toEqual([]);
-    // The model the small line leaves out is in the float the race opens.
+    // What each says: how often the race was right and on what, what it cost, both counts together, and when. Every space is a plain one,
+    // and no mark is hidden in a name, so what is heard is what is read.
+    const small = (i: number) => figures.nth(i).locator("[data-reading]");
+    const text = (i: number) => small(i).evaluate((el) => el.textContent);
+    await expect(figures.locator("b")).toHaveText(["1", /^\d+$/, "94% right", ...(one.ran ? [one.cost, `${one.filed} filed, ${one.asked} asked`] : ["None yet"])]);
+    expect(await text(2)).toBe(one.ran ? one.on : `${one.on}; cost ${one.cost}; ${one.when}`);
+    if (one.ran) expect([await text(3), await text(4)]).toEqual([one.when, `${one.when}${no(one.sureNo)}`]);
+    await expect(figures.nth(2)).toHaveAccessibleName(`The last race, 94% right, ${await text(2)}. Opens ${one.race.rule}'s last race.`);
+    for (const spacing of SPACINGS) expect(await look(spacing, `five-${one.name}`), `${one.name}, ${spacing}`).toEqual(right);
+    // The rule and the model the small line leaves out are in the float the race opens.
     await figures.nth(2).click();
     await expect(page.getByRole("dialog").first()).toContainText(one.model);
+    await expect(page.getByRole("dialog").first()).toContainText(one.race.rule);
     await page.keyboard.press("Escape");
-    // The words before, planted: a phone breaks them.
-    const old = await look("", ["people, drafts, and lines that wait on you", "", `right, ${one.race.rule}, ${one.model}; it cost ${one.cost}, ${one.when}`]);
-    for (const width of [360, 390]) expect(old[width]!.join("\n"), `${one.name} at ${width}`).toMatch(/and lines that wait on you.*(typesafe|gpt-6-luna|it cost)/s);
+    if (!one.ran) continue;
     // Folded, each figure is its value and its name, and both counts are there.
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole("button", { name: "Fold the glance" }).click();
-    await expect(glance).toContainText(`94% the last race, ${one.cost} the last race's cost, ${one.filed} filed, ${one.asked} asked the last brief.`);
+    await expect(glance).toContainText(`94% right the last race, ${one.cost} the last race's cost, ${one.filed} filed, ${one.asked} asked the last brief.`);
     if (SHOTS) await glance.screenshot({ path: join(SHOTS, `glance-five-${one.name}-folded-390.png`) });
   }
-  // What the joiner does: one name, planted with it and without. Without it, a narrow column ends a line at the dash.
-  await open();
-  expect((await look("", ["", "", "right, wrong-\u2060component-\u2060id"]))["narrowest"]).toEqual([]);
-  expect((await look("", ["", "", "right, wrong-component-id"]))["narrowest"]).toEqual(["breaks: wrong-component-id"]);
   // Nothing read: each says so in the same few words, none breaks, and what is heard begins with what it is.
   now = null;
   for (const door of ["people", "drafts", "rules"]) await page.route(`**/eve/v1/lines/${door}`, (r) => r.fulfill(json({ why: "Made up: no database." }, 503)));
   await open();
   for (const [i, label] of ["Waiting for your yes", "Rules signed", "The last race", "The last Brief"].entries()) await expect(figures.nth(i)).toHaveAccessibleName(new RegExp(`^${label}, Not read, Reload to look again\\.`));
-  expect(await look("five-not-read")).toEqual(right);
-  const could = (what: string) => `Lines could not read ${what} just now.`;
-  const old = await look("", [`${could("the people who wait for your yes, the drafts sent to you, and the lines your races propose")} Reload the page to look again.`, could("its rules"), could("its races"), could("the last Brief")]);
-  for (const width of [360, 390]) expect(old[width]!.join("\n")).toMatch(/could not read the people.*its rules.*its races.*the last Brief/s);
+  for (const spacing of SPACINGS) expect(await look(spacing, "five-not-read"), `not read, ${spacing}`).toEqual(right);
+  // Planted. The base takes a comma in a date for the end of a statement, so a phone would leave the time alone on a line. "right on" and a
+  // name of 15 letters is too long for the narrowest columns. And a number too wide for its figure leaves it.
+  for (const spacing of SPACINGS) {
+    const comma = await look(spacing, "", { figure: 2, small: "on wrong-component; cost $0.02; Dec 22, 8:00 AM" });
+    for (const width of [360, 390]) expect(comma[width], `${spacing} at ${width}`).toEqual(["breaks: Dec 22, 8:00 AM"]);
+    expect((await look(spacing, "", { figure: 2, small: "right on wrong-component" }))["narrowest"], spacing).toEqual(["breaks: right on wrong-component"]);
+    expect((await look(spacing, "", { figure: 2, value: "12,345,678,901" }))[360], spacing).toEqual(["past its edge: 12,345,678,901"]);
+  }
   await page.context().close();
 });
 
-test("At a glance on a phone, no place stands empty: on the owner's page and a member's, with a Brief and with none yet, the race's cost is a figure of its own only where that fills the rows", async ({ browser }) => {
+test("At a glance on a phone, no place stands empty, in both spacings: on the owner's page and a member's, with a Brief and with none yet, the race's cost is a figure of its own only where that fills the rows", async ({ browser }) => {
+  test.setTimeout(120_000);
   const phone = { width: 390, height: 844 };
   // A wide page has the way to People at hand. Each page is a phone's after that.
   const owners = await ownerWithOneWaiting(browser);
@@ -1794,7 +1891,7 @@ test("At a glance on a phone, no place stands empty: on the owner's page and a m
   await signIn(members);
   await inRules(members);
   const day = "2026-12-22T08:00:00";
-  const [alone, within] = [["right, has-\u2060proof", "Dec 22, 8:00 AM"], ["right, has-\u2060proof; cost $0.02; Dec 22, 8:00 AM"]];
+  const [alone, within] = [["on has-proof", "Dec 22 at 8:00 AM"], ["on has-proof; cost $0.02; Dec 22 at 8:00 AM"]];
   for (const { page, who, ran, many, labels, says, rows } of [
     { page: owners, who: "owner", ran: true, labels: ["Waiting for your yes", "Rules signed", "The last race", "The last race's cost", "The last Brief"], says: alone, rows: [2, 2, 1] },
     // Twelve wait and the drafts could not be read: the longest value beside the Brief's.
@@ -1816,6 +1913,7 @@ test("At a glance on a phone, no place stands empty: on the owner's page and a m
     }
     await page.route("**/eve/v1/lines/brief-today", (r) => r.fulfill(json(ran ? { at: day, filed: 3, asked: 2, sureNo: 1, items: [] } : { at: null, filed: 0, asked: 0, items: [] })));
     await page.route("**/eve/v1/lines/race", (r) => r.fulfill(json({ models: [], capUsd: 1, mostUsd: 1, repo: null, taps: false, can: false, races: [aRace("has-proof", "openai/gpt-6-luna-decisions", day, 0.02)] })));
+    await page.setViewportSize(phone);
     await page.goto(`${address}/admin.html?layout=brief`);
     const figures = page.locator("[data-glance-open] [data-figure]");
     const shut = page.getByRole("button", { name: "Open the glance" });
@@ -1825,28 +1923,37 @@ test("At a glance on a phone, no place stands empty: on the owner's page and a m
     await page.evaluate(() => document.fonts.ready);
     for (const [i, one] of says.entries()) await expect(figures.nth(labels.indexOf("The last race") + i).locator("[data-reading]"), name).toHaveText(one);
     await expect(figures.last().locator("b"), name).toHaveText(ran ? "3 filed, 2 asked" : "None yet");
-    // How many stand in each row, by where they are drawn. The Brief's two counts have a row to themselves.
-    const drawn = await figures.evaluateAll((all) => {
-      const at = new Map<number, number>();
-      for (const f of all) {
-        const top = Math.round(f.getBoundingClientRect().top);
-        at.set(top, (at.get(top) ?? 0) + 1);
-      }
-      return [...at.values()];
-    });
-    expect(drawn, name).toEqual(rows);
-    expect(await amiss(page, false), name).toEqual([]);
     if (many) await expect(figures.first().locator("b")).toHaveText("12 or more");
-    // No value is cut: each ends on the page.
-    const cut = await figures.locator("b").evaluateAll((all) =>
-      all.filter((b) => {
-        const words = document.createRange();
-        words.selectNodeContents(b);
-        return words.getBoundingClientRect().right > document.documentElement.clientWidth;
-      }).map((b) => b.textContent),
-    );
-    expect(cut, name).toEqual([]);
-    if (SHOTS) await page.locator('[data-region="glance"]').screenshot({ path: join(SHOTS, `glance-full-${who}-${many ? "12-or-more" : ran ? "brief" : "none-yet"}-390.png`) });
+    const as = `glance-full-${who}-${many ? "12-or-more" : ran ? "brief" : "none-yet"}`;
+    for (const spacing of SPACINGS) {
+      await spaced(page, spacing);
+      for (const width of [360, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        // The Brief's two counts have a row to themselves, so no row has a place left.
+        expect(await rowsIn(page), `${name}, ${spacing} at ${width}`).toEqual(rows.map((n) => ({ figures: n, empty: 0 })));
+        expect(await amiss(page, false), `${name}, ${spacing} at ${width}`).toEqual([]);
+      }
+      if (SHOTS) await page.locator('[data-region="glance"]').screenshot({ path: join(SHOTS, `${as}-${spacing}-390.png`) });
+    }
+    // A desktop where five columns stand: a common laptop with the Work pane open, and a narrower window with it shut.
+    if (page === members || many) continue;
+    for (const [width, open] of [[1100, false], [1440, true]] as const) {
+      await page.setViewportSize({ width, height: 800 });
+      const pane = page.locator('[data-region="pane"]');
+      if (((await pane.getAttribute("data-state")) === "open") !== open) await (open ? pane.locator("[data-pane-strip]") : pane.getByRole("button", { name: "Tuck the pane away" })).click();
+      await expect(pane).toHaveAttribute("data-state", open ? "open" : "tucked");
+      await page.mouse.move(0, 0);
+      // The pane slides in. It is looked at once it stands still.
+      await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity).map((a) => a.finished)).then(() => {}));
+      for (const spacing of SPACINGS) {
+        await spaced(page, spacing);
+        expect(await amiss(page, false), `${name}, ${spacing} at ${width}`).toEqual([]);
+        if (SHOTS) {
+          console.log(`${name}, ${spacing} at ${width}, the pane ${open ? "open" : "shut"}: ${JSON.stringify(await rowsIn(page))}`);
+          await page.screenshot({ path: join(SHOTS, `${as}-${spacing}-${width}-pane-${open ? "open" : "shut"}.png`) });
+        }
+      }
+    }
   }
   for (const page of [owners, members]) await page.context().close();
 });
@@ -1983,6 +2090,23 @@ test("the README's way on a phone: the rail's corner first; each page covers the
   await who(page).click();
   await menu.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(`${address}/?layout=canvas`);
+  await page.context().close();
+});
+
+test("a page of Settings on a phone says its name once, over a rule's own page too, which no tab names, so the base would draw the name there itself", async ({ browser }) => {
+  const page = await ownerWithOneWaiting(browser, { width: 390, height: 844 });
+  const drawn = (name: string) => page.getByRole("heading", { name, exact: true }).evaluateAll((all) => all.filter((h) => h.getBoundingClientRect().height > 2).length);
+  const tabs = page.locator('[data-region="tabs"]');
+  for (const [which, name] of [["people", "People"], ["integrations", "Integrations"]] as const) {
+    await page.goto(`${address}/admin.html?layout=record&of=lines/rule/type&settings=${which}`);
+    await expect(settingsPage(page).getByRole("heading", { name, exact: true })).toBeVisible();
+    // No tab is marked, which is when the base draws a page's name on a phone.
+    await expect(tabs.getByRole("button", { name: "Rules", exact: true })).toBeVisible();
+    await expect(tabs.locator("[aria-current]")).toHaveCount(0);
+    expect(await drawn(name)).toBe(1);
+    await expect(page.locator("[data-page-title]")).toHaveCount(0);
+    if (SHOTS) await shot(page, `title-${which}-over-a-rule-390`);
+  }
   await page.context().close();
 });
 
@@ -2207,6 +2331,9 @@ test("a card marked Done stays done through a load that could not read it, and t
   await expect(notRead).toBeVisible();
   await expect(cards).toHaveCount(0);
   await expect(page.locator('[data-region="glance"]')).toContainText("Not read");
+  // Nor does the Brief say that nothing waits, or that this is all: only what it could read.
+  await expect(page.locator("[data-hello] p").first()).toHaveText("Nothing needs you in what I could read.");
+  await expect(page.locator("[data-feed-end]")).toContainText("That is all I could read.");
   await whole(page, "18-not-read-wide-light");
   await page.emulateMedia({ colorScheme: "dark" });
   await whole(page, "18-not-read-wide-dark");
@@ -2221,6 +2348,7 @@ test("a card marked Done stays done through a load that could not read it, and t
   await expect(cards.first()).toHaveAttribute("data-receipt", "");
   await expect(page.getByText("Changed since you marked it done.")).toHaveCount(0);
   await expect(notRead).toHaveCount(0);
+  await expect(page.locator("[data-feed-end]")).toContainText("That is all of it.");
   await page.context().close();
 });
 
@@ -2486,6 +2614,9 @@ const seenWhole = async (page: Page, said: Locator, name: string) => {
   await expect(said.locator('[data-wx-never-folded="warning"]')).toHaveCount(1);
   const under = async () => (await said.boundingBox())!.y - (await bar(page).boundingBox().then((b) => b!.y + b!.height));
   await expect.poll(under).toBeGreaterThanOrEqual(0);
+  // The room kept is the bar's own height, all of it, however many lines it takes.
+  const kept = await bar(page).evaluate((el) => ({ kept: Number.parseFloat(getComputedStyle((el.getRootNode() as ShadowRoot).host).scrollPaddingTop), tall: el.getBoundingClientRect().height }));
+  expect(Math.abs(kept.kept - kept.tall)).toBeLessThanOrEqual(1);
   const box = (await said.boundingBox())!;
   expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
   expect(await said.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
@@ -2539,6 +2670,7 @@ test("Convert on a draft sent to the owner that would replace a rule asks where 
   // It is the owner's own draft now, so the row that was pressed is not there to say it: the top of Rules does.
   const ask = page.locator("[data-said]");
   await expect(ask).toContainText("Rules already holds area, and Convert would replace its words. Press Convert again to replace it");
+  expect((await drawnLines(ask)).at(-1)!.split(" ").length).toBeGreaterThan(1);
   await expect(ask).toBeInViewport();
   await expect(drafts).toHaveCount(1);
   await expect(drafts).not.toContainText("Sent by bo");

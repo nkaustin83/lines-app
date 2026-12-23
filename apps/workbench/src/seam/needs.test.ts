@@ -13,7 +13,7 @@ register("data:text/javascript,export async function resolve(s,c,n){try{return a
 const { Card, EntityView, Feed, Glance, isPlace, placeRef, Ref } = (await import(new URL("../../wxbase/packages/contracts/src/index.ts", import.meta.url).href)) as typeof import("@wxbase/contracts");
 
 import { askOf } from "../ruleset/asks.ts";
-import { feedOf, glanceOf, needViews, opensFrom, placeOf, proposedOf, REFS, type ShellNow } from "./needs.ts";
+import { asksToJoin, feedOf, glanceOf, needViews, placeOf, proposedOf, REFS, type ShellNow } from "./needs.ts";
 
 const AT = "2026-12-16T20:00:00.000Z";
 const RACE = { id: "r1", rule: "type", endedAt: "2026-12-12T18:10:47.000Z", run: { spentUsd: 0.0094, models: [{ id: "typesafe-ai/jev-1.14.0", asked: 150, right: 140, rightRate: 0.93, line: { call: 0.62, file: 0.92 } }] } };
@@ -82,10 +82,10 @@ test("a race brought here from a laptop proposes nothing, so nothing waits on it
 test("each figure is read from what Lines keeps, opens what it counts, and says so in words when there is nothing", () => {
   const figures = glanceOf(NOW);
   for (const f of figures) Glance.parse(f);
-  assert.deepEqual(figures.map((f) => [f.label, f.value]), [["Waiting for your yes", 3], ["Rules signed", 1], ["The last race", "93%"], ["The last race's cost", "0.94 cents"], ["The last Brief", "3 filed, 2 asked"]]);
-  assert.equal(figures[2]!.reading, "right, type");
-  assert.match(figures[3]!.reading, /^Dec\s12,/);
-  assert.match(figures[4]!.reading, /^Dec\s16,/);
+  assert.deepEqual(figures.map((f) => [f.label, f.value]), [["Waiting for your yes", 3], ["Rules signed", 1], ["The last race", "93% right"], ["The last race's cost", "0.94 cents"], ["The last Brief", "3 filed, 2 asked"]]);
+  assert.equal(figures[2]!.reading, "on type");
+  assert.match(figures[3]!.reading, /^Dec 12 at \d{1,2}:\d\d [AP]M$/);
+  assert.match(figures[4]!.reading, /^Dec 16 at \d{1,2}:\d\d [AP]M$/);
   assert.deepEqual([figures[2]!.opens, figures[3]!.opens], [REFS.race("type"), REFS.race("type")]);
   // The model is in the float the race opens, with how often each was right, and so is what it cost.
   assert.match(JSON.stringify(needViews(NOW)(REFS.race("type"))!.evidence), /0\.94 cents/);
@@ -99,7 +99,10 @@ test("each figure is read from what Lines keeps, opens what it counts, and says 
   assert.equal(glanceOf({ ...NOW, owner: false })[0]!.label, "Rules signed");
 });
 
-test("a figure's small line can end only between two statements, and each is short enough for a figure's narrowest column, whatever it says", () => {
+/** The base's own rule for where a line may end, statementsOf in its bars.tsx: after a comma, a semicolon or a full stop with a space after it. */
+const statements = (words: string) => words.split(/(?<=[,;.])\s+/);
+
+test("each statement of a figure's small line is short enough for a figure's narrowest column, whatever it says, and a day with its time is one", () => {
   const race = (id: string, rule = "has-proof") => [{ ...RACE, rule, run: { ...RACE.run, models: [{ ...RACE.run.models[0]!, id }] } }];
   const none = { at: null, filed: 0, asked: 0, items: [] };
   const all: ShellNow[] = [
@@ -115,28 +118,32 @@ test("a figure's small line can end only between two statements, and each is sho
   for (const f of all.flatMap(glanceOf)) {
     // The Brief's two counts stay together as one value, and the base gives them the room.
     if (f.label !== "The last Brief") assert.ok(String(f.value).length <= 10, `${f.value} takes more than one column`);
-    // This many letters stand on one line in the narrowest column.
-    if (f.reading.length <= 22) continue;
-    for (const s of f.reading.split(/(?<=[,;]) /)) {
-      assert.doesNotMatch(s, / |-(?!\u2060)/, `"${s}" could break`);
-      assert.ok(s.length <= 25, `"${s}" is ${s.length} letters`);
+    for (const s of statements(f.reading)) {
+      // This many letters stand on one line in the narrowest column.
+      assert.ok(s.length <= 22, `"${s}" is ${s.length} letters`);
+      // The base keeps a statement whole by itself, so no hidden mark is needed in one, and a screen reader is given none.
+      assert.doesNotMatch(s, /[\u00a0\u2060]/, s);
+      if (/\d:\d\d/.test(s)) assert.match(s, /^[A-Z][a-z]{2} \d{1,2} at \d{1,2}:\d\d [AP]M;?$/, "a day and its time are one statement");
     }
   }
-  // A rule's name holds together at its dash, and one too long for the line is left to the float.
+  // A rule's name too long for the line is left to the float, and how many were asked stands there.
   const says = (rule: string) => glanceOf({ ...NOW, races: race("typesafe-ai/jev-1.14.0", rule) })[2]!.reading;
-  assert.equal(says("has-proof"), "right, has-\u2060proof");
-  assert.equal(says("needs-more-information"), "right");
+  assert.equal(says("wrong-component"), "on wrong-component");
+  assert.equal(says("needs-more-information"), "of 150 asked");
   assert.equal(needViews(all.at(-1)!)(REFS.race("needs-more-information"))!.title, "needs-more-information's last race");
   // A race whose end was not kept says so, in place of a time made up.
   assert.equal(glanceOf({ ...NOW, races: [{ ...RACE, endedAt: null }] })[3]!.reading, "Its time was not kept.");
+  // One that got none right reads as a sentence too, and one right every time still takes one column.
+  const rated = (rightRate: number | null) => glanceOf({ ...NOW, races: [{ ...RACE, run: { ...RACE.run, models: [{ ...RACE.run.models[0]!, rightRate }] } }] })[2]!;
+  assert.deepEqual([null, 0, 1].map((r) => [rated(r).value, rated(r).reading]), [["None right", "on type"], ["0% right", "on type"], ["100% right", "on type"]]);
+  assert.ok("100% right".length <= 10);
 });
 
 test("the race's cost is a figure of its own only where that fills a phone's rows of two, and else it is in the race's small line", () => {
   const none = { at: null, filed: 0, asked: 0, items: [] };
-  const plain = (s: string) => s.replace(/\s/g, " ").replace(/\u2060/g, "");
   const race = [{ ...RACE, endedAt: "2026-12-22T08:00:00", rule: "has-proof", run: { ...RACE.run, spentUsd: 0.02 } }];
   const [WAITING, RULES, LAST, COST, BRIEF] = ["Waiting for your yes", "Rules signed", "The last race", "The last race's cost", "The last Brief"];
-  const [alone, within] = [["right, has-proof", "Dec 22, 8:00 AM"], ["right, has-proof; cost $0.02; Dec 22, 8:00 AM"]];
+  const [alone, within] = [["on has-proof", "Dec 22 at 8:00 AM"], ["on has-proof; cost $0.02; Dec 22 at 8:00 AM"]];
   const cases: [string, Partial<ShellNow>, (string | undefined)[], string[]][] = [
     ["the owner, a Brief", {}, [WAITING, RULES, LAST, COST, BRIEF], alone],
     ["the owner, none yet", { brief: none }, [WAITING, RULES, LAST, BRIEF], within],
@@ -155,14 +162,14 @@ test("the race's cost is a figure of its own only where that fills a phone's row
       assert.deepEqual([(figures.length - long.length) % 2, long.length ? long[0] === figures.at(-1) : true], [0, true], name);
       const ofRace = figures.filter((f) => f.label === LAST || f.label === COST);
       if (value) assert.deepEqual(ofRace.map((f) => [f.value, f.reading]), ofRace.map(() => [value, small]), name);
-      else assert.deepEqual([ofRace.map((f) => f.value), ofRace.map((f) => plain(f.reading))], [says === alone ? ["93%", "$0.02"] : ["93%"], small], name);
+      else assert.deepEqual([ofRace.map((f) => f.value), ofRace.map((f) => f.reading)], [says === alone ? ["93% right", "$0.02"] : ["93% right"], small], name);
     }
   // Twelve wait and the people could not be read: that value takes one column too.
   const twelve = Array.from({ length: 12 }, (_, i) => ({ ...NOW.sent![0]!, key: `d${i}` }));
   const some = (brief: ShellNow["brief"]) => glanceOf({ ...NOW, waiting: null, sent: twelve, races: race, brief }).map((f) => f.value);
-  assert.deepEqual([some(NOW.brief), some(none)], [["12 or more", 1, "93%", "$0.02", "3 filed, 2 asked"], ["12 or more", 1, "93%", "None yet"]]);
+  assert.deepEqual([some(NOW.brief), some(none)], [["12 or more", 1, "93% right", "$0.02", "3 filed, 2 asked"], ["12 or more", 1, "93% right", "None yet"]]);
   // Nothing made up where the race's end was not kept.
-  assert.equal(plain(glanceOf({ ...NOW, brief: none, races: [{ ...race[0]!, endedAt: null }] })[2]!.reading), "right, has-proof; cost $0.02");
+  assert.equal(glanceOf({ ...NOW, brief: none, races: [{ ...race[0]!, endedAt: null }] })[2]!.reading, "on has-proof; cost $0.02");
 });
 
 test("every float a card or a figure opens resolves, fits the base's contract, and says where to act", () => {
@@ -181,14 +188,17 @@ test("every float a card or a figure opens resolves, fits the base's contract, a
 
 test("Open it on each card goes to where the yes is given: People, the draft sent, the rule's race; and the card stays about its own record", () => {
   const cards = Feed.parse(feedOf(NOW)).cards;
-  const goes = cards.map((c) => placeOf(c.about[0]!));
+  const goes = cards.map((c) => (c.section === "decide" ? c.opens : undefined));
   // As the base's own placeRef writes a place, so the base goes there.
   assert.deepEqual(goes, [placeRef("rules", "People waiting", "people"), placeRef("rules", "stale, sent to you", "sent-d1"), placeRef("rules", "type's last race", "race-type")]);
   for (const g of goes) assert.ok(isPlace(Ref.parse(g)));
+  assert.deepEqual(goes, cards.map((c) => placeOf(c.about[0]!)));
   assert.deepEqual(goes.map((g) => askOf(g!.open!)), [null, { what: "draft", id: "d1" }, { what: "race", rule: "type" }]);
   // The base tells a card's note, pin and tray chip by app, type and id: each kind of card has its own, and none is the place's.
   assert.equal(new Set(cards.map((c) => `${c.about[0]!.app}/${c.about[0]!.type}/${c.about[0]!.id}`)).size, 3);
   assert.ok(cards.every((c) => c.about.every((r) => !isPlace(r))));
+  // Lines' frame takes the press of the one whose place is People, a page of its own, and of no other.
+  assert.deepEqual(cards.map((c) => asksToJoin(c.id)), [true, false, false]);
   // A figure, a rule, and another app's record are no such place, so they open as they did.
   for (const r of [REFS.waitingAll, REFS.rules, REFS.brief, REFS.rule("type"), { app: "other", type: "race", id: "type", label: "type" }]) assert.equal(placeOf(r), null);
   // An id the base would not take as a word opens Rules, and the card still fits the base's contract.
@@ -201,17 +211,4 @@ test("in the floats, each row of what waits, and In Lines, go there too", () => 
   for (const r of [REFS.people, REFS.sent("d1", "stale"), REFS.race("type")]) assert.deepEqual(views(r)!.sections[1]!.rows[0]!.opens, placeOf(r));
   // What is not in one place of Lines' stays as it was.
   assert.deepEqual(views(REFS.brief)!.sections[1]!.rows[0]!.opens, REFS.brief);
-});
-
-test("a press on a card finds where it goes from the cards the page was last given, and the feed is as it was", async () => {
-  let now: ShellNow = NOW;
-  const seam = { asked: 0, async feed() { this.asked++; return feedOf(now); } };
-  const opens = opensFrom(seam);
-  assert.equal(opens("waiting-u1"), null, "no card has been shown yet");
-  assert.deepEqual([await seam.feed(), seam.asked], [feedOf(NOW), 1]);
-  assert.deepEqual(["waiting-u1", "sent-d1", "lines-r1"].map((c) => opens(c)?.open), ["people", "sent-d1", "race-type"]);
-  assert.equal(opens("filed-1"), null, "a card that is not one of these opens what it is about");
-  now = { ...NOW, waiting: [] };
-  await seam.feed();
-  assert.equal(opens("waiting-u1"), null);
 });

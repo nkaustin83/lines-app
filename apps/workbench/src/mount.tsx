@@ -2,7 +2,7 @@
 // their own machine, and admin.tsx, for an admin signed in on the web. The mount owns the wiring: the dock, the pane, the
 // floats, the rail, Find, and an error boundary around each region. Lines gives it its app, its owner, its seam, its places,
 // and Rules.
-import { findIn, type Person, prepare, type Ref } from "@wxbase/contracts";
+import { findIn, type Person, prepare } from "@wxbase/contracts";
 import { AppMount, appStore, defaultSettings, type KeyStore, modeShown, type MountParts, type MountPlace, plantFromUrl, type Settings, settingsStore, ShellPage, useSystemDark } from "@wxbase/shell";
 import { type ComponentProps, StrictMode, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
@@ -69,7 +69,7 @@ type Unread = { says(): string | null; listen(heard: () => void): () => void };
 const ALL_READ: Unread = { says: () => null, listen: () => () => {} };
 
 /** What the rail's foot and Settings show: who is here, and Settings' own pages, where there are any. */
-export type ForShell = { here: Here; pages?: SettingsPages | undefined; bodies?: Bodies | undefined; /** Where a card's Open it goes, by the card's id, or null for what it is about. */ opens?: ((card: string) => Ref | null) | undefined };
+export type ForShell = { here: Here; pages?: SettingsPages | undefined; bodies?: Bodies | undefined; /** Whether a card is for someone who asks to join, by its id: its Open it is People. */ asksToJoin?: ((card: string) => boolean) | undefined };
 
 /**
  * The person's settings, kept by this page in place of the mount, through the mount's own `settings`, so the menu at the rail's foot and the
@@ -118,9 +118,9 @@ function Mounted({ runs, people: peopleOf, shell, unread = ALL_READ, ...props }:
     void runs.refresh();
     return stop;
   }, [runs]);
-  const { here, pages, bodies = {}, opens } = shell;
+  const { here, pages, bodies = {}, asksToJoin } = shell;
   const bench = {
-    frame: (parts: MountParts) => <LinesFrame parts={parts} opens={opens} here={here} pages={pages ?? null} bodies={bodies} mode={settings.value.mode} onMode={(mode) => settings.onChange({ mode })} />,
+    frame: (parts: MountParts) => <LinesFrame parts={parts} asksToJoin={asksToJoin} here={here} pages={pages ?? null} bodies={bodies} mode={settings.value.mode} onMode={(mode) => settings.onChange({ mode })} />,
     ...(pages ? { settings: () => <SettingsRows pages={pages} waiting={here.waiting} /> } : {}),
   };
   return <AppMount {...props} {...(people ? { people } : {})} settings={settings} bench={bench} places={runs ? placesWith(going, notRead) : placesSaying(notRead)} />;

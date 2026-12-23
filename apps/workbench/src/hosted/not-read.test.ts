@@ -1,5 +1,6 @@
 // A failed read never takes a person's Done, Later or first, and the page says what it could not read. The base's own code settles the
-// marks here, brief-marks.ts, as it does on the page: each load reads the marks, then drops those of the cards its feed does not hold.
+// marks here, brief-marks.ts, as it does on the page: each load reads the marks, then drops those of the cards its feed does not hold, but
+// for the cards the feed says were not read.
 // Every name here is made up.
 import assert from "node:assert/strict";
 import { register } from "node:module";
@@ -9,7 +10,7 @@ import type { Card, Feed } from "@wxbase/contracts";
 import type { KeyStore } from "@wxbase/shell";
 
 import { feedOf, glanceOf, needViews, REFS, type ShellNow } from "../seam/needs.ts";
-import { heldMarks } from "./held-marks.ts";
+import { notRead } from "./not-read.ts";
 import { type ShellParts, shellReader } from "./shell-now.ts";
 
 // The base's files name each other without ".ts", and brief.tsx, which draws, is read by its two plain values alone.
@@ -22,6 +23,8 @@ register(`data:text/javascript,${encodeURIComponent(hook)}`);
 type Marks = { done: Record<string, unknown>; later: Record<string, true>; unfiled: Record<string, true>; first: string | null; asked: Record<string, unknown>; changed: Record<string, true> };
 type Base = { marksStore(s: KeyStore): { read(key: string): Marks; write(key: string, m: Marks): void }; settledByFeed(m: Marks, f: Feed, now: string): Marks; stamped(m: Marks, f: Feed | null, now: string): Marks };
 const base = (await import(new URL("../../wxbase/packages/shell/src/brief-marks.ts", import.meta.url).href)) as Base;
+
+const Schemas = (await import(new URL("../../wxbase/packages/contracts/src/index.ts", import.meta.url).href)) as typeof import("@wxbase/contracts");
 
 const KEY = "wx.lines.brief.99";
 const memory = () => {
@@ -43,16 +46,19 @@ const GOOD: ShellNow = {
 const IDS = ["waiting-u1", "waiting-u2", "sent-d1", "lines-r1"];
 
 /** One load of the page: the base reads the marks, and settles them once its feed is here. What a person sees is what is left. */
-const load = (disk: ReturnType<typeof memory>, now: ShellNow, plain = false) => {
-  const held = heldMarks(disk, KEY);
-  const kept = base.marksStore(plain ? disk : held.store);
-  const feed = plain ? feedOf(now) : held.heard(now, feedOf(now));
+const load = (disk: ReturnType<typeof memory>, now: ShellNow, silent = false) => {
+  const line = notRead();
+  line.heard(now);
+  const kept = base.marksStore(disk);
+  // The same feed, but for its word of what was not read, is what a page before it had.
+  const { notRead: starts, ...rest } = Schemas.Feed.parse(feedOf(now));
+  const feed: Feed = starts && !silent ? { ...rest, notRead: starts } : rest;
   const was = kept.read(KEY);
   const next = base.settledByFeed(was, feed, AT);
   if (next !== was) kept.write(KEY, next);
   const change = (make: (m: Marks) => Marks) => kept.write(KEY, base.stamped(make(kept.read(KEY)), feed, "2026-12-21T20:05:00.000Z"));
   const open = (feed.cards as Card[]).map((c) => c.id).filter((id) => !kept.read(KEY).done[id]);
-  return { held, kept, change, open, marks: () => kept.read(KEY) };
+  return { says: line.says(), starts, change, open, marks: () => kept.read(KEY) };
 };
 const done = (...ids: string[]) => (m: Marks): Marks => ({ ...m, done: { ...m.done, ...Object.fromEntries(ids.map((id) => [id, "Marked done by you."])) } });
 
@@ -69,23 +75,25 @@ test("a card marked Done stays done through a load that could not read it, which
     const disk = memory();
     const first = load(disk, GOOD);
     assert.deepEqual(first.open, IDS);
-    assert.equal(first.held.says(), null, "nothing to say when all was read");
+    assert.deepEqual([first.says, first.starts], [null, undefined], "nothing to say when all was read");
     first.change(done(...IDS));
     const bad = load(disk, { ...GOOD, ...failed });
-    assert.match(String(bad.held.says()), says, what);
+    assert.match(String(bad.says), says, what);
+    // Each card that was not read is named by how its id begins, and no other is.
+    assert.deepEqual(IDS.filter((id) => bad.starts!.some((s) => id.startsWith(s))), ids, what);
     assert.deepEqual(bad.open, [], what);
     const after = load(disk, GOOD);
     assert.deepEqual(after.open, [], `${what}: open again, though nothing about it changed`);
     assert.deepEqual(after.marks().changed, {}, what);
-    // The control: the base's own store alone loses exactly those.
+    // The control: a feed that does not say it loses exactly those.
     const alone = memory();
     load(alone, GOOD, true).change(done(...IDS));
     load(alone, { ...GOOD, ...failed }, true);
-    assert.deepEqual(load(alone, GOOD, true).open, ids, `${what}, with no hold`);
+    assert.deepEqual(load(alone, GOOD, true).open, ids, `${what}, not said`);
   }
 });
 
-test("Later and the card put first are held too, and what was read is settled as before", () => {
+test("Later and the card put first stay too, and what was read is settled as before", () => {
   const disk = memory();
   load(disk, GOOD).change((m) => ({ ...done("sent-d1", "waiting-u2")(m), later: { "waiting-u1": true }, first: "lines-r1" }));
   // People and the races are not read, and the draft was taken: its Done goes, theirs stays.
@@ -96,7 +104,7 @@ test("Later and the card put first are held too, and what was read is settled as
   assert.deepEqual([after.marks().done, after.marks().later, after.marks().first], [{}, { "waiting-u1": true }, "lines-r1"]);
 });
 
-test("a hold never undoes a press: Undo on a card that is there takes its Done away, and a new first is the first", () => {
+test("a card not read never undoes a press: Undo on a card that is there takes its Done away, and a new first is the first", () => {
   const disk = memory();
   load(disk, GOOD).change((m) => ({ ...done(...IDS)(m), first: "waiting-u1" }));
   // The rules were not read, and the race's card shows all the same.
@@ -115,23 +123,22 @@ test("a mark that asks something new still comes back open after a failed read, 
   assert.deepEqual(later.marks().changed, { "waiting-u1": true });
 });
 
-test("nothing is held for one who is not the owner, and every other key passes by as it is", () => {
-  const disk = memory();
-  const { held } = load(disk, { ...GOOD, owner: false, waiting: null, sent: null, races: null });
-  assert.equal(held.says(), null);
-  held.store.setItem("wx.lines.pins.99", "[]");
-  assert.equal(disk.getItem("wx.lines.pins.99"), "[]");
-  held.store.removeItem("wx.lines.pins.99");
-  assert.equal(disk.getItem("wx.lines.pins.99"), null);
-  // Marks that are not marks never stop a write.
-  disk.setItem(KEY, "not json");
-  held.store.setItem(KEY, "{}");
-  assert.equal(disk.getItem(KEY), "{}");
+test("one who is not the owner has no cards, so nothing was left unread for them; and the page hears the Brief's line only when it changes", () => {
+  const theirs = load(memory(), { ...GOOD, owner: false, waiting: null, sent: null, races: null });
+  assert.deepEqual([theirs.says, theirs.starts], [null, undefined]);
+  const line = notRead();
+  let heard = 0;
+  const stop = line.listen(() => heard++);
+  for (const now of [GOOD, { ...GOOD, waiting: null }, { ...GOOD, waiting: null }, GOOD]) line.heard(now);
+  assert.deepEqual([heard, line.says()], [2, null]);
+  stop();
+  line.heard({ ...GOOD, waiting: null });
+  assert.deepEqual([heard, line.says() === null], [2, false]);
 });
 
 test("the figure and its float say what was not read, and never that nothing waits", () => {
   const some = glanceOf({ ...GOOD, waiting: null })[0]!;
-  assert.deepEqual([some.value, some.reading.replace(/\s/g, " ")], ["2 or more", "Reload to look again."]);
+  assert.deepEqual([some.value, some.reading], ["2 or more", "Reload to look again."]);
   // What was not read is a row of the float, after what was, and opens where to look.
   const rows = needViews({ ...GOOD, waiting: null })(REFS.waitingAll)!.sections[0]!.rows;
   assert.deepEqual([rows.length, rows.at(-1)!.label, rows.at(-1)!.value, (rows.at(-1)!.opens as { open?: string }).open], [3, "Not read just now", "the people who wait for your yes", "people"]);
@@ -144,7 +151,7 @@ test("the figure and its float say what was not read, and never that nothing wai
 test("rules that could not be read are not counted from what the page was built with, and a last Brief not read is not one that never ran", () => {
   const bad = { ...GOOD, rulesRead: false, rules: [{ id: "type", state: "signed" }, { id: "area", state: "draft" }] };
   const figure = glanceOf(bad).find((f) => f.label === "Rules signed")!;
-  assert.deepEqual([figure.value, figure.reading.replace(/\s/g, " ")], ["Not read", "Reload to look again."]);
+  assert.deepEqual([figure.value, figure.reading], ["Not read", "Reload to look again."]);
   const float = needViews(bad)(REFS.rules)!;
   assert.deepEqual([float.title, float.sections[0]!.rows], ["Lines could not read its rules just now", []]);
   assert.equal(glanceOf({ ...bad, rulesRead: true }).find((f) => f.label === "Rules signed")!.value, 1);

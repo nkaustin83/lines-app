@@ -19,10 +19,10 @@ import { talkDoor } from "./hosted/talk-door.ts";
 import { codeDoor } from "./hosted/code-door.ts";
 import { CHAT_UNREAD, chatThink, shownInPane } from "./hosted/chat.ts";
 import { AT, hostedPlace, inbox, madeBy, outbox, signsOut, whoIsIn } from "./hosted/hosted-place.ts";
-import { heldMarks } from "./hosted/held-marks.ts";
+import { notRead } from "./hosted/not-read.ts";
 import { peopleDoor, waitingIn } from "./hosted/people-door.ts";
 import { briefOf, shellReader } from "./hosted/shell-now.ts";
-import { feedOf, glanceOf, needViews, opensFrom } from "./seam/needs.ts";
+import { asksToJoin, feedOf, glanceOf, needViews } from "./seam/needs.ts";
 import { draftStep, type RunBook, runBook, yesStep } from "./seam/runs.ts";
 import { PeopleList } from "./hosted/people.tsx";
 import { mountWorkbench, seamOver } from "./mount.tsx";
@@ -162,27 +162,26 @@ if (!handle || !role) {
   }
   // Needs you and At a glance, by Nate's shell order, Dec 16: what waits on the owner, and figures read from what Lines keeps.
   const shell = shellReader({ owner: role === "owner", ownerId: me.id, people, inbox: "inbox" in sent ? sent.inbox : null, race: host.race, rules: () => door.now().items, rulesRead: async () => (await door.settled?.()) ?? true, get });
-  // What they marked Done stays marked when its source could not be read, and the Brief says what was not.
-  const marks = heldMarks(kept, `wx.lines.brief.${id}`);
+  // The Brief says what could not be read.
+  const unread = notRead();
   // Each rule's comments, and who they may name, from People: shell Part 6. Never waited on past 3 seconds.
   const talk = talkDoor(get);
   // This person is in the list as the page knows them, so the base leaves them out of whom they may name.
   const whoToName = async () => (await talk.people()).map((p) => (sameSigner(p.id, id) ? { ...p, id } : p));
   const needs = {
     read: shell,
-    feed: (now: ShellNow) => marks.heard(now, feedOf(now)),
+    feed: (now: ShellNow) => (unread.heard(now), feedOf(now)),
     glance: glanceOf,
     views: needViews,
   };
   const seam = seamOver(door, owner, role === "member" ? "as the page was built" : "on GitHub", needs, runs, talk);
-  const opens = opensFrom(seam);
   // eve is a generative model, so anything it would do waits for a yes. It drafts, and answers in words.
   const plug = thinkingPort(seam, chatThink({ fetch: get, door, mine: role === "owner", shown: shownInPane(document), ran: (d) => runs?.note(draftStep(++steps, d.rule, d.changed, role === "owner", undefined, me.name || undefined)) }), { plug: "eve", generated: true, unread: CHAT_UNREAD });
   mountWorkbench({
     door, seam, plug, me, chat: CHAT_WORDS, runs,
-    store: marks.store,
-    unread: marks,
+    store: kept,
+    unread,
     people: whoToName,
-    shell: { here, pages, bodies, opens },
+    shell: { here, pages, bodies, asksToJoin },
   });
 }

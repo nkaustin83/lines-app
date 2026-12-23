@@ -9,8 +9,8 @@ import { emptyRule } from "../drafts/rule-draft.ts";
 import type { ReadRule } from "../rules/read-rules.ts";
 import type { FolderDoor } from "./browser-folder.ts";
 import { changer } from "./change.ts";
-import { converter, needsOf } from "./convert.ts";
-import type { Teller } from "./convert-lap.ts";
+import { type Converted, converter, needsOf } from "./convert.ts";
+import type { LapListener, Teller } from "./convert-lap.ts";
 import { keptDrafts } from "./drafts.ts";
 import type { Dir } from "./folder.ts";
 import { leftIn } from "./left.ts";
@@ -318,6 +318,26 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
     now: () => localTime(),
   });
 
+  /** A Convert pressed at that time: before a sent draft is taken in, or a folder is opened. */
+  const convertAt = async (at: number, k: string, on?: LapListener): Promise<Converted> => {
+    if (k.startsWith("sent:")) {
+      const got = await takeIn(k);
+      if (!("key" in got)) return { outcome: "refused", why: got.why };
+      // A yes is for the words a person saw. These are not, so they wait to be read.
+      if (got.changed) return { outcome: "refused", why: SENT_AGAIN(drafts.list().find((d) => d.key === got.key)?.rule.id ?? "") };
+      return convertAt(at, got.key, on);
+    }
+    const d: { rule: Rule; labels: Labels } | undefined = drafts.list().find((x) => x.key === k) ?? inRules().find((x) => x.key === k);
+    if (!d) return { outcome: "refused", why: "That draft is gone. Nothing changed." };
+    if (!place && !(await openFolder())) return { outcome: "refused", why: trouble ?? "Convert writes to your Lines folder, and it is not open. Press Convert again to pick it, the one with rules in it. Nothing changed." };
+    const got = await convert({ rule: d.rule, labels: d.labels }, me, on, at);
+    if (got.outcome === "done") {
+      if (place?.waits?.()) keepPulled([...pulled(), k]);
+      else drafts.remove(k);
+    }
+    return got;
+  };
+
   const door: RulesDoor = {
     now: () => now,
     listen: (e) => {
@@ -393,25 +413,10 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
     },
     // Three where no deploy follows: a folder, the lab, and a commit in a repo that is not this Lines' own. A pull request is held at the fourth.
     lap: { sectors: host?.deploy ? 4 : 3, now: () => (host?.deploy && (!elsewhere || place?.waits?.()) ? 4 : 3), key: key(`convert-laps.${host ? "repo" : "folder"}`) },
-    async convert(k, on) {
-      if (k.startsWith("sent:")) {
-        const got = await takeIn(k);
-        if (!("key" in got)) return { outcome: "refused", why: got.why };
-        // A yes is for the words a person saw. These are not, so they wait to be read.
-        if (got.changed) return { outcome: "refused", why: SENT_AGAIN(drafts.list().find((d) => d.key === got.key)?.rule.id ?? "") };
-        return door.convert(got.key, on);
-      }
-      const d: { rule: Rule; labels: Labels } | undefined = drafts.list().find((x) => x.key === k) ?? inRules().find((x) => x.key === k);
-      if (!d) return { outcome: "refused", why: "That draft is gone. Nothing changed." };
-      if (!place && !(await openFolder())) return { outcome: "refused", why: trouble ?? "Convert writes to your Lines folder, and it is not open. Press Convert again to pick it, the one with rules in it. Nothing changed." };
-      const got = await convert({ rule: d.rule, labels: d.labels }, me, on);
-      if (got.outcome === "done") {
-        if (place?.waits?.()) keepPulled([...pulled(), k]);
-        else drafts.remove(k);
-      }
-      return got;
-    },
+    convert: (k, on) => convertAt(Date.now(), k, on),
     async change(k, what, yes) {
+      // Before anything is read, or a slow read would make a yes look later than it was.
+      const at = Date.now();
       const sent = sentOf(k);
       if (sent && what === "delete") {
         const name = sent.rule.id || "This draft";
@@ -423,7 +428,7 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
         if (!place && !(await openFolder().catch(() => false))) return { outcome: "refused", why: trouble ?? CLOSED };
         await refresh();
       }
-      return change(k, what, yes, me);
+      return change(k, what, yes, me, at);
     },
     async openFolder() {
       try {

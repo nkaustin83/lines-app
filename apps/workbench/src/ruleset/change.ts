@@ -13,8 +13,11 @@ import { type Converted, oneAtATime, TOO_SOON_MS } from "./convert.ts";
 import { Refused } from "./place.ts";
 import { type Change, changesOf, type RulesetItem } from "./ruleset.ts";
 
-/** `yes` is the press that answers the ask. Any other press asks, however often it comes, so a Cancel is never half a yes. */
-export type MakeChange = (key: string, change: Change, yes: boolean, who: Actor) => Promise<Converted>;
+/**
+ * `yes` is the press that answers the ask. Any other press asks, however often it comes, so a Cancel is never half a yes. `at` is when it was
+ * pressed, for a caller that reads the rules between the press and here.
+ */
+export type MakeChange = (key: string, change: Change, yes: boolean, who: Actor, at?: number) => Promise<Converted>;
 
 /** What each would do, said before it is done. */
 const named = (i: RulesetItem) => i.rule.id || "this draft";
@@ -31,6 +34,15 @@ export const ASKS: Record<Change, (i: RulesetItem) => string> = {
         ? `Delete ${named(i)}? It leaves Rules. A copy of its words stays on this device, on record.`
         : `Delete ${named(i)}? It leaves Rules, words and all, and is never taken in. Your yes and this delete both stay on record.`,
 };
+
+/** What has not happened yet, where a yes asks again. */
+const STILL: Record<Change, string> = { off: "It is still on.", on: "It is still off.", reopen: "Nothing is reopened yet.", undo: "It is still a rule.", delete: "Nothing is deleted yet." };
+
+/**
+ * What a yes is held to: the rule, as it reads. Not whether its last change is running yet, nor what waits in a pull request. Any read may
+ * move those while the rule stays as it was, and what is asked here turns on neither.
+ */
+const asItReads = (i: RulesetItem) => JSON.stringify({ ...i, live: undefined, pull: undefined });
 
 const NOT: Record<Change, string> = {
   off: "Only an accepted rule that is on can be turned off.",
@@ -51,10 +63,9 @@ type Given = {
 };
 
 export function changer({ owner, find, write, now = () => new Date().toISOString(), clock = () => Date.now() }: Given): MakeChange {
-  // What the last press asked about, and the rule as it read. Only the very next press may answer it.
+  // What the last press asked about, the rule as it read, and when the question was given. Only the very next press may answer it.
   let asked: { key: string; change: Change; over: string; at: number } | null = null;
-  return oneAtATime(async (key, change, yes, who) => {
-    const pressed = clock();
+  return oneAtATime(async (key, change, yes, who, pressed = clock()) => {
     const answers = asked;
     asked = null;
     const may = mayAccept(who, owner);
@@ -62,12 +73,22 @@ export function changer({ owner, find, write, now = () => new Date().toISOString
     const item = find(key);
     if (!item) return { outcome: "refused", why: "That rule is not in Rules any more. Nothing changed." };
     if (!changesOf(item).includes(change)) return { outcome: "refused", why: `${NOT[change]} Nothing changed.` };
-    const over = JSON.stringify(item);
-    const answered = yes && answers !== null && answers.key === key && answers.change === change && answers.over === over;
-    const tooSoon = answered && pressed - answers.at < TOO_SOON_MS;
-    if (!answered || tooSoon) {
-      asked = { key, change, over, at: pressed };
-      return { outcome: "asks", says: `${tooSoon ? "That press came within half a second of the ask, so it asks again. " : ""}${ASKS[change](item)}` };
+    const over = asItReads(item);
+    const same = answers !== null && answers.key === key && answers.change === change;
+    // A yes that is not taken says why, so a person never finds the same question there and no reason.
+    const again = !yes
+      ? ""
+      : !same
+        ? `Something else was pressed since this was asked, so it asks again. ${STILL[change]} `
+        : answers.over !== over
+          ? `The rule changed while you read this, so it asks again. ${STILL[change]} `
+          : pressed - answers.at < TOO_SOON_MS
+            ? "That press came within half a second of the ask, so it asks again. "
+            : null;
+    if (again !== null) {
+      // Timed from the question, not from the press that asked for it: the rules may be read in between, and no one can answer before it shows.
+      asked = { key, change, over, at: clock() };
+      return { outcome: "asks", says: `${again}${ASKS[change](item)}` };
     }
     try {
       return { outcome: "done", says: await write(item, change, now()) };

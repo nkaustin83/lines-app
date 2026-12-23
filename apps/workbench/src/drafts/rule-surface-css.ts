@@ -1,7 +1,7 @@
 // The rule surface's own styles. The shell never styles a draft surface, and the Canvas's shadow root resets what it
-// inherits, color-scheme too (the base's shell/src/layouts.tsx:173), so system colors there are always light ones:
-// CanvasText is black, even on a dark page. So every color here is one of the look's own --wx tokens, which reach a
-// shadow root and follow the mode. src/drafts/contrast.test.ts holds each text at 4.5 to 1 or more, in light and dark.
+// inherits, all but whether the page is light or dark. A system color would follow that and still not be the look's. So
+// every color here is one of the look's own --wx tokens, which reach a shadow root and follow the mode.
+// src/drafts/contrast.test.ts holds each text at 4.5 to 1 or more, in light and dark.
 export const RULE_SURFACE_CSS = `
 .rule-draft { display: grid; gap: 14px; padding: 16px; max-width: 46rem; font: 15px/1.45 system-ui, sans-serif; color: var(--wx-text); }
 .rule-draft label { display: grid; gap: 6px; font-size: 13px; }

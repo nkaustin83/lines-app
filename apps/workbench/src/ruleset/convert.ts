@@ -16,8 +16,8 @@ import type { Labels } from "./ruleset.ts";
 export const TOO_SOON_MS = 500;
 
 export type Converted = { outcome: "done"; says: string } | { outcome: "asks"; says: string } | { outcome: "refused"; why: string };
-/** `on` hears the press as it goes: convert-lap.ts. */
-export type Convert = (draft: { rule: Rule; labels: Labels }, who: Actor, on?: LapListener) => Promise<Converted>;
+/** `on` hears the press as it goes: convert-lap.ts. `at` is when it was pressed, for a caller that does anything between the press and here. */
+export type Convert = (draft: { rule: Rule; labels: Labels }, who: Actor, on?: LapListener, at?: number) => Promise<Converted>;
 
 /**
  * The first pick a draft still lacks at the top of its form, or null. Where there is more than one project and nothing says which, as in a
@@ -61,10 +61,12 @@ type Given = {
 };
 
 export function converter({ owner, holds, write, now = () => new Date().toISOString(), clock = () => Date.now() }: Given): Convert {
-  // The rule the last press asked about, as both read. Only the very next press, over the same words, may answer it.
+  // The rule the last press asked about, as both read, and when the question was given. Only the very next press, over the same words, may
+  // answer it.
   let asked: { id: string; over: string; with: string; at: number } | null = null;
-  return oneAtATime(async (draft, who, on) => {
-    const pressed = clock();
+  // The last question given for each rule and not answered yet, so one that is asked again says why.
+  const open = new Map<string, { over: string; with: string }>();
+  return oneAtATime(async (draft, who, on, pressed = clock()) => {
     const answers = asked;
     asked = null;
     const may = mayAccept(who, owner);
@@ -90,13 +92,27 @@ export function converter({ owner, holds, write, now = () => new Date().toISOStr
     lap.end();
     const mine = JSON.stringify(draft);
     if (over !== null) {
-      const answered = answers !== null && answers.id === id && answers.over === over && answers.with === mine;
-      const tooSoon = answered && pressed - answers.at < TOO_SOON_MS;
-      if (!answered || tooSoon) {
-        asked = { id, over, with: mine, at: pressed };
-        return { outcome: "asks", says: `${tooSoon ? "That press came within half a second of the ask, so it asks again. " : ""}Rules already holds ${id}, and Convert would replace its words. Press Convert again to replace it, or give this one another id. Nothing changed yet.` };
+      const last = open.get(id);
+      const again =
+        answers !== null && answers.id === id && answers.over === over && answers.with === mine
+          ? pressed - answers.at < TOO_SOON_MS
+            ? "That press came within half a second of the ask, so it asks again. "
+            : null
+          : !last
+            ? ""
+            : last.over !== over
+              ? "The rule in Rules changed while you read this, so it asks again. "
+              : last.with !== mine
+                ? "This draft is not the same as the one it asked about, so it asks again. "
+                : "Something else was pressed since this was asked, so it asks again. ";
+      if (again !== null) {
+        // Timed from the question, not from the press that asked for it: the rules are read in between, and no one can answer before it shows.
+        asked = { id, over, with: mine, at: clock() };
+        open.set(id, { over, with: mine });
+        return { outcome: "asks", says: `${again}Rules already holds ${id}, and Convert would replace its words. Press Convert again to replace it, or give this one another id. Nothing is replaced yet.` };
       }
     }
+    open.delete(id);
     try {
       return { outcome: "done", says: await write(draft, now(), lap) };
     } catch (e) {

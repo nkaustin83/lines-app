@@ -254,6 +254,15 @@ for (const kind of KINDS) {
   const left = [];
   /** The browser's requests a route answered here, which never left. */
   const turned = new WeakSet();
+  /** What the app answered the browser in this step, oldest first: when, how long it took, and what. A look for new comments that went well is left out. */
+  const answers = [];
+  const askedAt = new WeakMap();
+  let stepBegan = Date.now();
+  const noted = (r, how) => {
+    const path = r.url().replace(base, "");
+    if (!r.url().startsWith(`${base}/eve/`) || (how === "200" && path.includes("/comments?landed="))) return;
+    answers.push(`${Date.now() - stepBegan} ms in: ${how} ${r.method()} ${path.slice(0, 120)}, after ${Date.now() - (askedAt.get(r) ?? Date.now())} ms`);
+  };
   /** A browser of its own. GitHub's pages say yes at once and send it straight back; nothing reaches GitHub. */
   const person = async () => {
     const context = await browser.newContext();
@@ -277,7 +286,10 @@ for (const kind of KINDS) {
     page.setDefaultTimeout(20_000);
     page.on("pageerror", (e) => said.push(`page error: ${String(e).slice(0, 300)}`));
     page.on("console", (m) => void (m.type() === "error" ? said.push(`console: ${m.text().slice(0, 300)}`) : 0));
+    page.on("request", (r) => void askedAt.set(r, Date.now()));
+    page.on("requestfailed", (r) => noted(r, `no answer (${r.failure()?.errorText ?? "no reason given"})`));
     page.on("response", async (r) => {
+      noted(r.request(), String(r.status()));
       if (r.status() < 400 || !r.url().startsWith(base)) return;
       const body = await r.text().catch(() => "");
       said.push(`${r.status()} ${r.request().method()} ${r.url().replace(base, "")} ${body.slice(0, 200)}`);
@@ -287,6 +299,23 @@ for (const kind of KINDS) {
   const button = (page, name) => page.getByRole("button", { name, exact: true });
   const codeFor = (email) => /\b(\d{6})\b/.exec([...lines(join(dir, "mail.jsonl"))].reverse().find((m) => m.to.some((t) => String(t).includes(email)))?.text ?? "")?.[1] ?? "";
   const row = (page, id) => page.locator(`[data-rule-row="${id}"]`);
+  /** The rule this step turned off, and when its question and its yes came, for the words of a step that fails. */
+  let turning = null;
+  /**
+   * Turn off, and the yes, as a person gives them. The page reads the rules again before it asks, and a yes within half a second of the
+   * question is none. So the wait is from the question, and not from the press that asked for it.
+   */
+  const turnOff = async (page, id) => {
+    const pressed = Date.now();
+    turning = { page, id, says: "its question never came" };
+    await row(page, id).getByRole("button", { name: "Turn off", exact: true }).click();
+    await row(page, id).locator("[data-change-panel]").getByRole("button", { name: "Turn it off", exact: true }).waitFor();
+    const asked = Date.now();
+    turning.says = `its question came ${asked - pressed} ms after the press, and no yes was given`;
+    await page.waitForTimeout(600);
+    await button(page, "Turn it off").click();
+    turning.says = `its question came ${asked - pressed} ms after the press, and the yes ${Date.now() - asked} ms after the question`;
+  };
   /** Settings, Integrations or People, as a person goes: the name at the rail's foot, the gear, the row. */
   const inSettings = async (page, which) => {
     const at = page.locator(`[data-settings-row="${which}"]`);
@@ -347,9 +376,12 @@ for (const kind of KINDS) {
   let looking = null;
   const step = async (name, run) => {
     said.length = 0;
+    answers.length = 0;
+    stepBegan = Date.now();
+    turning = null;
     try {
       const [ok, detail = ""] = await run();
-      check(say(name), ok, detail);
+      check(say(name), ok, turning ? `${detail}; ${turning.id}: ${turning.says}` : detail);
       return ok;
     } catch (e) {
       const words = String(e instanceof Error ? e.message : e).split("\n");
@@ -357,7 +389,15 @@ for (const kind of KINDS) {
       // What the page showed, and what went wrong on it, so a failed step says why.
       const shown = looking ? await looking.locator("body").innerText().catch(() => "") : "";
       const log = existsSync(join(dir, "app-log.txt")) ? readFileSync(join(dir, "app-log.txt"), "utf8").split("\n").filter((l) => /error|refus/i.test(l) && !/startTyping|setStatus/.test(l)).slice(-4).map((l) => `app: ${l.slice(0, 300)}`) : [];
-      for (const line of [...said.slice(-6), ...log, `It showed: ${shown.replace(/\s+/g, " ").slice(0, 400)}`]) console.log(`      ${line}`);
+      // A rule that was being turned off: how long each press took, its row's words, the question that stands open on it, and what the app answered.
+      const off = [];
+      if (turning) {
+        const words = (at) => at.evaluateAll((all) => all.map((one) => one.innerText.replace(/\s+/g, " ").trim()).join(" | ")).catch(() => "");
+        const its = row(turning.page, turning.id);
+        off.push(`${turning.id}: ${turning.says}.`, `Its row says: ${(await words(its)).slice(0, 600) || "nothing, it is not on the page"}`, `The question open on it: ${(await words(its.locator("[data-change-panel]"))) || "none"}`);
+        off.push(...answers.slice(-12).map((a) => `The app, ${a}`));
+      }
+      for (const line of [...said.slice(-6), ...off, ...log, `It showed: ${shown.replace(/\s+/g, " ").slice(0, 400)}`]) console.log(`      ${line}`);
       return false;
     }
   };
@@ -585,9 +625,7 @@ for (const kind of KINDS) {
         stop();
         await start(buildCopy(`own-${kind}`, { ...own, [BRIEF_LIST]: await briefRulesSource(own) }));
         await page.goto(`${base}/admin.html?layout=canvas`);
-        await row(page, FLAG).getByRole("button", { name: /Turn off/ }).first().click();
-        await page.waitForTimeout(600);
-        await button(page, "Turn it off").click();
+        await turnOff(page, FLAG);
         await row(page, FLAG).getByText(/\bOff\b/).first().waitFor({ timeout: 30_000 });
         offed = true;
         const there = (await readRuleset(repo())).rules.find((r) => r.id === FLAG);
@@ -690,9 +728,7 @@ for (const kind of KINDS) {
       });
       await step(`Off on the web is a commit with the Brief's list, and after the copy's next deploy the ask tool lists ${RULE} no more`, async () => {
         await page.goto(`${base}/admin.html?layout=canvas`);
-        await row(page, RULE).getByRole("button", { name: /Turn off/ }).first().click();
-        await page.waitForTimeout(600);
-        await button(page, "Turn it off").click();
+        await turnOff(page, RULE);
         await row(page, RULE).getByText(/\bOff\b/).first().waitFor({ timeout: 30_000 });
         offed = true;
         const off = commits().at(-1);
@@ -747,9 +783,7 @@ for (const kind of KINDS) {
         return [link === `https://github.com/${RULES_REPO}/pull/1` && !repo()[`rules/${PULLED}/rule.json`], `${link}`];
       });
       await step("A second press, for another rule, is held, and names the pull request to merge first", async () => {
-        await row(page, RATE).getByRole("button", { name: "Turn off", exact: true }).click();
-        await page.waitForTimeout(600);
-        await button(page, "Turn it off").click();
+        await turnOff(page, RATE);
         const why = await row(page, RATE).getByText(/would clash with it/).textContent();
         return [why.startsWith(`${PULLED}'s pull request is still open`) && why.includes("/pull/1"), why];
       });

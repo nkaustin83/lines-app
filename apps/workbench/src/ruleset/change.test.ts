@@ -60,6 +60,18 @@ test("a yes within half a second of the ask asks again", async () => {
   assert.deepEqual(wrote, []);
 });
 
+test("on a clock that runs slow, a yes that waited long enough by a watch asks again, says why, and is taken the next time", async () => {
+  const { change, wrote, at } = setUp();
+  await change("off", false);
+  // 600 ms by a watch, and 400 by this clock.
+  at.now += 400;
+  const got = await change("off", true);
+  assert.ok(got.outcome === "asks" && got.says.startsWith("That press came within half a second of the ask, so it asks again. Turn off priority?"), JSON.stringify(got));
+  assert.deepEqual(wrote, []);
+  at.now += 500;
+  assert.equal((await change("off", true)).outcome, "done");
+});
+
 test("a press after a Cancel asks afresh: only the yes is a yes", async () => {
   const { change, wrote, at } = setUp();
   for (let i = 0; i < 3; i++) {
@@ -73,10 +85,12 @@ test("a yes to one thing is not a yes to another, nor to a rule that changed sin
   const { change, wrote, at } = setUp(item({ converted: true }));
   await change("off", false);
   at.now += 600;
-  assert.equal((await change("undo", true)).outcome, "asks");
+  const again = await change("undo", true);
+  assert.ok(again.outcome === "asks" && again.says.startsWith("Something else was pressed since this was asked, so it asks again. It is still a rule. Send priority back to a draft?"), JSON.stringify(again));
   at.now += 600;
   at.item = item({ converted: true, rule: { ...parseRule(priority), question: "Pick again." } });
-  assert.equal((await change("undo", true)).outcome, "asks");
+  const other = await change("undo", true);
+  assert.ok(other.outcome === "asks" && other.says.startsWith("The rule changed while you read this, so it asks again. It is still a rule. Send priority back to a draft?"), JSON.stringify(other));
   assert.deepEqual(wrote, []);
 });
 

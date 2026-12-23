@@ -12,6 +12,7 @@ import { Pick } from "./pick.tsx";
 import { CostWait, gridOf, Left, type RaceProgress, RaceTrack, trackOf } from "./race-track.tsx";
 import { Beside, FoundModel } from "./race-report.tsx";
 import { bestToSign, capToBegin, dollars, lastOf, linesOfModel, money, type Race, type RaceDoor, type RaceLook, type RacePlan, type RaceWant, measuredFirst, neverSure, readAsWords, saysYes } from "./race.ts";
+import { reveal } from "./reveal.ts";
 import type { SignedLine } from "./ruleset.ts";
 import { NO_LINES, NO_RACE, ONLY_OWNER, SIGNED_ALREADY } from "./sign-at.ts";
 import { TYPE_WORDS, typeOf } from "./types.ts";
@@ -22,7 +23,6 @@ const isSigned = (race: Race, signed: readonly SignedLine[] | undefined): boolea
   return best !== null && linesOfModel(best).every((l) => signed?.some((s) => s.model === best.id && s.answer === l.answer && s.call === l.call && s.file === l.file));
 };
 const FIELD = "rounded-sm border border-border-2 bg-bg px-2 py-1 text-sm text-text";
-const reveal = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
 
 type Step =
   | { at: "wait" }
