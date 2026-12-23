@@ -291,6 +291,8 @@ By hand, for a rule named `size`, it is five steps in your agent's own folder:
 4. In your agent's instructions, say when to call the rule's tool, `size__decide`.
 5. Build it: `pnpm exec eve build`.
 
+If the build stops and says `"extractSummary" is not exported`, your app names an older `ai` package than EVE itself needs: from 1.13.0 on, EVE asks for `ai` 7.1.4 or later, with a rule mounted or without. Run `pnpm add ai@7.1.18`, or a later 7, and build again.
+
 A dash in a rule's name becomes an underscore in the mount's name and the tool's, but not in the folder's: `made-up-size` gives `agent/lib/rules/made-up-size/rule.json`, `eve/made_up_size.ts`, and `made_up_size__decide`.
 
 Your agent gets one tool. A person gets the question, and your function gets the answer. Your agent's own model never sees the options, so it cannot pick one.

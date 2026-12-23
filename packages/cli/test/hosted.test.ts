@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -315,12 +316,38 @@ test("stopped, or left, before the browser opens: it does not open, and nothing 
   const hosted = new Hosted(ORIGIN, { fetch: slow, now: Date.now, open: () => assert.fail("it opened"), env: { LOCALAPPDATA: folder(), XDG_CONFIG_HOME: folder() } });
   const from = performance.now();
   setTimeout(() => stop.abort(), 30);
-  await assert.rejects(hosted.connect(undefined, stop.signal), /It stopped before your browser opened\. Press c to try again\./);
+  await assert.rejects(hosted.connect(undefined, stop.signal), /It stopped before your browser opened, so nothing is connected\. Press c to try again\./);
   assert.ok(performance.now() - from < 1_000);
   // Stopped in the very moment between the two.
   const late = new AbortController();
   const quick = (async () => { late.abort(); return new Response(null, { status: 401 }); }) as unknown as typeof fetch;
   await assert.rejects(new Hosted(ORIGIN, { fetch: quick, now: Date.now, open: () => assert.fail("it opened"), env: { LOCALAPPDATA: folder(), XDG_CONFIG_HOME: folder() } }).connect(undefined, late.signal), /It stopped before/);
+});
+
+test("stopped while this machine makes ready to hear the answer: the stop is heard, no browser opens, and nothing is left listening", async (t) => {
+  // The stop comes with the very call that starts the listening: after the last look at it, and before anything hears one.
+  const stop = new AbortController();
+  const { listen } = Server.prototype;
+  let listening: Server | undefined;
+  t.mock.method(Server.prototype, "listen", function (this: Server, ...how: unknown[]) {
+    listening = this;
+    stop.abort();
+    return Reflect.apply(listen, this, how);
+  });
+  let opened = 0;
+  // A browser that does open says no at once, so a stop that was not heard fails here and does not wait its five minutes.
+  const open = (address: string) => {
+    opened++;
+    const asked = new URL(address).searchParams;
+    void fetch(`${asked.get("redirect_uri")}?state=${asked.get("state")}&error=access_denied`);
+    return true;
+  };
+  const hosted = new Hosted(ORIGIN, { fetch: (async () => new Response(null, { status: 401 })) as unknown as typeof fetch, now: Date.now, open, env: { LOCALAPPDATA: folder(), XDG_CONFIG_HOME: folder() } });
+  const ended = await hosted.connect(undefined, stop.signal).then(() => "connected", (error: Error) => error.message);
+  assert.equal(opened, 0, "no browser opens after a stop");
+  assert.equal(ended, "It stopped before your browser opened, so nothing is connected. Press c to try again.");
+  assert.ok(listening && !listening.listening, "and nothing is left listening");
+  assert.ok(!hosted.connected);
 });
 
 test("once the screen is left a read is let go at once, and a change of tokens is never cut short", async () => {

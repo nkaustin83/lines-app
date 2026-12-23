@@ -82,8 +82,14 @@ test("a race brought here from a laptop proposes nothing, so nothing waits on it
 test("each figure is read from what Lines keeps, opens what it counts, and says so in words when there is nothing", () => {
   const figures = glanceOf(NOW);
   for (const f of figures) Glance.parse(f);
-  assert.deepEqual(figures.map((f) => [f.label, f.value]), [["Waiting for your yes", 3], ["Rules signed", 1], ["The last race", "93%"], ["The last Brief", "3 filed, 2 asked"]]);
-  assert.match(figures[2]!.reading, /right, type, typesafe-ai\/jev-1\.14\.0; it cost 0\.94 cents/);
+  assert.deepEqual(figures.map((f) => [f.label, f.value]), [["Waiting for your yes", 3], ["Rules signed", 1], ["The last race", "93%"], ["The last race's cost", "0.94 cents"], ["The last Brief", "3 filed, 2 asked"]]);
+  assert.equal(figures[2]!.reading, "right, type");
+  assert.match(figures[3]!.reading, /^Dec\s12,/);
+  assert.match(figures[4]!.reading, /^Dec\s16,/);
+  assert.deepEqual([figures[2]!.opens, figures[3]!.opens], [REFS.race("type"), REFS.race("type")]);
+  // The model is in the float the race opens, with how often each was right, and so is what it cost.
+  assert.match(JSON.stringify(needViews(NOW)(REFS.race("type"))!.evidence), /0\.94 cents/);
+  assert.match(JSON.stringify(needViews(NOW)(REFS.race("type"))), /"label":"typesafe-ai\/jev-1\.14\.0","value":"93% right of 150/);
   const none = glanceOf({ ...NOW, waiting: [], sent: [], races: [], rules: [], brief: { at: null, filed: 0, asked: 0, items: [] } });
   assert.deepEqual(none.map((f) => [f.label, f.value]), [["Waiting for your yes", 0], ["Rules signed", "None yet"], ["The last race", "None yet"], ["The last Brief", "None yet"]]);
   // What could not be read says so: never a 0 made up.
@@ -91,6 +97,72 @@ test("each figure is read from what Lines keeps, opens what it counts, and says 
   assert.deepEqual(unread.map((f) => f.value), ["Not read", 1, "Not read", "Not read"]);
   // One who is not the owner has no waiting figure: nothing waits on them.
   assert.equal(glanceOf({ ...NOW, owner: false })[0]!.label, "Rules signed");
+});
+
+test("a figure's small line can end only between two statements, and each is short enough for a figure's narrowest column, whatever it says", () => {
+  const race = (id: string, rule = "has-proof") => [{ ...RACE, rule, run: { ...RACE.run, models: [{ ...RACE.run.models[0]!, id }] } }];
+  const none = { at: null, filed: 0, asked: 0, items: [] };
+  const all: ShellNow[] = [
+    NOW,
+    { ...NOW, races: race("openai/gpt-6-luna-decisions", "wrong-component"), brief: { at: "2026-12-22T12:30:00", filed: 12, asked: 14, sureNo: 12, items: [] } },
+    { ...NOW, waiting: [], sent: [], races: [], rules: [], brief: none },
+    { ...NOW, waiting: null, sent: null, races: null, rulesRead: false, brief: null },
+    { ...NOW, waiting: null },
+    { ...NOW, brief: null, races: race("openai/gpt-6-luna-decisions", "wrong-component") },
+    { ...NOW, owner: false },
+    { ...NOW, races: race("typesafe-ai/jev-1.14.0", "needs-more-information") },
+  ];
+  for (const f of all.flatMap(glanceOf)) {
+    // The Brief's two counts stay together as one value, and the base gives them the room.
+    if (f.label !== "The last Brief") assert.ok(String(f.value).length <= 10, `${f.value} takes more than one column`);
+    // This many letters stand on one line in the narrowest column.
+    if (f.reading.length <= 22) continue;
+    for (const s of f.reading.split(/(?<=[,;]) /)) {
+      assert.doesNotMatch(s, / |-(?!\u2060)/, `"${s}" could break`);
+      assert.ok(s.length <= 25, `"${s}" is ${s.length} letters`);
+    }
+  }
+  // A rule's name holds together at its dash, and one too long for the line is left to the float.
+  const says = (rule: string) => glanceOf({ ...NOW, races: race("typesafe-ai/jev-1.14.0", rule) })[2]!.reading;
+  assert.equal(says("has-proof"), "right, has-\u2060proof");
+  assert.equal(says("needs-more-information"), "right");
+  assert.equal(needViews(all.at(-1)!)(REFS.race("needs-more-information"))!.title, "needs-more-information's last race");
+  // A race whose end was not kept says so, in place of a time made up.
+  assert.equal(glanceOf({ ...NOW, races: [{ ...RACE, endedAt: null }] })[3]!.reading, "Its time was not kept.");
+});
+
+test("the race's cost is a figure of its own only where that fills a phone's rows of two, and else it is in the race's small line", () => {
+  const none = { at: null, filed: 0, asked: 0, items: [] };
+  const plain = (s: string) => s.replace(/\s/g, " ").replace(/\u2060/g, "");
+  const race = [{ ...RACE, endedAt: "2026-12-22T08:00:00", rule: "has-proof", run: { ...RACE.run, spentUsd: 0.02 } }];
+  const [WAITING, RULES, LAST, COST, BRIEF] = ["Waiting for your yes", "Rules signed", "The last race", "The last race's cost", "The last Brief"];
+  const [alone, within] = [["right, has-proof", "Dec 22, 8:00 AM"], ["right, has-proof; cost $0.02; Dec 22, 8:00 AM"]];
+  const cases: [string, Partial<ShellNow>, (string | undefined)[], string[]][] = [
+    ["the owner, a Brief", {}, [WAITING, RULES, LAST, COST, BRIEF], alone],
+    ["the owner, none yet", { brief: none }, [WAITING, RULES, LAST, BRIEF], within],
+    ["the owner, not read", { brief: null }, [WAITING, RULES, LAST, BRIEF], within],
+    ["a member, a Brief", { owner: false }, [RULES, LAST, BRIEF], within],
+    ["a member, none yet", { owner: false, brief: none }, [RULES, LAST, COST, BRIEF], alone],
+    ["a member, not read", { owner: false, brief: null }, [RULES, LAST, COST, BRIEF], alone],
+  ];
+  for (const [name, now, labels, says] of cases)
+    for (const [races, value, small] of [[race, null, says], [[], "None yet", "No race has run here."], [null, "Not read", "Reload to look again."]] as const) {
+      const figures = glanceOf({ ...NOW, ...now, races });
+      for (const f of figures) Glance.parse(f);
+      assert.deepEqual(figures.map((f) => f.label), labels, name);
+      // Two to a row on a phone, and only the Brief's long value has a row to itself, which it always begins.
+      const long = figures.filter((f) => String(f.value).length > 10);
+      assert.deepEqual([(figures.length - long.length) % 2, long.length ? long[0] === figures.at(-1) : true], [0, true], name);
+      const ofRace = figures.filter((f) => f.label === LAST || f.label === COST);
+      if (value) assert.deepEqual(ofRace.map((f) => [f.value, f.reading]), ofRace.map(() => [value, small]), name);
+      else assert.deepEqual([ofRace.map((f) => f.value), ofRace.map((f) => plain(f.reading))], [says === alone ? ["93%", "$0.02"] : ["93%"], small], name);
+    }
+  // Twelve wait and the people could not be read: that value takes one column too.
+  const twelve = Array.from({ length: 12 }, (_, i) => ({ ...NOW.sent![0]!, key: `d${i}` }));
+  const some = (brief: ShellNow["brief"]) => glanceOf({ ...NOW, waiting: null, sent: twelve, races: race, brief }).map((f) => f.value);
+  assert.deepEqual([some(NOW.brief), some(none)], [["12 or more", 1, "93%", "$0.02", "3 filed, 2 asked"], ["12 or more", 1, "93%", "None yet"]]);
+  // Nothing made up where the race's end was not kept.
+  assert.equal(plain(glanceOf({ ...NOW, brief: none, races: [{ ...race[0]!, endedAt: null }] })[2]!.reading), "right, has-proof; cost $0.02");
 });
 
 test("every float a card or a figure opens resolves, fits the base's contract, and says where to act", () => {

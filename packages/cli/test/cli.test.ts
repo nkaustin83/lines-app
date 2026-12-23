@@ -637,12 +637,15 @@ test("a running race says every few seconds what came back, what failed and how,
 
   const said: string[] = [];
   const io = { say: (line: string) => said.push(line) } as never;
+  // It waits for the line itself, not for a moment by which a busy machine may not have said it.
+  const heard = async (which: string, there: () => boolean) => {
+    for (const end = Date.now() + 5_000; !there(); await new Promise((r) => setTimeout(r, 5))) assert.ok(Date.now() < end, `${which} never came. Said ${said.length} times, last: ${said.at(-1)?.trim() ?? "nothing"}`);
+  };
   const going = progress(io, 2, 5);
-  await new Promise((r) => setTimeout(r, 30));
-  assert.ok(said.length >= 2, "it speaks before any call is back");
+  await heard("The second line before any call is back", () => said.length >= 2);
   assert.match(said[0] ?? "", /^ {2}0 of 2 calls back/);
   going.onRow(row(null, 0.0001));
-  await new Promise((r) => setTimeout(r, 30));
+  await heard("The line that says one call is back", () => /1 of 2 calls back/.test(said.at(-1) ?? ""));
   assert.match(said.at(-1) ?? "", /^ {2}1 of 2 calls back, 0 failed\. 0\.01 cents spent so far\.$/);
   going.stop();
   const quiet = said.length;

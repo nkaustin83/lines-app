@@ -131,7 +131,10 @@ test("nothing is held for one who is not the owner, and every other key passes b
 
 test("the figure and its float say what was not read, and never that nothing waits", () => {
   const some = glanceOf({ ...GOOD, waiting: null })[0]!;
-  assert.deepEqual([some.value, /could not read the people/.test(some.reading)], ["At least 2", true]);
+  assert.deepEqual([some.value, some.reading.replace(/\s/g, " ")], ["2 or more", "Reload to look again."]);
+  // What was not read is a row of the float, after what was, and opens where to look.
+  const rows = needViews({ ...GOOD, waiting: null })(REFS.waitingAll)!.sections[0]!.rows;
+  assert.deepEqual([rows.length, rows.at(-1)!.label, rows.at(-1)!.value, (rows.at(-1)!.opens as { open?: string }).open], [3, "Not read just now", "the people who wait for your yes", "people"]);
   const none = { ...GOOD, waiting: null, sent: [], races: [] };
   assert.equal(glanceOf(none)[0]!.value, "Not read");
   assert.equal(needViews(none)(REFS.waitingAll)!.title, "Lines could not read what waits just now");
@@ -141,7 +144,7 @@ test("the figure and its float say what was not read, and never that nothing wai
 test("rules that could not be read are not counted from what the page was built with, and a last Brief not read is not one that never ran", () => {
   const bad = { ...GOOD, rulesRead: false, rules: [{ id: "type", state: "signed" }, { id: "area", state: "draft" }] };
   const figure = glanceOf(bad).find((f) => f.label === "Rules signed")!;
-  assert.deepEqual([figure.value, figure.reading], ["Not read", "Lines could not read its rules just now."]);
+  assert.deepEqual([figure.value, figure.reading.replace(/\s/g, " ")], ["Not read", "Reload to look again."]);
   const float = needViews(bad)(REFS.rules)!;
   assert.deepEqual([float.title, float.sections[0]!.rows], ["Lines could not read its rules just now", []]);
   assert.equal(glanceOf({ ...bad, rulesRead: true }).find((f) => f.label === "Rules signed")!.value, 1);

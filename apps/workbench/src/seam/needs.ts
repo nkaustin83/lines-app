@@ -107,16 +107,16 @@ export function proposedOf(now: ShellNow): { race: RaceNow; model: string; lines
 }
 
 const listed = (all: readonly string[]) => (all.length < 3 ? all.join(" and ") : `${all.slice(0, -1).join(", ")}, and ${all.at(-1)}`);
-/** The owner's cards whose source could not be read just now: how their ids begin, and a line for the Brief that says so, or null. */
-export function unreadIn(now: ShellNow): { starts: readonly string[]; says: string | null } {
-  if (!now.owner) return { starts: [], says: null };
+/** The owner's cards whose source could not be read just now: how their ids begin, what each is and where it is, and a line for the Brief that says so, or null. */
+export function unreadIn(now: ShellNow): { starts: readonly string[]; what: readonly { what: string; at: Ref }[]; says: string | null } {
+  if (!now.owner) return { starts: [], what: [], says: null };
   const not = [
-    ...(now.waiting === null ? [{ starts: "waiting-", what: "the people who wait for your yes" }] : []),
-    ...(now.sent === null ? [{ starts: "sent-", what: "the drafts sent to you" }] : []),
+    ...(now.waiting === null ? [{ starts: "waiting-", what: "the people who wait for your yes", at: placeOf(REFS.people)! }] : []),
+    ...(now.sent === null ? [{ starts: "sent-", what: "the drafts sent to you", at: inRules("Rules") }] : []),
     // A race's lines wait only while they differ from the rule's signed ones, so they are read from both.
-    ...(now.races === null || now.rulesRead === false ? [{ starts: "lines-", what: "the lines your races propose" }] : []),
+    ...(now.races === null || now.rulesRead === false ? [{ starts: "lines-", what: "the lines your races propose", at: inRules("Rules") }] : []),
   ];
-  return { starts: not.map((n) => n.starts), says: not.length ? `Lines could not read ${listed(not.map((n) => n.what))} just now. Reload the page to look again.` : null };
+  return { starts: not.map((n) => n.starts), what: not.map(({ what, at }) => ({ what, at })), says: not.length ? `Lines could not read ${listed(not.map((n) => n.what))} just now. Reload the page to look again.` : null };
 }
 
 const evidence = (source: string, asOf: string): Evidence => ({ source, asOf, by: "system", stale: false });
@@ -137,29 +137,58 @@ export function feedOf(now: ShellNow): Feed {
   return { app: APP, asOf: now.readAt, cards };
 }
 
+/**
+ * A figure's small line, from its statements. A space inside a statement does not break, so on a narrow screen a line ends only between
+ * two of them, and no piece of one is left on the next line. Each is short enough for a figure's column at its narrowest, and a line of one
+ * statement fits there whole, so it keeps its plain spaces. A longer fact, as a model's name, is in the float the figure opens.
+ */
+const small = (...statements: readonly string[]) => statements.map((s) => s.replace(/\s/g, "\u00a0")).join("; ");
+/** The most letters of a rule's name that its race's small line takes. The float names a longer one. */
+const NAME = 15;
+/** A rule's name for a small line: a word joiner after each dash, which draws nothing, so that a line never ends inside the name. */
+const whole = (name: string) => name.replace(/-/g, "-\u2060");
+/** Where something could not be read, the value says so, and what it was is in the float. */
+const AGAIN = "Reload to look again.";
+
+/** Whether a figure shares its row on a phone: its value is a number, or no longer than one column holds, "12 or more". */
+const sharesRow = (f: Glance) => String(f.value).length <= 10;
+
 /** At a glance: each figure read from what Lines keeps, opening what it counts. */
 export function glanceOf(now: ShellNow): Glance[] {
   const figures: Glance[] = [];
   if (now.owner) {
     const n = (now.waiting?.length ?? 0) + (now.sent?.length ?? 0) + proposedOf(now).length;
     const unread = unreadIn(now).says;
-    figures.push(unread ? { label: "Waiting for your yes", value: n ? `At least ${n}` : "Not read", reading: unread, opens: REFS.waitingAll } : { label: "Waiting for your yes", value: n, reading: n ? "people, drafts, and lines that wait on you" : "nothing waits on you", opens: REFS.waitingAll });
+    figures.push(unread ? { label: "Waiting for your yes", value: n ? `${n} or more` : "Not read", reading: AGAIN, opens: REFS.waitingAll } : { label: "Waiting for your yes", value: n, reading: n ? "people, drafts, and\u00a0lines" : "nothing waits on you", opens: REFS.waitingAll });
   }
   const signed = now.rules.filter((r) => r.state === "signed").length;
   const drafts = now.rules.filter((r) => r.state === "draft").length;
   // Not read, they are as the page was built: a number from then is not said as if it were read now.
-  if (now.rulesRead === false) figures.push({ label: "Rules signed", value: "Not read", reading: "Lines could not read its rules just now.", opens: REFS.rules });
-  else figures.push(now.rules.length ? { label: "Rules signed", value: signed, reading: `of ${now.rules.length}; ${drafts} ${drafts === 1 ? "is a draft" : "are drafts"}`, opens: REFS.rules } : { label: "Rules signed", value: "None yet", reading: "There are no rules here yet.", opens: REFS.rules });
+  if (now.rulesRead === false) figures.push({ label: "Rules signed", value: "Not read", reading: AGAIN, opens: REFS.rules });
+  else figures.push(now.rules.length ? { label: "Rules signed", value: signed, reading: small(`of ${now.rules.length}`, `${drafts} ${drafts === 1 ? "is a draft" : "are drafts"}`), opens: REFS.rules } : { label: "Rules signed", value: "None yet", reading: "No rules here yet.", opens: REFS.rules });
   const last = (now.races ?? []).find((r) => r.run);
-  if (now.races === null) figures.push({ label: "The last race", value: "Not read", reading: "Lines could not read its races just now.", opens: REFS.rules });
-  else if (!last?.run) figures.push({ label: "The last race", value: "None yet", reading: "No race has run here.", opens: REFS.rules });
+  const brief: Glance =
+    now.brief === null
+      ? { label: "The last Brief", value: "Not read", reading: AGAIN, opens: REFS.brief }
+      : !now.brief.at
+        ? { label: "The last Brief", value: "None yet", reading: "No Brief has run here.", opens: REFS.brief }
+        : { label: "The last Brief", value: `${now.brief.filed} filed, ${now.brief.asked} asked`, reading: small(when(now.brief.at), ...(now.brief.sureNo ? [`${now.brief.sureNo} sure ${now.brief.sureNo === 1 ? "no" : "noes"}`] : [])), opens: REFS.brief };
+  // A phone stands two figures across, and a long value has a row to itself. So what the race cost is a figure of its own only where the
+  // others that share a row are an odd number, the race's own among them. Else it is in the race's small line, and no place stands empty.
+  const apart = (figures.filter(sharesRow).length + 1 + (sharesRow(brief) ? 1 : 0)) % 2 === 1;
+  const race = (f: Omit<Glance, "label">, cost: Pick<Glance, "value" | "reading">) => figures.push({ label: "The last race", ...f }, ...(apart ? [{ label: "The last race's cost", ...cost, opens: f.opens }] : []));
+  const same = (value: string, reading: string) => race({ value, reading, opens: REFS.rules }, { value, reading });
+  if (now.races === null) same("Not read", AGAIN);
+  else if (!last?.run) same("None yet", "No race has run here.");
   else {
     const best = [...last.run.models].sort((a, b) => (b.rightRate ?? -1) - (a.rightRate ?? -1))[0];
-    figures.push({ label: "The last race", value: best && best.rightRate !== null ? pct(best.rightRate) : "None right", reading: `right, ${last.rule}${best ? `, ${best.id}` : ""}; it cost ${money(last.run.spentUsd)}${last.endedAt ? `, ${when(last.endedAt)}` : ""}`, opens: REFS.race(last.rule) });
+    const [right, cost, ended] = [last.rule.length > NAME ? "right" : `right, ${whole(last.rule)}`, money(last.run.spentUsd), last.endedAt ? when(last.endedAt) : null];
+    race(
+      { value: best && best.rightRate !== null ? pct(best.rightRate) : "None right", reading: apart ? right : `${right}; ${small(`cost ${cost}`, ...(ended ? [ended] : []))}`, opens: REFS.race(last.rule) },
+      { value: cost, reading: ended ?? "Its time was not kept." },
+    );
   }
-  if (now.brief === null) figures.push({ label: "The last Brief", value: "Not read", reading: "Lines could not read the last Brief just now.", opens: REFS.brief });
-  else if (!now.brief.at) figures.push({ label: "The last Brief", value: "None yet", reading: "No Brief has run here yet.", opens: REFS.brief });
-  else figures.push({ label: "The last Brief", value: `${now.brief.filed} filed, ${now.brief.asked} asked`, reading: `posted ${when(now.brief.at)}${now.brief.sureNo ? `; ${now.brief.sureNo} sure ${now.brief.sureNo === 1 ? "no" : "noes"}` : ""}`, opens: REFS.brief });
+  figures.push(brief);
   return figures;
 }
 
@@ -193,7 +222,8 @@ export function needViews(now: ShellNow): (p: Pointer) => EntityView | null {
         ...(now.sent ?? []).map((d) => ({ label: d.rule || "A draft", value: `sent by ${d.by}`, opens: goes(REFS.sent(d.key, d.rule)) })),
         ...proposedOf(now).map((x) => ({ label: x.race.rule, value: `proposed lines for ${x.model}, not signed`, opens: goes(REFS.race(x.race.rule)) })),
       ];
-      return view(REFS.waitingAll, rows.length ? "Waiting for your yes" : unreadIn(now).says ? "Lines could not read what waits just now" : "Nothing waits for your yes", rows, "Lines' accounts, drafts sent, and races", "Each row opens what waits.");
+      const unread = unreadIn(now).what.map((u) => ({ label: "Not read just now", value: u.what, opens: u.at }));
+      return view(REFS.waitingAll, rows.length ? "Waiting for your yes" : unread.length ? "Lines could not read what waits just now" : "Nothing waits for your yes", [...rows, ...unread], "Lines' accounts, drafts sent, and races", "Each row opens what waits.");
     }
     if (p.type === "glance" && p.id === "rules") {
       const unread = now.rulesRead === false;

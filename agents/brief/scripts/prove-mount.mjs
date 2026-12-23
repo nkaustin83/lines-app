@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { check, finish, wait, withEve } from "./harness.mjs";
 import { packMount } from "./pack-mount.mjs";
-import { exported, RULES } from "./export-rules.mjs";
+import { asTheyCame, RULES } from "./export-rules.mjs";
 import { tempFolder } from "../test/temp.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -48,7 +48,7 @@ export default defineAgent({
 `);
   const install = (what) => execSync(`pnpm add --ignore-workspace ${what}`, { cwd: app, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   install(`"${tarball}"`); // step 1
-  const rules = exported();
+  const rules = asTheyCame().map((id) => ({ id })); // whoever owns this copy: it is the package that is proved here
   const act = (text) => text.replace(/    \/\/ Your code goes here[\s\S]*?\n  \},/, '    appendFileSync(process.env.PROOF_FILE!, `${about} ${pick}\\n`);\n  },').replace("import lines", 'import { appendFileSync } from "node:fs";\nimport lines');
   for (const { id } of rules) {
     const name = id.replace(/-/g, "_");

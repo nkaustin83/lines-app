@@ -102,7 +102,7 @@ export async function withEve(name, extra, run, cwd = agentDir) {
       dev.stdout.on("data", hear);
       dev.stderr.on("data", hear);
       dev.on("exit", (code) => fail(new Error(`eve dev exited ${code}\n${log}`)));
-      setTimeout(() => fail(new Error(`eve dev was not ready\n${log}`)), 180_000);
+      setTimeout(() => fail(new Error(`eve dev was not ready\n${log}`)), 180_000).unref(); // it never keeps a finished proof waiting
     });
     await run({ base, storeDir, log: () => log, out: () => reached(watch), tries: () => tried(watch).length });
   } finally {

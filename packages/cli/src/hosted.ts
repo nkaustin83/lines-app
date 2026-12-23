@@ -77,7 +77,7 @@ export class HostedError extends Error {
   }
 }
 const TOO_OLD = "This Lines is too old to be read from here, or sign-in is not set up on it.";
-const STOPPED = "It stopped before your browser opened. Press c to try again.";
+const STOPPED = "It stopped before your browser opened, so nothing is connected. Press c to try again.";
 const ENDED = "This connection ended, or is not valid any more. Press c to connect again.";
 
 export interface Deps {
@@ -193,6 +193,8 @@ export class Hosted {
     const stopped = () => heard("stopped");
     stop?.addEventListener("abort", stopped, { once: true });
     try {
+      // It may have been stopped while this machine made ready to hear the answer, and a listener put on after a stop is never called.
+      if (stop?.aborted) throw new HostedError("given-up", STOPPED);
       if (!this.#deps.open(`${this.origin}${AUTH}/authorize?${q}`)) throw new HostedError("given-up", "Your browser could not be opened. Connecting needs a browser on this machine.");
       told();
       const code = await back;

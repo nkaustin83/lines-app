@@ -13,6 +13,7 @@ Mounted in an eve agent, the rule becomes one tool, `type__decide`. The agent ha
 
 - You need an eve agent: a folder named `agent`, and `eve` in its `package.json`. Node 24 or later.
 - `@eve-lines/eve` is on npm, 0.1.0 or later. If step 1 fails, stop and say so.
+- If `acceptedBy` in `rule.json` does not name the person you are working for, show them the question and every option first, and go on only once they say yes.
 
 ## Steps
 

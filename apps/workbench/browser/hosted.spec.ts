@@ -1628,16 +1628,227 @@ test("At a glance: waiting, rules signed, the last race, and the last Brief, eac
   await page.goto(`${address}/admin.html`);
   await page.getByRole("button", { name: "Open the glance" }).click();
   const figures = page.locator("[data-figure]");
-  await expect(figures).toHaveCount(4, { timeout: 15_000 });
+  await expect(figures).toHaveCount(5, { timeout: 15_000 });
   await expect(figures.nth(0)).toHaveAccessibleName(/Waiting for your yes/);
   await expect(figures.nth(2)).toHaveAccessibleName(/The last race.*None yet/);
-  await expect(figures.nth(3)).toHaveAccessibleName(/The last Brief.*3 filed, 2 asked/);
-  await figures.nth(3).click();
+  await expect(figures.nth(3)).toHaveAccessibleName(/The last race's cost.*None yet/);
+  await expect(figures.nth(4)).toHaveAccessibleName(/The last Brief.*3 filed, 2 asked/);
+  await figures.nth(4).click();
   await expect(page.getByRole("dialog").first()).toContainText("public-org/history#12");
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await shot(page, `shell-2-glance-${scheme}`);
   }
+});
+
+/**
+ * What a person sees wrong in the open glance's labels and small lines: a statement that ends on another line than it began, words past
+ * their figure's edge, and, where asked, a first four figures that do not stand two by two. A statement ends at a comma, a semicolon or a
+ * full stop with a space after it. A day and its time are one. The value is not looked at: how a long one wraps is the base's. Where one runs past
+ * its figure's edge the small line under it is as wide, so there the edge is not asked of it.
+ */
+const amiss = (page: Page, twoByTwo: boolean) =>
+  page.locator("[data-glance-open]").evaluate((glance, two) => {
+    const out: string[] = [];
+    const figures = [...glance.querySelectorAll<HTMLElement>("[data-figure]")];
+    for (const figure of figures) {
+      const edge = figure.getBoundingClientRect().right;
+      const value = document.createRange();
+      value.selectNodeContents(figure.querySelector("b")!);
+      const fits = value.getBoundingClientRect().right <= edge;
+      for (const words of figure.querySelectorAll(":scope > span")) {
+        const nodes: Text[] = [];
+        const walk = document.createTreeWalker(words, NodeFilter.SHOW_TEXT);
+        while (walk.nextNode()) nodes.push(walk.currentNode as Text);
+        const at = (n: number): [Text, number] => {
+          let left = n;
+          for (const node of nodes) if (left <= node.length) return [node, left]; else left -= node.length;
+          return [nodes.at(-1)!, nodes.at(-1)!.length];
+        };
+        for (const m of (words.textContent ?? "").matchAll(/\S.*?(?:[,;.](?=\s(?!\d{1,2}:\d\d))|$)/g)) {
+          const range = document.createRange();
+          range.setStart(...at(m.index));
+          range.setEnd(...at(m.index + m[0].length));
+          const lines = [...range.getClientRects()].filter((r) => r.width > 0);
+          const says = m[0].replace(/\s/g, " ");
+          if (new Set(lines.map((r) => Math.round(r.top))).size > 1) out.push(`breaks: ${says}`);
+          if (fits && lines.some((r) => r.right > edge + 0.5)) out.push(`past its edge: ${says}`);
+        }
+      }
+    }
+    const places = (side: "left" | "top") => new Set(figures.slice(0, 4).map((f) => Math.round(f.getBoundingClientRect()[side]))).size;
+    if (two && !(places("left") === 2 && places("top") === 2)) out.push("not two by two");
+    return out;
+  }, twoByTwo);
+
+const json = (body: object, status = 200) => ({ status, contentType: "application/json", body: JSON.stringify(body) });
+/** A race that ended, made up, as the page reads it. Its best model was right 94% of the time. */
+const aRace = (rule: string, model: string, ended: string, spentUsd: number) => ({ id: "r1", rule, by: "7", startedAt: ended, endedAt: ended, why: null, run: { spentUsd, capUsd: 1, stopped: null, cases: {}, models: [{ id: model, asked: 750, failed: 0, right: 707, rightRate: 0.943, lowestRate: 0.92, spentUsd, line: null, why: "Made up." }] } });
+
+test("At a glance, its words: no label and no small line breaks inside a statement, with the longest names, counts of one and two digits, or nothing read; the words before are planted, and fail", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const page = await ownerWithOneWaiting(browser, { width: 390, height: 844 });
+  const LONGEST = "openai/gpt-6-luna-decisions";
+  // The times name no zone, so they read the same wherever this runs.
+  const said = [
+    { name: "0-and-0", filed: 0, asked: 0, sureNo: 0, at: "2026-12-22T08:00:00", when: "Dec 22, 8:00 AM", race: aRace("has-proof", "typesafe-ai/jev-1.14.0", "2026-12-22T08:00:00", 0.02), cost: "$0.02", model: "typesafe-ai/jev-1.14.0" },
+    { name: "3-and-2", filed: 3, asked: 2, sureNo: 1, at: "2026-12-22T08:00:00", when: "Dec 22, 8:00 AM", race: aRace("has-proof", LONGEST, "2026-12-22T08:00:00", 0.02), cost: "$0.02", model: LONGEST },
+    // A rule's name as long as the small line takes.
+    { name: "12-and-14", filed: 12, asked: 14, sureNo: 12, at: "2026-12-22T12:30:00", when: "Dec 22, 12:30 PM", race: aRace("wrong-component", LONGEST, "2026-12-22T12:30:00", 0.0094), cost: "0.94 cents", model: LONGEST },
+  ];
+  let now: (typeof said)[number] | null = said[0]!;
+  await page.route("**/eve/v1/lines/brief-today", (r) => r.fulfill(now ? json({ at: now.at, filed: now.filed, asked: now.asked, sureNo: now.sureNo, items: [] }) : json({ why: "Made up: no database." }, 503)));
+  await page.route("**/eve/v1/lines/race", (r) => r.fulfill(now ? json({ models: [], capUsd: 1, mostUsd: 1, repo: null, taps: false, can: false, races: [now.race] }) : json({ why: "Made up: no database." }, 503)));
+  const glance = page.locator('[data-region="glance"]');
+  const figures = page.locator("[data-glance-open] [data-figure]");
+  const SIZES = [[360, 800], [390, 844], [768, 900], [1024, 800], [1280, 800]] as const;
+  /** With nothing read the Brief's value is short, so the race's cost has no figure of its own. */
+  const many = () => (now ? 5 : 4);
+  const open = async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${address}/admin.html?layout=brief`);
+    const shut = page.getByRole("button", { name: "Open the glance" });
+    await expect(shut.or(figures.first())).toBeVisible({ timeout: 15_000 });
+    if (await shut.isVisible()) await shut.click();
+    await expect(figures).toHaveCount(many(), { timeout: 15_000 });
+    await page.evaluate(() => document.fonts.ready);
+  };
+  /** What is amiss at each size. With `old`, each figure's small line is first put back to the one given, or left when empty. */
+  const look = async (as: string, old?: string[], spacing: "comfortable" | "compact" = "comfortable") => {
+    const wrong: Record<string, string[]> = {};
+    await page.mouse.move(0, 0);
+    // As Settings writes a person's pick.
+    await page.evaluate((s) => void (document.documentElement.dataset["spacing"] = s), spacing);
+    for (const [width, height] of SIZES) {
+      await page.setViewportSize({ width, height });
+      // A page that turns from a phone's into a desk's is drawn again, so it is read, and planted, once that is done.
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      await expect(figures).toHaveCount(many());
+      if (old) await figures.evaluateAll((all, lines) => all.forEach((f, i) => void (lines[i] && (f.querySelector("[data-reading]")!.textContent = lines[i]!))), old);
+      wrong[width] = await amiss(page, width < 400 && spacing === "comfortable");
+      if (SHOTS && as && [360, 390, 1280].includes(width)) await glance.screenshot({ path: join(SHOTS, `glance-${as}-${width}.png`) });
+    }
+    // And where a desk's columns are as narrow as the base makes them.
+    const inside = page.locator("[data-glance-open]");
+    await inside.evaluate((el) => {
+      const least = 3 * Number.parseFloat(getComputedStyle(el).getPropertyValue("--wx-space-7"));
+      el.style.width = `${el.querySelectorAll("[data-figure]").length * (least + 1) - 1}px`;
+    });
+    wrong["narrowest"] = await amiss(page, false);
+    await inside.evaluate((el) => el.style.removeProperty("width"));
+    return wrong;
+  };
+  const right = { ...Object.fromEntries(SIZES.map(([width]) => [width, []])), narrowest: [] };
+  const no = (n: number) => (n ? `; ${n} sure ${n === 1 ? "no" : "noes"}` : "");
+  for (const one of said) {
+    now = one;
+    await open();
+    // What each says: both counts together, how often it was right, what it cost, and when.
+    await expect(figures.locator("b")).toHaveText(["1", /^\d+$/, "94%", one.cost, `${one.filed} filed, ${one.asked} asked`]);
+    // A word joiner after its dash holds a rule's name together.
+    await expect(figures.nth(2).locator("[data-reading]")).toHaveText(`right, ${one.race.rule.replace("-", "-\u2060")}`);
+    await expect(figures.nth(3).locator("[data-reading]")).toHaveText(one.when);
+    await expect(figures.nth(4).locator("[data-reading]")).toHaveText(`${one.when}${no(one.sureNo)}`);
+    expect(await look(`five-${one.name}`), one.name).toEqual(right);
+    // And in the closer spacing a person may pick, on a phone. At other sizes its columns are narrower than the labels.
+    expect((await look("", undefined, "compact"))[390], `${one.name}, compact`).toEqual([]);
+    // The model the small line leaves out is in the float the race opens.
+    await figures.nth(2).click();
+    await expect(page.getByRole("dialog").first()).toContainText(one.model);
+    await page.keyboard.press("Escape");
+    // The words before, planted: a phone breaks them.
+    const old = await look("", ["people, drafts, and lines that wait on you", "", `right, ${one.race.rule}, ${one.model}; it cost ${one.cost}, ${one.when}`]);
+    for (const width of [360, 390]) expect(old[width]!.join("\n"), `${one.name} at ${width}`).toMatch(/and lines that wait on you.*(typesafe|gpt-6-luna|it cost)/s);
+    // Folded, each figure is its value and its name, and both counts are there.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: "Fold the glance" }).click();
+    await expect(glance).toContainText(`94% the last race, ${one.cost} the last race's cost, ${one.filed} filed, ${one.asked} asked the last brief.`);
+    if (SHOTS) await glance.screenshot({ path: join(SHOTS, `glance-five-${one.name}-folded-390.png`) });
+  }
+  // What the joiner does: one name, planted with it and without. Without it, a narrow column ends a line at the dash.
+  await open();
+  expect((await look("", ["", "", "right, wrong-\u2060component-\u2060id"]))["narrowest"]).toEqual([]);
+  expect((await look("", ["", "", "right, wrong-component-id"]))["narrowest"]).toEqual(["breaks: wrong-component-id"]);
+  // Nothing read: each says so in the same few words, none breaks, and what is heard begins with what it is.
+  now = null;
+  for (const door of ["people", "drafts", "rules"]) await page.route(`**/eve/v1/lines/${door}`, (r) => r.fulfill(json({ why: "Made up: no database." }, 503)));
+  await open();
+  for (const [i, label] of ["Waiting for your yes", "Rules signed", "The last race", "The last Brief"].entries()) await expect(figures.nth(i)).toHaveAccessibleName(new RegExp(`^${label}, Not read, Reload to look again\\.`));
+  expect(await look("five-not-read")).toEqual(right);
+  const could = (what: string) => `Lines could not read ${what} just now.`;
+  const old = await look("", [`${could("the people who wait for your yes, the drafts sent to you, and the lines your races propose")} Reload the page to look again.`, could("its rules"), could("its races"), could("the last Brief")]);
+  for (const width of [360, 390]) expect(old[width]!.join("\n")).toMatch(/could not read the people.*its rules.*its races.*the last Brief/s);
+  await page.context().close();
+});
+
+test("At a glance on a phone, no place stands empty: on the owner's page and a member's, with a Brief and with none yet, the race's cost is a figure of its own only where that fills the rows", async ({ browser }) => {
+  const phone = { width: 390, height: 844 };
+  // A wide page has the way to People at hand. Each page is a phone's after that.
+  const owners = await ownerWithOneWaiting(browser);
+  const people = await inSettings(owners, "people");
+  await people.getByRole("button", { name: "Member: mallory" }).click();
+  await expect(people.getByRole("status")).toHaveText("mallory is a member.");
+  await owners.setViewportSize(phone);
+  const members = await (await browser.newContext({ viewport: phone })).newPage();
+  signsInAs("mallory", 9);
+  await signIn(members);
+  await inRules(members);
+  const day = "2026-12-22T08:00:00";
+  const [alone, within] = [["right, has-\u2060proof", "Dec 22, 8:00 AM"], ["right, has-\u2060proof; cost $0.02; Dec 22, 8:00 AM"]];
+  for (const { page, who, ran, many, labels, says, rows } of [
+    { page: owners, who: "owner", ran: true, labels: ["Waiting for your yes", "Rules signed", "The last race", "The last race's cost", "The last Brief"], says: alone, rows: [2, 2, 1] },
+    // Twelve wait and the drafts could not be read: the longest value beside the Brief's.
+    { page: owners, who: "owner", ran: true, many: true, labels: ["Waiting for your yes", "Rules signed", "The last race", "The last race's cost", "The last Brief"], says: alone, rows: [2, 2, 1] },
+    { page: owners, who: "owner", ran: false, labels: ["Waiting for your yes", "Rules signed", "The last race", "The last Brief"], says: within, rows: [2, 2] },
+    { page: members, who: "member", ran: true, labels: ["Rules signed", "The last race", "The last Brief"], says: within, rows: [2, 1] },
+    { page: members, who: "member", ran: false, labels: ["Rules signed", "The last race", "The last race's cost", "The last Brief"], says: alone, rows: [2, 2] },
+  ]) {
+    const name = `${who}, ${ran ? "a Brief" : "none yet"}${many ? ", 12 or more" : ""}`;
+    await page.unrouteAll();
+    if (many) {
+      await page.route("**/eve/v1/lines/drafts", (r) => r.fulfill(json({ why: "Made up: no database." }, 503)));
+      await page.route("**/eve/v1/lines/people", async (r) => {
+        const res = await r.fetch();
+        const said = (await res.json()) as { people: object[] };
+        const twelve = Array.from({ length: 12 }, (_, i) => ({ id: `made-up-${i}`, login: `made-up-${i}`, name: `Made up ${i}`, role: "waiting", since: day, named: false }));
+        await r.fulfill({ response: res, json: { ...said, people: [...said.people, ...twelve] } });
+      });
+    }
+    await page.route("**/eve/v1/lines/brief-today", (r) => r.fulfill(json(ran ? { at: day, filed: 3, asked: 2, sureNo: 1, items: [] } : { at: null, filed: 0, asked: 0, items: [] })));
+    await page.route("**/eve/v1/lines/race", (r) => r.fulfill(json({ models: [], capUsd: 1, mostUsd: 1, repo: null, taps: false, can: false, races: [aRace("has-proof", "openai/gpt-6-luna-decisions", day, 0.02)] })));
+    await page.goto(`${address}/admin.html?layout=brief`);
+    const figures = page.locator("[data-glance-open] [data-figure]");
+    const shut = page.getByRole("button", { name: "Open the glance" });
+    await expect(shut.or(figures.first())).toBeVisible({ timeout: 15_000 });
+    if (await shut.isVisible()) await shut.click();
+    await expect(figures.locator(":scope > span:first-child"), name).toHaveText(labels, { timeout: 15_000 });
+    await page.evaluate(() => document.fonts.ready);
+    for (const [i, one] of says.entries()) await expect(figures.nth(labels.indexOf("The last race") + i).locator("[data-reading]"), name).toHaveText(one);
+    await expect(figures.last().locator("b"), name).toHaveText(ran ? "3 filed, 2 asked" : "None yet");
+    // How many stand in each row, by where they are drawn. The Brief's two counts have a row to themselves.
+    const drawn = await figures.evaluateAll((all) => {
+      const at = new Map<number, number>();
+      for (const f of all) {
+        const top = Math.round(f.getBoundingClientRect().top);
+        at.set(top, (at.get(top) ?? 0) + 1);
+      }
+      return [...at.values()];
+    });
+    expect(drawn, name).toEqual(rows);
+    expect(await amiss(page, false), name).toEqual([]);
+    if (many) await expect(figures.first().locator("b")).toHaveText("12 or more");
+    // No value is cut: each ends on the page.
+    const cut = await figures.locator("b").evaluateAll((all) =>
+      all.filter((b) => {
+        const words = document.createRange();
+        words.selectNodeContents(b);
+        return words.getBoundingClientRect().right > document.documentElement.clientWidth;
+      }).map((b) => b.textContent),
+    );
+    expect(cut, name).toEqual([]);
+    if (SHOTS) await page.locator('[data-region="glance"]').screenshot({ path: join(SHOTS, `glance-full-${who}-${many ? "12-or-more" : ran ? "brief" : "none-yet"}-390.png`) });
+  }
+  for (const page of [owners, members]) await page.context().close();
 });
 
 // The rail's foot, and Settings' own pages: Nate's words of Dec 19. "We need a section in the rail like Vercel's Sidebar Footer User Menu."
@@ -2150,7 +2361,7 @@ test("Rules that takes over 5 seconds to read holds no card back: the cards come
   expect(Date.now() - from).toBeLessThan(8000);
   await expect(sentCard(page)).toBeVisible();
   await expect(notRead).toBeVisible();
-  await expect(page.locator('[data-region="glance"]')).toContainText("At least 2");
+  await expect(page.locator('[data-region="glance"]')).toContainText("2 or more");
   // Nor is a count of rules said from when the page was built.
   await expect(page.locator('[data-region="glance"]')).toContainText("Not read rules signed");
   await whole(page, "18-slow-rules-wide-light");
@@ -2163,7 +2374,7 @@ test("Rules that takes over 5 seconds to read holds no card back: the cards come
   await page.reload();
   await expect(sentCard(page)).toBeVisible();
   await expect(notRead).toHaveCount(0);
-  await expect(page.locator('[data-region="glance"]')).not.toContainText("At least");
+  await expect(page.locator('[data-region="glance"]')).not.toContainText("or more");
   await expect(page.locator('[data-region="glance"]')).toContainText("0 rules signed");
   await page.context().close();
 });
