@@ -10,7 +10,7 @@ import type { PeopleDoor } from "./people-door.ts";
 
 export const BRIEF_TODAY = "/eve/v1/lines/brief-today";
 const KEEP_MS = 10_000;
-/** How long the cards wait for Rules. After that the rules are said to be not read. */
+/** How long the cards and the glance wait for Rules. After that the rules are said to be not read. */
 const RULES_MS = 5_000;
 
 export type ShellParts = {
@@ -21,7 +21,7 @@ export type ShellParts = {
   readonly race: RaceDoor | undefined;
   /** Rules' items, as Rules shows them. */
   readonly rules: () => readonly { key: string; state: string; signedLines?: readonly SignedLine[] | undefined }[];
-  /** Ends when Rules has read what it is reading, with whether it could. Waited on for the owner alone, whose cards need it. */
+  /** Ends when Rules has read what it is reading, with whether it could. The owner's cards need it, and everyone's glance counts the rules. */
   readonly rulesRead?: () => Promise<boolean>;
   readonly get: typeof fetch;
   readonly now?: () => number;
@@ -84,10 +84,7 @@ export function shellReader(parts: ShellParts): () => Promise<ShellNow> {
           .then((l) => ("why" in l ? null : (l.races as unknown as RaceNow[])))
           .catch(() => null)
       : Promise.resolve(null);
-    const ruled =
-      parts.owner && parts.rulesRead
-        ? within(parts.rulesRead(), parts.rulesMs ?? RULES_MS)
-        : Promise.resolve(true);
+    const ruled = parts.rulesRead ? within(parts.rulesRead(), parts.rulesMs ?? RULES_MS) : Promise.resolve(true);
     const [w, s, r, brief, rulesRead] = await Promise.all([waiting, sent, races, briefOf(parts.get), ruled]);
     const rules = parts.rules().flatMap((i) => (i.key.startsWith("rule:") ? [{ id: i.key.slice("rule:".length), state: i.state, signedLines: i.signedLines }] : []));
     return { owner: parts.owner, ownerId: parts.ownerId, readAt: new Date(clock()).toISOString(), waiting: w, sent: s, rules, rulesRead, races: r, brief };

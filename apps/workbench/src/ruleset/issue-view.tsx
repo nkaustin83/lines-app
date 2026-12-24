@@ -4,6 +4,7 @@ import { Button } from "@wxbase/ui";
 import { type ReactNode, useState } from "react";
 
 import { type Block, CODE_FOLD, type Inline, issueBlocks, issueHref } from "./issue-text.ts";
+import { named } from "./sentences.tsx";
 
 function Words({ inline }: { inline: Inline[] }) {
   return (
@@ -74,8 +75,8 @@ export function IssueView({ id, title, body }: { id: string; title: string; body
   const blocks = issueBlocks(body);
   return (
     <article data-label-issue={id} aria-label={`Closed issue ${at ? `#${at.number} of ${at.repo}` : id}`} className="grid gap-2 rounded-sm border border-border-2 bg-bg p-3">
-      <p data-issue-from="" className="m-0 text-xs text-text-2">
-        {at ? `Closed issue #${at.number} of ${at.repo}, as its author wrote it` : `${id}, as its author wrote it`}
+      <p data-issue-from="" className="m-0 text-xs text-balance text-text-2">
+        {named(at ? `Closed issue #${at.number} of ${at.repo}, as its author wrote it` : `${id}, as its author wrote it`)}
       </p>
       <h5 className="m-0 text-sm font-label wrap-anywhere">
         {at ? (

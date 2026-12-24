@@ -19,7 +19,7 @@ import { moveOldDrafts } from "./move-drafts.ts";
 import { asLabels, type Host, type OpenPull, type Place, type Went } from "./place.ts";
 import type { RaceDoor } from "./race.ts";
 import type { Inbox, Outbox } from "../hosted/hosted-place.ts";
-import { type Read, readRuleset, rulesOf } from "./read.ts";
+import { nothingRead, type Read, readRuleset, rulesOf } from "./read.ts";
 import { localTime, withAdded } from "./times.ts";
 import { type BriefAt, isBlank, type Labels, type Lists, noLabels, runAt, type RulesetItem } from "./ruleset.ts";
 import { mayAccept } from "../seam/only-owner.ts";
@@ -28,13 +28,18 @@ import type { Ruleset, RulesetDoor } from "./ruleset-view.tsx";
 import { SENT_AGAIN, takesIn, type TakenIn, wordsSent } from "./take-in.ts";
 import { typeOf } from "./types.ts";
 
-type Given = { built: Read; me: Actor & { id: string }; owner: string; /** Every form the owner is known by, when more than `owner`: C12 break 7. */ owners?: readonly string[]; store: Pick<Storage, "getItem" | "setItem">; drafter: string; /** A folder to pick, and where its rules are, or why it is not one. */ folder?: FolderDoor; placeOf?: (dir: Dir) => Promise<Place | string>; /** Or a place that is open already. */ host?: Host; /** Reopen shows on a rule's row. In the lab first: the workbench takes it once Nate has seen it there. */ reopens?: boolean; /** The owner's drafts sent by others. */ inbox?: Inbox; /** Where one who is not the owner sends a draft. */ outbox?: Outbox; /** Waits, between two looks for an update. */ wait?: (ms: number) => Promise<void> };
+type Given = { /** What the page was built with, for a page that reads no server. Where one keeps the rules, the door has none of them until it has read them, so nothing on the page can say what the build says. */ built?: Read; me: Actor & { id: string }; owner: string; /** Every form the owner is known by, when more than `owner`: C12 break 7. */ owners?: readonly string[]; store: Pick<Storage, "getItem" | "setItem">; drafter: string; /** A folder to pick, and where its rules are, or why it is not one. */ folder?: FolderDoor; placeOf?: (dir: Dir) => Promise<Place | string>; /** Or a place that is open already. */ host?: Host; /** Reopen shows on a rule's row. In the lab first: the workbench takes it once Nate has seen it there. */ reopens?: boolean; /** The owner's drafts sent by others. */ inbox?: Inbox; /** Where one who is not the owner sends a draft. */ outbox?: Outbox; /** Waits, between two looks for an update. */ wait?: (ms: number) => Promise<void> };
 /** What the floats read: every rule on the page, its labels, and whether it is committed. */
-export type RulesNow = { rules: ReadRule[]; items: readonly RulesetItem[]; live: boolean; /** What the Brief runs. */ brief: BriefAt; /** The rules are in a repo this Lines does not run. */ elsewhere?: boolean; /** The owner's yeses, oldest first, as last read. */ yeses: readonly Yes[] };
-export type RulesDoor = RulesetDoor & { rulesNow(): RulesNow; refresh(): Promise<void>; /** Ends with the read under way, and says whether the rules could be read. */ settled?(): Promise<boolean>; draftsElsewhere(): void };
+export type RulesNow = { rules: ReadRule[]; items: readonly RulesetItem[]; /** When they were last read from where they are kept, or null where they are as the page was built. */ readAt: string | null; /** What the Brief runs. */ brief: BriefAt; /** The rules are in a repo this Lines does not run. */ elsewhere?: boolean; /** The owner's yeses, oldest first, as last read. */ yeses: readonly Yes[] };
+export type RulesDoor = RulesetDoor & { /** Null until rules kept on a server have been read once. Every reader answers for that: it says so, or waits. */ rulesNow(): RulesNow | null; refresh(): Promise<void>; /** Ends with the read under way, and says whether the rules could be read. */ settled?(): Promise<boolean>; /** Ends once the rules have been read for the first time, however many tries that takes. */ everRead?(): Promise<void>; draftsElsewhere(): void };
 
 // One he converted, whose folder is gone, is in no rule file: it shows only once the folder is open.
 const AS_BUILT = "These are your rules as this page was started, and one you converted may not be here.";
+
+/** Said after why, where the rules come from a server and have not been read once. What the page was built with may be old, so it is not shown in their place. */
+const NEVER_READ = "Lines could not read your rules, so none of them shows here yet.";
+/** A reason, as a sentence that ends. */
+const ends = (why: string): string => (/[.?!]$/.test(why) ? why : `${why}.`);
 
 /** Why Convert stopped before it wrote anything: the read it starts with failed. A refusal is in its own words, such as a sign-in that ended. */
 const notRead = (e: unknown, hosted: boolean): string => {
@@ -54,13 +59,17 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
       return {};
     }
   };
-  let read = built;
+  let read = host || !built ? nothingRead() : built;
   let place: Place | null = host?.place ?? null;
   // The folder picked before, waiting on a press to be read again.
   let waiting: Dir | null = null;
   let trouble: string | null = null;
   /** Why the last read failed, or null when it did not. */
   let unread: unknown = null;
+  /** When the rules were last read, or null while they never were. */
+  let readAt: string | null = null;
+  let told = () => {};
+  const first = new Promise<void>((done) => (told = done));
   const ears = new Set<() => void>();
 
   const folderNow = (): Ruleset["folder"] => {
@@ -96,7 +105,7 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
   // Set where the rules are in a repo that is not this Lines' own: nothing here runs them, and no deploy carries them.
   let elsewhere: Elsewhere | null = null;
   let reads = 0;
-  const build = (): Ruleset => ({ items: items(), lists: withAdded(read.lists, added()), problems: read.problems, folder: folderNow(), briefOf: read.briefOf ?? null, updating: live.updating(), merges: place?.waits?.() ?? false, reading: reads > 0, elsewhere });
+  const build = (): Ruleset => ({ items: items(), lists: withAdded(read.lists, added()), problems: read.problems, folder: folderNow(), briefOf: read.briefOf ?? null, updating: live.updating(), merges: place?.waits?.() ?? false, reading: reads > 0, waits: !host || readAt !== null ? null : reads > 0 || unread === null ? "reading" : "unread", elsewhere });
   let now = build();
   const changed = () => {
     now = build();
@@ -182,9 +191,12 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
       dropMerged();
       trouble = null;
       unread = null;
+      readAt = new Date().toISOString();
+      told();
     } catch (e) {
       unread = e ?? new Error();
-      trouble = host ? `${e instanceof Error && e.message ? e.message : "Your rules could not be read."} These are your rules as last read.` : `Your Lines folder could not be read, so these are your rules as last read${e instanceof Error && e.message ? `: ${e.message}` : "."}`;
+      const why = e instanceof Error && e.message ? ends(e.message) : null;
+      trouble = host ? (readAt === null ? [why, NEVER_READ].filter(Boolean).join(" ") : `${why ?? "Your rules could not be read."} These are your rules as last read.`) : `Your Lines folder could not be read, so these are your rules as last read${e instanceof Error && e.message ? `: ${e.message}` : "."}`;
     }
     reads--;
     changed();
@@ -441,11 +453,13 @@ export function rulesDoor({ built, me, owner, owners, store, drafter, folder, pl
     left: leftIn(store, key("rules-left")),
     viewKey: key("rules-view"),
     rulesNow: () => {
+      if (now.waits) return null;
       const items = inRules();
-      return { live: place !== null, items, brief: read.briefOf ?? null, elsewhere: elsewhere !== null, yeses: read.yeses ?? [], rules: read.rules.map((r) => ("rule" in r ? { ...r, rule: items.find((i) => i.key === `rule:${r.folder}`)?.rule ?? r.rule } : r)) };
+      return { readAt, items, brief: read.briefOf ?? null, elsewhere: elsewhere !== null, yeses: read.yeses ?? [], rules: read.rules.map((r) => ("rule" in r ? { ...r, rule: items.find((i) => i.key === `rule:${r.folder}`)?.rule ?? r.rule } : r)) };
     },
     refresh: () => Promise.all([refresh(), inbox?.refresh()]).then(() => undefined),
     settled: () => reading.then(() => unread === null),
+    ...(host ? { everRead: () => first } : {}),
     draftsElsewhere: () => drafts.refresh(),
     ...(outbox
       ? {

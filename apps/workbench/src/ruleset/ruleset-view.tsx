@@ -14,9 +14,10 @@ import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react
 import { RULE_SURFACE_CSS } from "../drafts/rule-surface-css.ts";
 import { RuleFields } from "../drafts/rule-surface.tsx";
 import { aboutLines } from "./about-lines.ts";
+import { stays } from "./change.ts";
 import { type Converted, pickOf } from "./convert.ts";
 import { insightsOf } from "./insight.ts";
-import { linked } from "./linked.tsx";
+import { Sentences } from "./sentences.tsx";
 import { type LapKeeper, lapKeeper, type LapListener, rowOf, type Running } from "./convert-lap.ts";
 import { type Elsewhere, keptElsewhere } from "./elsewhere.ts";
 import { liveNext, liveWords, type Updating } from "./live.ts";
@@ -65,7 +66,7 @@ import {
   whereOf,
 } from "./ruleset.ts";
 
-export type Ruleset = { items: readonly RulesetItem[]; lists: Lists; problems: readonly { file: string; problem: string }[]; folder: Folder | null; /** What the Brief runs, or null where that is not known. */ briefOf?: BriefAt; /** The newest change the running Lines does not have yet, of any rule. */ updating?: Updating | null; /** A yes here goes into a pull request, and counts once the owner merges it. */ merges?: boolean; /** The rules are kept in a repo that is not this Lines' own, so it runs none of them. */ elsewhere?: Elsewhere | null; /** The rules are being read again, as after a press. A check waits on this, never on a time. */ reading?: boolean | undefined };
+export type Ruleset = { items: readonly RulesetItem[]; lists: Lists; problems: readonly { file: string; problem: string }[]; folder: Folder | null; /** What the Brief runs, or null where that is not known. */ briefOf?: BriefAt; /** The newest change the running Lines does not have yet, of any rule. */ updating?: Updating | null; /** A yes here goes into a pull request, and counts once the owner merges it. */ merges?: boolean; /** The rules are kept in a repo that is not this Lines' own, so it runs none of them. */ elsewhere?: Elsewhere | null; /** The rules are being read again, as after a press. A check waits on this, never on a time. */ reading?: boolean | undefined; /** Set until rules kept on a server have been read once: they are being read, or could not be. Nothing of them is known yet, and what the page was built with is not shown in their place. */ waits?: "reading" | "unread" | null };
 export type RulesetDoor = {
   /** The same one until something changes. */
   now(): Ruleset;
@@ -82,6 +83,8 @@ export type RulesetDoor = {
   takeIn?: ((key: string) => Promise<TakenIn>) | undefined;
   /** Opens the folder the rules are in, in the browser's own box. */
   openFolder(): Promise<void>;
+  /** Reads the rules again. */
+  refresh?(): Promise<void>;
   /** Rules to read, and nothing to write: a built page. */
   readOnly: boolean;
   /** `advice` is what eve says of it now, when eve is who changed it. */
@@ -120,6 +123,9 @@ const arrive = (el: HTMLElement | null) => {
  * refusal, or an ask before anything is done.
  */
 type Said = { words: string; on: string | null; no?: boolean };
+/** Until the rules have been read once, and the press that tries again: said the same on a rule's own page. */
+export const READING_RULES = "Lines is reading your rules.";
+export const READ_AGAIN = "Read them again";
 /** What Rules was asked to show, and which asking it is, so asking again for the same thing opens it again. */
 type Look = Ask & { readonly n: number };
 
@@ -127,14 +133,14 @@ type Look = Ask & { readonly n: number };
 function SaidHere({ words, no = false }: { words: string; no?: boolean | undefined }) {
   if (no) {
     return (
-      <div role="status" data-said="no" ref={arrive} tabIndex={-1} className="max-w-[46rem] rounded-sm text-pretty">
-        <Notice kind="warning">{linked(words)}</Notice>
+      <div role="status" data-said="no" ref={arrive} tabIndex={-1} className="max-w-[46rem] rounded-sm">
+        <Notice kind="warning"><Sentences words={words} /></Notice>
       </div>
     );
   }
   return (
     <p role="status" data-said="done" ref={arrive} tabIndex={-1} className="m-0 max-w-[46rem] rounded-sm border border-good px-3 py-2 text-sm wrap-anywhere">
-      {linked(words)}
+      <Sentences words={words} />
     </p>
   );
 }
@@ -148,7 +154,7 @@ function Answers({ rule }: { rule: Rule }) {
   return (
     <dl data-row-answers="" className="m-0 grid max-w-[46rem] gap-1 text-sm">
       {rule.options.map((o, i) => (
-        <div key={`${i}-${o.id}`} className="min-w-0 wrap-anywhere">
+        <div key={`${i}-${o.id}`} className="min-w-0 text-balance wrap-anywhere">
           <dt className="inline font-label">{o.id || "No name yet"}: </dt>
           <dd className="m-0 inline text-text-2">{o.sentence || "No sentence yet."}</dd>
         </div>
@@ -159,7 +165,7 @@ function Answers({ rule }: { rule: Rule }) {
 
 /** Beside Convert while a race goes on this page. It says so, and never stops the press. */
 function RaceGoes({ racing, merges }: { racing: string | null; merges: boolean }) {
-  return racing ? <p data-race-goes={racing} role="status" className="m-0 max-w-[46rem] text-sm text-attn">A race of {racing} is going. {merges ? "Merging a pull request" : "Convert"} starts an update of Lines, which could cut it off. Wait for it to end first.</p> : null;
+  return racing ? <p data-race-goes={racing} role="status" className="m-0 max-w-[46rem] text-sm text-attn"><Sentences words={`A race of ${racing} is going. ${merges ? "Merging a pull request" : "Convert"} starts an update of Lines, which could cut it off. Wait for it to end first.`} /></p> : null;
 }
 
 const PULL_HOLDS: Record<string, string> = { accepted: "Its accept", signed: "Its signed lines" };
@@ -167,7 +173,7 @@ const PULL_HOLDS: Record<string, string> = { accepted: "Its accept", signed: "It
 function PullOpen({ pull }: { pull: OpenPull }) {
   return (
     <p data-pull-open="" role="status" className="m-0 max-w-[46rem] rounded-sm border border-border-2 px-3 py-2 text-sm wrap-anywhere">
-      {PULL_HOLDS[pull.kind ?? ""] ?? "A change to it"} {pull.kind === "signed" ? "wait" : "waits"} in a pull request. Merge it on GitHub with a merge commit, not squashed, and it counts: {linked(pull.url)}
+      <Sentences words={`${PULL_HOLDS[pull.kind ?? ""] ?? "A change to it"} ${pull.kind === "signed" ? "wait" : "waits"} in a pull request. Merge it on GitHub with a merge commit, not squashed, and it counts: ${pull.url}`} />
     </p>
   );
 }
@@ -192,7 +198,7 @@ function CopyPanel({ item, ruleset, door, onDone, onOpen }: { item: RulesetItem;
   return (
     <div ref={reveal} data-copy-panel="" className="grid max-w-[46rem] gap-2 rounded-sm border border-border-2 bg-bg-2 p-3">
       <PickOrAdd label={`Copy ${item.rule.id} to`} what="project" value={to} list={ruleset.lists.project.filter((p) => p !== item.labels.project)} onPick={setTo} onAdd={(p) => door.add("project", p)} />
-      {to ? <p className="m-0 text-sm text-text-2">{"problem" in got ? got.problem : `It becomes ${got.rule.id}, a draft with the same words. It needs its own race and its own signed lines, so it carries none of this rule's.`}</p> : null}
+      {to ? <p className="m-0 text-sm text-text-2"><Sentences words={"problem" in got ? got.problem : `It becomes ${got.rule.id}, a draft with the same words. It needs its own race and its own signed lines, so it carries none of this rule's.`} /></p> : null}
       <div className="flex flex-wrap gap-2">
         <Button tone="primary" disabled={"problem" in got} onClick={() => ("problem" in got ? undefined : onOpen(door.start(got.rule, got.labels)))}>
           Copy it
@@ -261,7 +267,7 @@ function ChangePanel({ changing }: { changing: ReturnType<typeof useChange> }) {
   if (!changing.asking) return null;
   return (
     <div ref={reveal} data-change-panel="" className="grid max-w-[46rem] gap-2 rounded-sm border border-border-2 bg-bg-2 p-3">
-      <p className="m-0 text-sm text-pretty wrap-anywhere">{linked(changing.asking.says)}</p>
+      <p className="m-0 text-sm wrap-anywhere"><Sentences words={changing.asking.says} /></p>
       <div className="flex flex-wrap gap-2">
         {changing.asking.ok ? (
           <Button tone="primary" disabled={changing.busy} onClick={() => (changing.asking ? changing.press(changing.asking.change, true) : undefined)}>
@@ -301,9 +307,9 @@ function WherePanel({ item, brief, door, onDone, onSaid }: { item: RulesetItem; 
   return (
     <div ref={reveal} data-where-panel="" className="grid max-w-[46rem] gap-2 rounded-sm border border-border-2 bg-bg-2 p-3">
       <p className="m-0 text-sm">
-        {item.rule.id} runs {now === "brief" ? "in the Brief now, and is asked about each new GitHub issue" : "only when asked now: your coding agent asks it, and it adds nothing to an issue"}. {to === "brief" ? (brief ? "In the Brief, it would be asked about each new GitHub issue." : "There is no Brief here for it to run in.") : "Only when asked, it would answer your coding agent, and add nothing to an issue."} Either way it stays accepted, and its signed lines stay signed.
+        <Sentences words={`${item.rule.id} runs ${now === "brief" ? "in the Brief now, and is asked about each new GitHub issue" : "only when asked now: your coding agent asks it, and it adds nothing to an issue"}. ${to === "brief" ? (brief ? "In the Brief, it would be asked about each new GitHub issue." : "There is no Brief here for it to run in.") : "Only when asked, it would answer your coding agent, and add nothing to an issue."} Either way it ${stays(item)}`} />
       </p>
-      {told ? <Notice kind="warning">{linked(told)}</Notice> : null}
+      {told ? <Notice kind="warning"><Sentences words={told} /></Notice> : null}
       <div className="flex flex-wrap gap-2">
         <Button tone="primary" disabled={busy || (to === "brief" && !brief)} onClick={() => void press()}>
           {to === "brief" ? "Run it in the Brief" : "Run it only when asked"}
@@ -384,32 +390,32 @@ function Row({ item, ruleset, door, under, said, toSign = false, looked = false,
         )}
         <States item={item} />
       </div>
-      <p className="m-0 max-w-[46rem] text-sm text-text-2 wrap-anywhere">{item.state === "gone" ? "You converted it, and its folder is not in rules/ any more. Delete closes it." : rule.question || "No question yet."}</p>
+      <p className="m-0 max-w-[46rem] text-sm text-text-2 wrap-anywhere"><Sentences words={item.state === "gone" ? "You converted it, and its folder is not in rules/ any more. Delete closes it." : rule.question || "No question yet."} /></p>
       {draft ? <Answers rule={rule} /> : null}
       {lap ? <ConvertLap run={lap} next={liveNext({ signed: item.state === "signed", runs: !draft && !item.off, asked: where === "asked" })} arrives={() => laps?.arrives(lap.id) ?? false} /> : null}
       {item.pull && !(last?.at === "held" && last.url === item.pull.url) ? <PullOpen pull={item.pull} /> : null}
       {said && !lap && !(item.pull && said.includes(item.pull.url)) ? <SaidHere words={said} /> : null}
-      {item.off ? <p className="m-0 text-sm text-text-2">Off: nothing runs it until you turn it on.</p> : null}
-      {oneSided(item.signedLines) ? <p data-one-sided="" className="m-0 text-sm text-text-2">{oneSided(item.signedLines, where === "asked")}</p> : null}
+      {item.off ? <p className="m-0 text-sm text-text-2"><Sentences words="Off: nothing runs it until you turn it on." /></p> : null}
+      {oneSided(item.signedLines) ? <p data-one-sided="" className="m-0 text-sm text-text-2"><Sentences words={oneSided(item.signedLines, where === "asked") ?? ""} /></p> : null}
       {/* For those who are let in: a visitor can neither race a rule nor sign one. */}
       {(door.readOnly ? [] : aboutLines(item, { brief, elsewhere: Boolean(ruleset.elsewhere) })).map((l) => (
         <p key={l.says} data-about-lines={l.what} className={cx("m-0 max-w-[46rem] text-sm", l.what === "not-in-use" ? "text-attn" : "text-text-2")}>
-          {l.says}
+          <Sentences words={l.says} />
         </p>
       ))}
       {toSign && !door.race ? <SaidHere no words={ONLY_OWNER} /> : null}
       {item.live && (!last || last.at === "waits") ? (
         <p data-rule-live={item.live.at} role="status" className="m-0 text-sm text-text-2">
-          {liveWords(item.live, rule.id, { signed: item.state === "signed", runs: !draft && !item.off, asked: where === "asked" })}
+          <Sentences words={liveWords(item.live, rule.id, { signed: item.state === "signed", runs: !draft && !item.off, asked: where === "asked" }) ?? ""} />
         </p>
       ) : null}
-      {item.needs ? <p className="m-0 text-sm text-attn">Before it can be converted, {!door.readOnly && item.needs === pickOf(labels) ? "press Keep writing and " : ""}{item.needs}.</p> : null}
+      {item.needs ? <p className="m-0 text-sm text-attn"><Sentences words={`Before it can be converted, ${!door.readOnly && item.needs === pickOf(labels) ? "press Keep writing and " : ""}${item.needs}.`} /></p> : null}
       {draft && !door.readOnly
         ? insightsOf(rule, labels, brief)
             .filter((i) => i.rethink || i.id === "runs")
             .map((i) => (
               <p key={i.id} data-row-insight="" className={cx("m-0 max-w-[46rem] text-sm", i.rethink ? "text-attn" : "text-text-2")}>
-                {i.says}
+                <Sentences words={i.says} />
               </p>
             ))
         : null}
@@ -443,8 +449,8 @@ function Row({ item, ruleset, door, under, said, toSign = false, looked = false,
       </div>
       {draft && !door.readOnly && !door.send && !item.needs ? <RaceGoes racing={goes} merges={ruleset.merges ?? false} /> : null}
       {told ? (
-        <div ref={reveal} data-told="" className="text-pretty">
-          <Notice kind="warning">{linked(told)}</Notice>
+        <div ref={reveal} data-told="">
+          <Notice kind="warning"><Sentences words={told} /></Notice>
         </div>
       ) : null}
       <ChangePanel changing={changing} />
@@ -547,7 +553,8 @@ function List({ ruleset, door, said, look, laps, runs, onOpen, onSaid }: { /** W
   // Asked for by an address or a card: it shows whatever the filter hides, or which section is shut. What was kept of both is not changed.
   // A rule to sign, not before the rules are read: as the page was built, it may be a draft still, or not signed yet.
   const toSign = look?.what === "race" ? look.rule : null;
-  const wanted = look?.what === "draft" ? ruleset.items.find((i) => i.key === `sent:${look.id}`) : toSign === null || ruleset.reading ? undefined : ruleset.items.find((i) => i.rule.id === toSign && i.state !== "draft" && i.state !== "gone");
+  const unknown = Boolean(ruleset.reading || ruleset.waits);
+  const wanted = look?.what === "draft" ? ruleset.items.find((i) => i.key === `sent:${look.id}`) : toSign === null || unknown ? undefined : ruleset.items.find((i) => i.rule.id === toSign && i.state !== "draft" && i.state !== "gone");
   // A draft that was here and has gone went by a press on its own row, which says so itself.
   const [met, setMet] = useState<number | null>(null);
   const asked = look?.n ?? null;
@@ -559,7 +566,7 @@ function List({ ruleset, door, said, look, laps, runs, onOpen, onSaid }: { /** W
   const view = hidden ? defaultView() : leftView;
   const sections = hidden ? sectionsOf(ruleset.items, view, ruleset.lists) : asLeft;
   const isShut = (s: (typeof sections)[number]) => shut.includes(s.value) && !(wanted && s.items.includes(wanted));
-  const notThere = look?.what === "draft" ? (wanted || ruleset.reading || met === asked ? null : NOT_THERE) : toSign === null || wanted || ruleset.reading ? null : ruleset.items.some((i) => i.rule.id === toSign && i.state === "draft") ? STILL_DRAFT(toSign) : NO_SUCH(toSign);
+  const notThere = look?.what === "draft" ? (wanted || ruleset.reading || met === asked ? null : NOT_THERE) : toSign === null || wanted || unknown ? null : ruleset.items.some((i) => i.rule.id === toSign && i.state === "draft") ? STILL_DRAFT(toSign) : NO_SUCH(toSign);
   const shown = sections.reduce((n, s) => n + s.items.length, 0);
   const narrowed = NARROWS.filter((n) => view.show[n] !== null);
   const under = view.then === "none" ? [view.by] : [view.by, view.then];
@@ -572,28 +579,33 @@ function List({ ruleset, door, said, look, laps, runs, onOpen, onSaid }: { /** W
   const adrift = placed.filter((p) => p.key === null || !shownKeys.has(p.key)).map((p) => p.run);
   return (
     <>
-      <header className="flex flex-wrap items-center gap-3">
-        <div className="min-w-0 flex-1">
-          <h2 className="m-0 font-display text-xl font-label">Rules</h2>
-          <p data-rules-count="" className="m-0 text-sm text-text-2">
-            {shown === ruleset.items.length ? plural(shown) : `${shown} of ${plural(ruleset.items.length)}`}, by {BY_WORDS[view.by]}
-            {view.then === "none" ? "" : `, then ${BY_WORDS[view.then]}`}
-          </p>
+      {/* Where the page is narrow, the line under the title goes under the buttons too, at the full width, so it stays one line. */}
+      <header className="flex flex-wrap items-center gap-3 @max-wide:gap-y-1">
+        <div className="min-w-0 flex-1 @max-wide:contents">
+          <h2 className="m-0 font-display text-xl font-label @max-wide:flex-auto">Rules</h2>
+          {ruleset.waits === "reading" ? <p data-rules-wait="reading" role="status" className="m-0 text-sm text-text-2 @max-wide:order-last @max-wide:basis-full"><Sentences words={READING_RULES} /></p> : null}
+          {ruleset.waits ? null : (
+            <p data-rules-count="" className="m-0 text-sm text-balance text-text-2 @max-wide:order-last @max-wide:basis-full">
+              {shown === ruleset.items.length ? plural(shown) : `${shown} of ${plural(ruleset.items.length)}`}, by {BY_WORDS[view.by]}
+              {view.then === "none" ? "" : `, then ${BY_WORDS[view.then]}`}
+            </p>
+          )}
         </div>
         <Button aria-expanded={filtering} onClick={() => setFiltering(!filtering)}>
           {filtering ? "Hide the filter" : "Filter"}
         </Button>
         {door.readOnly ? null : (
-          <Button tone="primary" onClick={() => onOpen("")}>
+          <Button tone="primary" disabled={Boolean(ruleset.waits)} onClick={() => onOpen("")}>
             New rule
           </Button>
         )}
       </header>
-      {door.note ? <p className="m-0 max-w-[46rem] text-sm text-text-2">{door.note}</p> : null}
+      {door.note ? <p className="m-0 max-w-[46rem] text-sm text-text-2"><Sentences words={door.note} /></p> : null}
       {ruleset.folder?.says ? (
         <div data-rules-folder="" className="flex flex-wrap items-center gap-3 rounded-sm border border-border-2 px-3 py-2">
-          <p className="m-0 min-w-0 flex-1 basis-[16rem] text-sm text-text-2">{ruleset.folder.says}</p>
+          <p className="m-0 min-w-0 flex-1 basis-[16rem] text-sm text-text-2"><Sentences words={ruleset.folder.says} /></p>
           {ruleset.folder.press && !ruleset.folder.bar ? <Button onClick={() => void door.openFolder()}>{ruleset.folder.press}</Button> : null}
+          {ruleset.waits === "unread" && !ruleset.folder.press ? <Button onClick={() => void door.refresh?.()}>{READ_AGAIN}</Button> : null}
         </div>
       ) : null}
       {notThere && !said ? <SaidHere no words={notThere} /> : null}
@@ -616,10 +628,10 @@ function List({ ruleset, door, said, look, laps, runs, onOpen, onSaid }: { /** W
       ) : null}
       {ruleset.problems.map((p) => (
         <Notice key={p.file} kind="warning">
-          {p.file}: {p.problem}
+          <Sentences plain words={`${p.file}: ${p.problem}`} />
         </Notice>
       ))}
-      {sections.length ? null : <p className="m-0 text-sm text-text-2">{ruleset.items.length ? "No rule fits this filter." : door.readOnly ? "No rules yet." : "No rules yet. New rule writes one."}</p>}
+      {sections.length || ruleset.waits ? null : <p className="m-0 text-sm text-text-2"><Sentences words={ruleset.items.length ? "No rule fits this filter." : door.readOnly ? "No rules yet." : "No rules yet. New rule writes one."} /></p>}
       {sections.map((s) => {
         const open = !isShut(s);
         return (
@@ -682,7 +694,7 @@ function Write({ item, ruleset, door, laps, run, onBack }: { item: RulesetItem; 
           <h2 ref={focus} tabIndex={-1} className="m-0 font-display text-xl font-label wrap-anywhere outline-none">
             {rule.id || "A new rule"}
           </h2>
-          <p className="m-0 text-sm text-text-2">A draft, kept as you type. Go anywhere and come back, and it opens here again. Back to Rules closes it.</p>
+          <p className="m-0 text-sm text-text-2"><Sentences words="A draft, kept as you type. Go anywhere and come back, and it opens here again. Back to Rules closes it." /></p>
         </div>
         <Button onClick={() => onBack(null)}>Back to Rules</Button>
       </header>
@@ -708,14 +720,14 @@ function Write({ item, ruleset, door, laps, run, onBack }: { item: RulesetItem; 
                 choices={(["brief", "asked"] as const).filter((w) => w === "asked" || brief).map((w) => ({ value: w, words: WHERE_WORDS[w] }))}
                 onPick={(v) => (v ? change(rule, runAt(labels, v as Where, brief, ruleset.lists)) : undefined)}
               />
-              {brief ? null : <p className="m-0 mt-1 text-xs text-text-2">{NO_BRIEF}</p>}
+              {brief || ruleset.waits ? null : <p className="m-0 mt-1 text-xs text-text-2"><Sentences words={NO_BRIEF} /></p>}
             </div>
           </div>
           <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] items-start gap-3">
           <PickOrAdd label="Does" what="thing it does" value={labels.type ?? ""} list={ruleset.lists.type} onPick={(v) => label({ type: v || null })} onAdd={(slug) => door.add("type", slug)} />
           {kept("project", "Project")}
           {kept("workflow", "Workflow")}
-          <label className="grid gap-1 text-xs text-text-2">
+          <label className="grid gap-1 text-xs text-balance text-text-2">
             Tags, with commas between them
             <input
               type="text"
@@ -733,12 +745,10 @@ function Write({ item, ruleset, door, laps, run, onBack }: { item: RulesetItem; 
         {item.pull ? <PullOpen pull={item.pull} /> : null}
         {run ? <ConvertLap run={run} next={null} arrives={() => false} /> : null}
         {told ? (
-          <div className="text-pretty">
-            <Notice kind="warning">{linked(told)}</Notice>
-          </div>
+          <Notice kind="warning"><Sentences words={told} /></Notice>
         ) : null}
         <Insights item={item} brief={brief} elsewhere={Boolean(ruleset.elsewhere)} />
-        <p data-convert-waits={!door.send && item.needs ? "" : undefined} className={cx("m-0 text-sm", !door.send && item.needs ? "text-attn" : "text-text-2")}>{door.send ? "Send to owner puts a copy in the owner's Rules, who may change it and convert it. Yours stays here." : item.needs ? `Before it can be converted, ${item.needs}${item.needs === pickOf(labels) ? ", at the top of this form" : ""}.` : `${ruleset.merges ? "Convert opens a pull request. Once you merge it, the rule is in Rules, accepted." : "Convert puts it in Rules, accepted."} Its lines are signed apart, after a race.`}</p>
+        <p data-convert-waits={!door.send && item.needs ? "" : undefined} className={cx("m-0 text-sm", !door.send && item.needs ? "text-attn" : "text-text-2")}><Sentences words={door.send ? "Send to owner puts a copy in the owner's Rules, who may change it and convert it. Yours stays here." : item.needs ? `Before it can be converted, ${item.needs}${item.needs === pickOf(labels) ? ", at the top of this form" : ""}.` : `${ruleset.merges ? "Convert opens a pull request. Once you merge it, the rule is in Rules, accepted." : "Convert puts it in Rules, accepted."} Its lines are signed apart, after a race.`} /></p>
         <div className="flex flex-wrap gap-2">
           <Button tone="primary" disabled={busy || (!door.send && (item.needs !== null || item.pull !== undefined))} onClick={convert}>
             {door.send ? "Send to owner" : "Convert"}
@@ -761,7 +771,7 @@ function Insights({ item, brief, elsewhere }: { item: RulesetItem; brief: BriefA
       <ul className="m-0 grid gap-1 pl-4 text-sm">
         {insightsOf(item.rule, item.labels, brief, elsewhere).map((i) => (
           <li key={i.id} className={i.rethink ? "text-attn" : "text-text-2"}>
-            {i.says}
+            <Sentences words={i.says} />
           </li>
         ))}
       </ul>
@@ -770,10 +780,10 @@ function Insights({ item, brief, elsewhere }: { item: RulesetItem; brief: BriefA
           <h4 className="m-0 text-sm font-label">What eve says of the draft it wrote</h4>
           <ul className="m-0 grid gap-1 pl-4 text-sm">
             {item.advice.map((a) => (
-              <li key={a}>{a}</li>
+              <li key={a}><Sentences plain words={a} /></li>
             ))}
           </ul>
-          <p className="m-0 text-xs text-text-2">eve is a model, so it can be wrong. None of this is kept in the rule.</p>
+          <p className="m-0 text-xs text-text-2"><Sentences words="eve is a model, so it can be wrong. None of this is kept in the rule." /></p>
         </div>
       ) : null}
     </section>
@@ -787,10 +797,10 @@ function Insights({ item, brief, elsewhere }: { item: RulesetItem; brief: BriefA
  * it is there, a person moves it themself, or three seconds pass. It keeps no place until then, or it would lose the right one. Rules opts out of the browser's scroll anchoring: a font that came late moved the scroll by a pixel or two,
  * and kept, it drifted on every reload.
  */
-function useKeptScroll(root: HTMLElement | null, left: LeftAt, what: string, /** What was asked for is brought into view itself, so the place it was left at is not. */ still = false) {
+function useKeptScroll(root: HTMLElement | null, left: LeftAt, /** Null while there is nothing yet to scroll. */ what: string | null, /** What was asked for is brought into view itself, so the place it was left at is not. */ still = false) {
   useEffect(() => {
     const at = root?.getRootNode();
-    if (!(at instanceof ShadowRoot)) return;
+    if (!(at instanceof ShadowRoot) || what === null) return;
     const host = at.host;
     const want = left.read().scroll[what] ?? 0;
     let there = still;
@@ -835,8 +845,11 @@ function useKeptScroll(root: HTMLElement | null, left: LeftAt, what: string, /**
  */
 const staysOnTop = (bar: HTMLElement | null) => (bar ? keepClear(bar, "top", () => true) : undefined);
 
-/** Where a change goes: one slim line, at the top of Rules whatever is under it. Nate's pick, Dec 11. */
-function Bar({ at, onPress }: { at: Folder; onPress: () => void }) {
+/**
+ * Where a change goes: one slim line, at the top of Rules whatever is under it. Nate's pick, Dec 11. `room`: what goes there is not known
+ * yet, so it holds its line, and nothing under it moves when the words come.
+ */
+function Bar({ at, room, onPress }: { at: Folder; room: boolean; onPress: () => void }) {
   return (
     <div ref={staysOnTop} data-rules-bar="" className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b border-border bg-bg-2 py-1 pr-1 pl-4">
       {at.bar?.map((t) => (
@@ -845,6 +858,7 @@ function Bar({ at, onPress }: { at: Folder; onPress: () => void }) {
           <Tag className="bg-surface" {...(t.tone ? { tone: t.tone } : {})}>{t.words}</Tag>
         </span>
       ))}
+      {room && !at.bar?.length ? <span aria-hidden="true" data-bar-room="" className="invisible flex min-w-0"><Tag>-</Tag></span> : null}
       {at.press ? (
         <span className="ml-auto">
           <Button tone="quiet" onClick={onPress}>
@@ -895,7 +909,7 @@ function Rules({ door, laps, asks }: { door: RulesetDoor; laps: LapKeeper | null
     return asks.listen(hear);
   }, [door, asks]);
   const item = writing === null ? undefined : ruleset.items.find((i) => look === null && i.key === writing && i.state === "draft");
-  useKeptScroll(root, door.left, item ? item.key : "list", look !== null);
+  useKeptScroll(root, door.left, item ? item.key : ruleset.waits ? null : "list", look !== null);
   const setWriting = (key: string | null) => {
     door.left.keep({ writing: key });
     setWritingNow(key);
@@ -909,11 +923,11 @@ function Rules({ door, laps, asks }: { door: RulesetDoor; laps: LapKeeper | null
   useEffect(() => namesRules(root), [root]);
   return (
     <div ref={setRoot} data-ruleset="" data-reading={ruleset.reading ? "" : undefined} className="[overflow-anchor:none] text-text">
-      {ruleset.folder?.bar?.length || (ruleset.folder?.bar && ruleset.folder.press) ? <Bar at={ruleset.folder} onPress={() => void door.openFolder()} /> : null}
+      {ruleset.folder?.bar && (ruleset.folder.bar.length || ruleset.folder.press || ruleset.waits) ? <Bar at={ruleset.folder} room={Boolean(ruleset.waits)} onPress={() => void door.openFolder()} /> : null}
       <div className="mx-auto grid w-full max-w-[60rem] grid-cols-[minmax(0,1fr)] content-start gap-4 p-4">
       {ruleset.elsewhere ? (
         <div data-rules-elsewhere="" className="max-w-[46rem]">
-          <Notice kind="warning">{keptElsewhere(ruleset.elsewhere)}</Notice>
+          <Notice kind="warning"><Sentences words={keptElsewhere(ruleset.elsewhere)} /></Notice>
         </div>
       ) : null}
       {starting && door.write ? (

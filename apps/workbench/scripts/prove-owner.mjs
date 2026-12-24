@@ -28,6 +28,7 @@ import { chromium } from "@playwright/test";
 
 import { agentDir, check, finish, freePort, reached, seedCatalog, wait, watcher, work } from "../../../agents/brief/scripts/harness.mjs";
 import { postgresHere } from "../../../agents/brief/scripts/postgres-here.mjs";
+import { CHROME } from "../test/chrome.ts";
 
 const bench = fileURLToPath(new URL("..", import.meta.url));
 const root = join(bench, "..", "..");
@@ -250,7 +251,7 @@ for (const kind of KINDS) {
   });
   await new Promise((up) => front.listen(frontPort, "127.0.0.1", up));
 
-  const browser = await chromium.launch({ channel: "chrome" });
+  const browser = await chromium.launch(CHROME);
   const left = [];
   /** The browser's requests a route answered here, which never left. */
   const turned = new WeakSet();
@@ -784,8 +785,13 @@ for (const kind of KINDS) {
       });
       await step("A second press, for another rule, is held, and names the pull request to merge first", async () => {
         await turnOff(page, RATE);
-        const why = await row(page, RATE).getByText(/would clash with it/).textContent();
-        return [why.startsWith(`${PULLED}'s pull request is still open`) && why.includes("/pull/1"), why];
+        // Read whole, from the panel that asked: each sentence of it is an element of its own. Close comes with the answer.
+        const panel = row(page, RATE).locator("[data-change-panel]");
+        await button(panel, "Close").waitFor();
+        const why = await panel.locator("p").textContent();
+        const links = await panel.getByRole("link").evaluateAll((all) => all.map((a) => a.getAttribute("href")));
+        const named = links.length === 1 && links[0] === `https://github.com/${RULES_REPO}/pull/1`;
+        return [why.startsWith(`${PULLED}'s pull request is still open`) && why.includes("/pull/1") && named, `${why} Its links: ${links.join(", ") || "none"}`];
       });
       await step("Merged, it is accepted, once, and a race waits for the deploy the merge began; then it is live", async () => {
         await merge();

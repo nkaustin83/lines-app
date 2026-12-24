@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { IssueView } from "./issue-view.tsx";
 import type { LabelDoor, LabelLook } from "./race.ts";
 import { reveal } from "./reveal.ts";
+import { Sentences } from "./sentences.tsx";
 
 /** A line needs about this many cases above it, as a race finds one. */
 const ENOUGH = 35;
@@ -47,22 +48,22 @@ export function LabelPanel({ rule, door, onDone }: { rule: string; door: LabelDo
   return (
     <div ref={reveal} data-label-panel="" className="grid max-w-[46rem] gap-3 rounded-sm border border-border-2 bg-bg-2 p-3">
       <h4 className="m-0 text-sm font-label">Label cases for {rule}</h4>
-      {told ? <Notice kind="warning">{told}</Notice> : null}
+      {told ? <Notice kind="warning"><Sentences words={told} /></Notice> : null}
       {look ? (
         <>
           <div data-label-question="" className="grid gap-1">
             <p className="m-0 text-xs text-text-2">The rule&apos;s question</p>
-            <p className="m-0 text-sm font-label">{look.question}</p>
+            <p className="m-0 text-sm font-label"><Sentences plain words={look.question} /></p>
           </div>
           <p data-label-count="" className="m-0 text-sm text-text-2">
-            {look.labeled} labeled{look.labeled ? `: ${look.options.map((o) => `${o.id} ${look.byOption[o.id] ?? 0}`).join(", ")}` : ""}. {look.form === "flag" ? `A Flag's lines need about ${ENOUGH} cases on each side.` : `A line needs about ${ENOUGH} cases above it.`} The closed issues of {look.repo}, which Lines only reads.
+            <Sentences words={`${look.labeled} labeled${look.labeled ? `: ${look.options.map((o) => `${o.id}\u00a0${look.byOption[o.id] ?? 0}`).join(", ")}` : ""}. ${look.form === "flag" ? `A Flag's lines need about ${ENOUGH} cases on each side.` : `A line needs about ${ENOUGH} cases above it.`} The closed issues of ${look.repo}, which Lines only reads.`} />
           </p>
           {issue ? (
             <IssueView id={issue.id} title={issue.title} body={issue.body} />
           ) : (
-            <p className="m-0 text-sm text-text-2">{look.next.length ? "None left in this batch. Look again for more." : "Every closed issue there has a label of this rule."}</p>
+            <p className="m-0 text-sm text-text-2"><Sentences words={look.next.length ? "None left in this batch. Look again for more." : "Every closed issue there has a label of this rule."} /></p>
           )}
-          {issue ? <p className="m-0 text-xs text-text-2">Your answer to the rule&apos;s question, for this issue</p> : null}
+          {issue ? <p className="m-0 text-xs text-balance text-text-2">Your answer to the rule&apos;s question, for this issue</p> : null}
           <div data-label-answers="" className="flex flex-wrap gap-2">
             {issue
               ? look.options.map((o) => (
@@ -93,7 +94,15 @@ export function LabelPanel({ rule, door, onDone }: { rule: string; door: LabelDo
             <ul className="m-0 grid gap-1 pl-4 text-xs text-text-2">
               {look.options.map((o) => (
                 <li key={o.id}>
-                  <span className="font-label">{o.id}</span>: {o.sentence}
+                  <Sentences
+                    plain
+                    lead={
+                      <>
+                        <span className="font-label">{o.id}</span>:{" "}
+                      </>
+                    }
+                    words={o.sentence}
+                  />
                 </li>
               ))}
             </ul>

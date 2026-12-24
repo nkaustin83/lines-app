@@ -154,7 +154,7 @@ test("rules that could not be read are not counted from what the page was built 
   assert.deepEqual([figure.value, figure.reading], ["Not read", "Reload to look again."]);
   const float = needViews(bad)(REFS.rules)!;
   assert.deepEqual([float.title, float.sections[0]!.rows], ["Lines could not read its rules just now", []]);
-  assert.equal(glanceOf({ ...bad, rulesRead: true }).find((f) => f.label === "Rules signed")!.value, 1);
+  assert.equal(glanceOf({ ...bad, rulesRead: true }).find((f) => f.label === "Rule signed")!.value, 1);
   assert.equal(needViews({ ...GOOD, brief: null })(REFS.brief)!.title, "Lines could not read the last Brief just now");
   assert.equal(needViews({ ...GOOD, brief: { at: null, filed: 0, asked: 0, items: [] } })(REFS.brief)!.title, "No Brief has run here yet");
 });
@@ -170,6 +170,8 @@ test("drafts that could not be read are not read as none, and the cards wait for
   const now = await read();
   assert.deepEqual([now.rules.map((r) => r.id), now.rulesRead], [["type"], true], "the rules as read, not as they were before");
   for (const rulesRead of [async () => false, () => Promise.reject(new Error("made up")), () => new Promise<boolean>(() => {})]) assert.equal((await shellReader(door({ inbox: box(true), rulesRead, rulesMs: 20 }))()).rulesRead, false);
-  // One who is not the owner has no cards, so nothing waits on Rules for them.
-  assert.equal((await shellReader(door({ owner: false, inbox: null, rulesRead: () => new Promise<boolean>(() => {}) }))()).rulesRead, true);
+  // One who is not the owner has no cards, and their glance counts the rules all the same, so it waits for them too.
+  const others = (rulesRead: () => Promise<boolean>) => shellReader(door({ owner: false, inbox: null, rulesRead, rulesMs: 20 }))();
+  assert.equal((await others(() => new Promise<boolean>(() => {}))).rulesRead, false);
+  assert.equal((await others(async () => true)).rulesRead, true);
 });

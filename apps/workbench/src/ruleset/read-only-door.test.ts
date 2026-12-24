@@ -21,7 +21,7 @@ const setUp = async () => {
 test("a visitor sees accepted rules, and no draft, no folder, and no problem in a file", async () => {
   const { door } = await setUp();
   assert.deepEqual([door.readOnly, door.now().items.map((i) => i.rule.id), door.now().folder, door.now().problems], [true, ["type"], null, []]);
-  assert.deepEqual(door.rulesNow().rules.map((r) => r.folder), ["type"]);
+  assert.deepEqual(door.rulesNow()?.rules.map((r) => r.folder), ["type"]);
 });
 
 test("a press that reaches it all the same is refused in words, and keeps nothing", async () => {

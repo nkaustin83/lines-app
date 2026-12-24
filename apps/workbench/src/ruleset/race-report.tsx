@@ -6,9 +6,9 @@ import { useState } from "react";
 
 import { inWords } from "../refused.ts";
 import { issueHref } from "./issue-text.ts";
-import { linked } from "./linked.tsx";
 import { linesOfModel, percent, type Race, type RaceDoor, type RacedModel, type RacedSide, type SameAs, type Side, SIDES } from "./race.ts";
 import type { SignedLine } from "./ruleset.ts";
+import { Sentences, Whole } from "./sentences.tsx";
 import { lineInWords, unsignedSide } from "./types.ts";
 
 const FIELD = "rounded-sm border border-border-2 bg-bg px-2 py-1 text-sm text-text";
@@ -21,7 +21,7 @@ function Evidence({ line }: { line: RacedSide["line"] }) {
   if (!e) return null;
   return (
     <p className="m-0 text-sm text-text-2">
-      At {line?.call} or above: {e.aboveCall.right} right of {cases(e.aboveCall.cases)}.{e.aboveFile && line?.file !== line?.call ? ` At ${line?.file} or above: ${e.aboveFile.right} right of ${cases(e.aboveFile.cases)}.` : ""}
+      <Sentences words={`At ${line?.call} or above: ${e.aboveCall.right} right of ${cases(e.aboveCall.cases)}.${e.aboveFile && line?.file !== line?.call ? ` At ${line?.file} or above: ${e.aboveFile.right} right of ${cases(e.aboveFile.cases)}.` : ""}`} />
     </p>
   );
 }
@@ -37,14 +37,19 @@ function SideOf({ side, of, asked }: { side: Side; of: RacedSide; asked: boolean
       <p className="m-0 text-sm">
         {of.cases ? (
           <>
-            Right on <strong>{of.right}</strong> of {cases(of.cases)}, {percent(of.rightRate)}. <span className="text-text-2">Surely {percent(of.lowestRate)} or more.</span>
+            <Whole>
+              Right on <strong>{of.right}</strong> of {cases(of.cases)}, {percent(of.rightRate)}.
+            </Whole>{" "}
+            <Whole>
+              <span className="text-text-2">Surely {percent(of.lowestRate)} or more.</span>
+            </Whole>
           </>
         ) : (
-          `It never said ${side}.`
+          <Sentences words={`It never said ${side}.`} />
         )}
       </p>
-      <p className="m-0 text-sm text-text-2">{line ? lineInWords({ ...line, answer: side }, asked) : (inWords(of.why) ?? "It proposes no line.")}</p>
-      {more ? <p className="m-0 text-sm text-text-2">{more}</p> : null}
+      <p className="m-0 text-sm text-text-2"><Sentences words={line ? lineInWords({ ...line, answer: side }, asked) : (inWords(of.why) ?? "It proposes no line.")} /></p>
+      {more ? <p className="m-0 text-sm text-text-2"><Sentences words={more} /></p> : null}
     </section>
   );
 }
@@ -64,11 +69,11 @@ function LetPast({ n, race, model, door }: { n: number; race: string; model: str
     <div data-let-past={n} className="grid gap-1 text-sm">
       <div className="flex flex-wrap items-center gap-2">
         <p className="m-0">
-          {n === 0 ? "In this race, a sure no would have let no real yes past." : `In this race, a sure no would have let ${n} real ${n === 1 ? "yes" : "yeses"} past.`}
+          <Sentences words={n === 0 ? "In this race, a sure no would have let no real yes past." : `In this race, a sure no would have let ${n} real ${n === 1 ? "yes" : "yeses"} past.`} />
         </p>
         {n > 0 && door?.missed && issues === null ? <Button onClick={() => void open()}>Show me which</Button> : null}
       </div>
-      {told ? <Notice kind="warning">{told}</Notice> : null}
+      {told ? <Notice kind="warning"><Sentences words={told} /></Notice> : null}
       {issues ? (
         <ul data-missed="" className="m-0 flex list-none flex-wrap gap-x-3 gap-y-1 p-0">
           {issues.map((id) => {
@@ -84,11 +89,11 @@ function LetPast({ n, race, model, door }: { n: number; race: string; model: str
 /** A Rate's misses, lowest first: how far off, and which way. */
 function MissesOf({ of }: { of: NonNullable<RacedModel["misses"]> }) {
   const all = of.oneLow + of.oneHigh + of.moreLow + of.moreHigh;
-  if (!all) return <p data-misses="0" className="m-0 text-sm text-text-2">It was never off its level.</p>;
+  if (!all) return <p data-misses="0" className="m-0 text-sm text-text-2"><Sentences words="It was never off its level." /></p>;
   const rows = [["Two or more levels too low", of.moreLow], ["One level too low", of.oneLow], ["One level too high", of.oneHigh], ["Two or more levels too high", of.moreHigh]] as const;
   return (
     <div data-misses={all} className="grid max-w-[22rem] gap-1 text-sm">
-      <p className="m-0">Only the exact level counts as right. It was off on {cases(all)}:</p>
+      <p className="m-0"><Sentences words={`Only the exact level counts as right. It was off on ${cases(all)}:`} /></p>
       <dl className="m-0 grid grid-cols-[1fr_auto] gap-x-4 gap-y-0.5">
         {rows.map(([words, n]) => (
           <div key={words} className="contents">
@@ -101,42 +106,44 @@ function MissesOf({ of }: { of: NonNullable<RacedModel["misses"]> }) {
   );
 }
 
+/** On a narrow page a model has a line of its own, with its figures under it, as in the race's own table. Each column is as wide as its words ask. */
+const NARROW = "@max-wide:col-span-full @max-wide:grid @max-wide:grid-cols-subgrid";
 /** This rule beside the one whose cases it used, on the cases both answered. */
 export function Beside({ rule, of, read }: { rule: string; of: SameAs; /** How that rule's answers were read, in words, where they were. */ read: string | null }) {
   return (
     <section data-beside={of.rule} aria-label={`${rule} beside ${of.rule}`} className="grid gap-2 rounded-sm border border-border bg-bg p-3 text-sm">
-      <h5 className="m-0 text-sm font-label">
+      <h5 className="m-0 text-sm font-label text-balance">
         {rule} beside {of.rule}, on the same cases
       </h5>
       {of.models.length ? (
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left">
-            <thead className="text-xs text-text-2">
-              <tr>
-                <th className="py-1 pr-3 font-normal">Model</th>
-                <th className="py-1 pr-3 text-right font-normal">Both answered</th>
-                <th className="py-1 pr-3 text-right font-normal">{rule} right</th>
-                <th className="py-1 text-right font-normal">{of.rule} right</th>
+          <table className="w-full border-collapse text-left @max-wide:grid @max-wide:grid-cols-[auto_auto_auto]">
+            <thead className={`text-xs text-text-2 ${NARROW}`}>
+              <tr className={NARROW}>
+                <th className="py-1 pr-3 font-normal @max-wide:col-span-3 @max-wide:pb-0">Model</th>
+                <th className="py-1 pr-3 text-right font-normal text-balance @max-wide:pt-0 @max-wide:pr-2 @max-wide:text-left">Both answered</th>
+                <th className="py-1 pr-3 text-right font-normal text-balance @max-wide:pt-0 @max-wide:pr-2 @max-wide:text-left">{rule} right</th>
+                <th className="py-1 text-right font-normal text-balance @max-wide:pt-0 @max-wide:text-left">{of.rule} right</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className={NARROW}>
               {of.models.map((m) => (
-                <tr key={m.id} data-beside-model={m.id} className="border-t border-border">
-                  <td className="py-1 pr-3 wrap-anywhere">{m.id}</td>
-                  <td className="py-1 pr-3 text-right">{m.cases}</td>
-                  <td className="py-1 pr-3 text-right">{percent(m.right / m.cases)}</td>
-                  <td className="py-1 text-right">{percent(m.wasRight / m.cases)}</td>
+                <tr key={m.id} data-beside-model={m.id} className={`border-t border-border ${NARROW}`}>
+                  <td className="py-1 pr-3 wrap-anywhere @max-wide:col-span-3 @max-wide:pb-0">{m.id}</td>
+                  <td className="py-1 pr-3 text-right @max-wide:pt-0 @max-wide:pr-2 @max-wide:text-left">{m.cases}</td>
+                  <td className="py-1 pr-3 text-right @max-wide:pt-0 @max-wide:pr-2 @max-wide:text-left">{percent(m.right / m.cases)}</td>
+                  <td className="py-1 text-right @max-wide:pt-0 @max-wide:text-left">{percent(m.wasRight / m.cases)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       ) : (
-        <p className="m-0 text-text-2">No model was in both races.</p>
+        <p className="m-0 text-text-2"><Sentences words="No model was in both races." /></p>
       )}
-      {read ? <p data-read-as="" className="m-0">{read}</p> : null}
+      {read ? <p data-read-as="" className="m-0"><Sentences words={read} /></p> : null}
       <p className="m-0 text-text-2">
-        The right answers are the ones {of.rule}'s race recorded on {dayOf(of.ranAt)}. Each issue's words were read again for this race, so some may have been edited since.{of.left ? ` ${of.left} of its cases could not be read again, so ${of.left === 1 ? "it is" : "they are"} left out.` : ""}
+        <Sentences words={`The right answers are the ones ${of.rule}'s race recorded on ${dayOf(of.ranAt)}. Each issue's words were read again for this race, so some may have been edited since.${of.left ? ` ${of.left} of its cases could not be read again, so ${of.left === 1 ? "it is" : "they are"} left out.` : ""}`} />
       </p>
     </section>
   );
@@ -160,7 +167,7 @@ function Sign({ asked, model, race, door, signed, onCancel, onSaid }: Signing) {
   };
   return (
     <div data-sign="" className="grid gap-3">
-      {told ? <Notice kind="warning">{linked(inWords(told))}</Notice> : null}
+      {told ? <Notice kind="warning"><Sentences words={inWords(told)} /></Notice> : null}
       {model.sides ? (
         <fieldset className="m-0 grid gap-2 border-0 p-0">
           <legend className="p-0 pb-1 text-sm font-label">What you sign</legend>
@@ -171,7 +178,7 @@ function Sign({ asked, model, race, door, signed, onCancel, onSaid }: Signing) {
                 <input type="checkbox" className="mt-0.5 accent-text" checked={sides.includes(s)} disabled={!line} onChange={(e) => setSides(SIDES.filter((x) => (x === s ? e.target.checked : sides.includes(x))))} />
                 <span className="font-label">The {s} side</span>
                 <span className="col-start-2 grid gap-1 text-text-2">
-                  <span>{line ? lineInWords({ ...line, answer: s }, asked) : "This race has no lines for it, so there is nothing to sign."}</span>
+                  <span><Sentences words={line ? lineInWords({ ...line, answer: s }, asked) : "This race has no lines for it, so there is nothing to sign."} /></span>
                   <Evidence line={line ? { ...line, answer: s } : null} />
                 </span>
               </label>
@@ -179,7 +186,7 @@ function Sign({ asked, model, race, door, signed, onCancel, onSaid }: Signing) {
           })}
           {out.map((s) => (
             <p key={s} data-left-out={s} className="m-0 text-sm">
-              The {s} side is not signed, so {unsignedSide(s, asked)}.{signed?.some((l) => l.answer === s) ? ` It is signed today, and this signature ends that.` : ""}
+              <Sentences words={`This signature leaves the ${s} side out, so ${unsignedSide(s, asked)}.${signed?.some((l) => l.answer === s) ? " It is signed today, and this signature ends that." : ""}`} />
             </p>
           ))}
         </fieldset>
@@ -187,7 +194,7 @@ function Sign({ asked, model, race, door, signed, onCancel, onSaid }: Signing) {
         <Evidence line={model.line} />
       )}
       <label className="grid max-w-[22rem] gap-1 text-sm">
-        To sign, type the rule's name: {race.rule}
+        <span className="text-balance">To sign, type the rule's name: {race.rule}</span>
         <input type="text" className={FIELD} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
       </label>
       <div className="flex flex-wrap gap-2">
@@ -225,8 +232,8 @@ export function FoundModel({ never, asked, may, owner, model, race, door, signed
         )
       ) : (
         <>
-          <p className="m-0 text-sm text-text-2">{line ? lineInWords(line, asked) : (inWords(model.why) ?? "It proposes no lines.")}</p>
-          {line && never ? <p data-never-sure="" className="m-0 text-sm text-text-2">{never}</p> : null}
+          <p className="m-0 text-sm text-text-2"><Sentences words={line ? lineInWords(line, asked) : (inWords(model.why) ?? "It proposes no lines.")} /></p>
+          {line && never ? <p data-never-sure="" className="m-0 text-sm text-text-2"><Sentences words={never} /></p> : null}
         </>
       )}
       {model.misses ? <MissesOf of={model.misses} /> : null}

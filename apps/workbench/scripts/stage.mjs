@@ -24,6 +24,7 @@ import { chromium } from "@playwright/test";
 
 import { agentDir, freePort, seedCatalog, wait, watcher, work } from "../../../agents/brief/scripts/harness.mjs";
 import { postgresHere } from "../../../agents/brief/scripts/postgres-here.mjs";
+import { CHROME } from "../test/chrome.ts";
 import { dropAtEnd } from "../test/temp-folder.ts";
 
 const bench = fileURLToPath(new URL("..", import.meta.url));
@@ -133,7 +134,7 @@ const stop = async (code = 0) => {
 for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK"]) process.on(signal, () => void stop());
 await start("made-up-build-1");
 
-browser = await chromium.launch({ channel: "chrome" });
+browser = await chromium.launch(CHROME);
 const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: "dark" });
 const signed = `stage-session.${createHmac("sha256", SECRET).update("stage-session").digest("base64")}`;
 await context.addCookies([{ name: "lines.session_token", value: encodeURIComponent(signed), url: address }]);

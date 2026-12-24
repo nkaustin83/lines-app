@@ -2,21 +2,23 @@
 // their own machine, and admin.tsx, for an admin signed in on the web. The mount owns the wiring: the dock, the pane, the
 // floats, the rail, Find, and an error boundary around each region. Lines gives it its app, its owner, its seam, its places,
 // and Rules.
-import { findIn, type Person, prepare } from "@wxbase/contracts";
+import { findIn, type Person, type Pointer, prepare } from "@wxbase/contracts";
 import { AppMount, appStore, defaultSettings, type KeyStore, modeShown, type MountParts, type MountPlace, plantFromUrl, type Settings, settingsStore, ShellPage, useSystemDark } from "@wxbase/shell";
 import { type ComponentProps, StrictMode, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 
 import { defaults, looks, MARK } from "./page.ts";
 import { builtAt, project } from "./rules/rule-files.ts";
+import { AS_BUILT } from "./rules/rule-views.ts";
 import { inFloat } from "./ruleset/in-float.ts";
 import type { RulesDoor } from "./ruleset/rules-door.ts";
 import { rulesetSurface } from "./ruleset/ruleset-view.tsx";
 import { linesSeam } from "./seam/lines-seam.ts";
-import type { Shell } from "./seam/lines-seam.ts";
+import type { FirstRead, Shell } from "./seam/lines-seam.ts";
 import type { RunBook } from "./seam/runs.ts";
 import type { TalkDoor } from "./hosted/talk-door.ts";
 import { type Bodies, LinesFrame, SettingsRows } from "./shell/frame.tsx";
+import { recordHere } from "./shell/record-here.ts";
 import type { Here } from "./shell/rail-foot.tsx";
 import type { SettingsPages } from "./shell/settings-pages.ts";
 import type { Looking } from "./who.ts";
@@ -27,19 +29,37 @@ export function inLook(): void {
   document.documentElement.dataset["mode"] = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
-/** The seam over Rules. `where` is what a float says of a rule read live. */
-export const seamOver = (door: RulesDoor, owner: string, where: string, shell?: Shell, runs?: RunBook, talk?: TalkDoor) =>
-  linesSeam({
+/** The wait for the first read of rules kept on a server, or null where the page shows what it was built with. */
+const firstReadOf = (door: RulesDoor): FirstRead | null => {
+  const { everRead } = door;
+  if (!everRead) return null;
+  const onStage = (p: Pointer) => {
+    const at = recordHere(location);
+    return at !== null && at.app === p.app && at.type === p.type && at.id === p.id;
+  };
+  return { read: () => everRead(), tried: async () => (await door.settled?.(), door.rulesNow() !== null), onStage };
+};
+
+/** The seam over Rules. `where` is what a float says of a rule read live, or null for a page that shows the rules it was built with. */
+export const seamOver = (door: RulesDoor, owner: string, where: string | null, shell?: Shell, runs?: RunBook, talk?: TalkDoor) => {
+  const first = firstReadOf(door);
+  return linesSeam({
     owner,
+    ...(first ? { first } : {}),
     ...(talk ? { talk } : {}),
     ...(shell ? { shell } : {}),
     ...(runs ? { runs } : {}),
     find: (things, typed) => findIn(prepare(things), typed),
     rules() {
-      const { rules, items, live, yeses, brief, elsewhere } = door.rulesNow();
-      return { rules, yeses, readAt: live ? new Date().toISOString() : builtAt, how: live ? where : "as the page was built", more: inFloat(items, brief, elsewhere === true || door.readOnly) };
+      const now = door.rulesNow();
+      if (!now) return null;
+      const { rules, items, yeses, brief, elsewhere } = now;
+      // A member's page reads what it was built with, whenever it reads: the time is the build's, and never now.
+      const readAt = where === null ? null : now.readAt;
+      return { rules, yeses, readAt: readAt ?? builtAt, how: readAt === null || where === null ? AS_BUILT : where, ...(where === null ? { heads: "Rules, as the page was built" } : {}), more: inFloat(items, brief, elsewhere === true || door.readOnly) };
     },
   });
+};
 
 const placesSaying = (unread: string | null): MountPlace[] => [
   // Needs you says only "Nothing needs you right now.", Nate's words on wb-needs-you-words, Dec 9, through door 12, taken at
@@ -96,7 +116,7 @@ function useOwnSettings(store: KeyStore, user: string) {
   return { value, onChange };
 }
 
-function Mounted({ runs, people: peopleOf, shell, unread = ALL_READ, ...props }: Omit<ComponentProps<typeof AppMount>, "places" | "people" | "settings" | "bench"> & { runs?: RunBook | undefined; people?: PeopleSource | undefined; shell: ForShell; unread?: Unread | undefined }) {
+function Mounted({ door, runs, people: peopleOf, shell, unread = ALL_READ, ...props }: Omit<ComponentProps<typeof AppMount>, "places" | "people" | "settings" | "bench"> & { door: RulesDoor; runs?: RunBook | undefined; people?: PeopleSource | undefined; shell: ForShell; unread?: Unread | undefined }) {
   const notRead = useSyncExternalStore(unread.listen, unread.says);
   const settings = useOwnSettings(props.store ?? localStorage, props.me.id);
   const [going, setGoing] = useState(() => runs?.going() ?? []);
@@ -120,7 +140,7 @@ function Mounted({ runs, people: peopleOf, shell, unread = ALL_READ, ...props }:
   }, [runs]);
   const { here, pages, bodies = {}, asksToJoin } = shell;
   const bench = {
-    frame: (parts: MountParts) => <LinesFrame parts={parts} asksToJoin={asksToJoin} here={here} pages={pages ?? null} bodies={bodies} mode={settings.value.mode} onMode={(mode) => settings.onChange({ mode })} />,
+    frame: (parts: MountParts) => <LinesFrame parts={parts} rules={door} asksToJoin={asksToJoin} here={here} pages={pages ?? null} bodies={bodies} mode={settings.value.mode} onMode={(mode) => settings.onChange({ mode })} />,
     ...(pages ? { settings: () => <SettingsRows pages={pages} waiting={here.waiting} /> } : {}),
   };
   return <AppMount {...props} {...(people ? { people } : {})} settings={settings} bench={bench} places={runs ? placesWith(going, notRead) : placesSaying(notRead)} />;
@@ -144,7 +164,7 @@ export function mountWorkbench({ door, seam, plug, me, chat, runs, store, unread
   createRoot(root).render(
     <StrictMode>
       <ShellPage>
-        <Mounted app={{ id: "lines", name: "Lines", scope: project ? `${project}'s issues` : "Decision rules", mark: { image: MARK } }} me={me} seam={seam} plug={plug} agent="eve" chat={chat} surfaces={surfaces} looks={looks} defaults={defaults} plant={plant} runs={runs} shell={shell} unread={unread} {...(store ? { store } : {})} {...(people ? { people } : {})} />
+        <Mounted door={door} app={{ id: "lines", name: "Lines", scope: project ? `${project}'s issues` : "Decision rules", mark: { image: MARK } }} me={me} seam={seam} plug={plug} agent="eve" chat={chat} surfaces={surfaces} looks={looks} defaults={defaults} plant={plant} runs={runs} shell={shell} unread={unread} {...(store ? { store } : {})} {...(people ? { people } : {})} />
       </ShellPage>
     </StrictMode>,
   );

@@ -28,7 +28,7 @@ export function readOnlyDoor({ built, owner, store, person, signIn }: Given): Ru
     left: leftIn(store, `wx.lines.rules-left.${person}`),
     viewKey: `wx.lines.rules-view.${person}`,
     // No yeses: a visitor's page gets no trail and finds no rule by its signer, so it holds nothing it did not hold before Part 4.
-    rulesNow: () => ({ live: false, items, brief: built.briefOf ?? null, yeses: [], rules: built.rules.filter((r) => ids.has(r.folder)) }),
+    rulesNow: () => ({ readAt: null, items, brief: built.briefOf ?? null, yeses: [], rules: built.rules.filter((r) => ids.has(r.folder)) }),
     refresh: async () => {},
     draftsElsewhere: () => {},
   };

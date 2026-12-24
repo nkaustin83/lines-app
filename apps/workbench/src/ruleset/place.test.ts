@@ -44,7 +44,7 @@ test("a folder with rules/ and no sheet is Lines': it opens, and a rule someone 
   const { door, shows } = await setUp();
   assert.equal(door.now().folder, null);
   assert.equal(shows("theirs"), "draft");
-  assert.equal(door.rulesNow().live, true);
+  assert.equal(typeof door.rulesNow()?.readAt, "string");
 });
 
 test("Convert there writes the rule and the owner's yes in rules/, nothing in a sheet, and Rules shows it accepted", async () => {

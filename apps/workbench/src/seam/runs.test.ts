@@ -145,3 +145,18 @@ test("a yes that becomes a pull request: its output links the pull request; a ye
     assert.deepEqual(Output.parse(none).finish, { kind: "empty", says: "GitHub gave no address for it." });
   }
 });
+
+test("what a race's lines would do is not said before the rules have been read, since a rule that runs only when asked files nothing", async () => {
+  let asked: boolean | null = null;
+  const book = runBook({ races: async () => [race(progress(7, 40), { why: null })], asked: () => asked });
+  const says = async () => {
+    await book.refresh();
+    const [o] = book.outputs("race:r1");
+    return o?.finish.kind === "text" ? String(o.finish.text) : null;
+  };
+  assert.match((await says()) ?? "", /^What they would do shows here once your rules have been read\. Nothing is signed\./);
+  asked = true;
+  assert.match((await says()) ?? "", /as likely\./);
+  asked = false;
+  assert.match((await says()) ?? "", /^Below 0\.8, it asks you\./);
+});

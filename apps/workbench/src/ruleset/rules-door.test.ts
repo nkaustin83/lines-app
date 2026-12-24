@@ -219,3 +219,35 @@ test("Rules says when the read under way is over, and whether the rules could be
   void door.refresh();
   assert.equal(await door.settled!(), true);
 });
+
+test("rules kept on a server are not known before the first read that works: Rules says so, and never that they are as last read", async () => {
+  const { host, at } = repoOf();
+  at.fails = new Error("GitHub answered 502");
+  const door = rulesDoor({ built: await readRuleset({ "rules/type/rule.json": TYPE, ...(await yesesFor(TYPE)) }, null, "nate"), me: NATE, owner: "nate", store: storeOf(), host, drafter: "Nate, by hand" });
+  let read = false;
+  void door.everRead!().then(() => (read = true));
+  assert.deepEqual([door.now().waits, door.now().items, door.rulesNow()], ["reading", [], null], "not even what it was built with");
+  assert.equal(await door.settled!(), false);
+  assert.deepEqual([door.now().waits, door.now().folder?.says, door.rulesNow(), read], ["unread", "GitHub answered 502. Lines could not read your rules, so none of them shows here yet.", null, false]);
+  // Read again, and it fails with no words of its own.
+  at.fails = new Error("");
+  const seen: unknown[] = [];
+  const stop = door.listen(() => seen.push(door.now().waits));
+  await door.refresh();
+  stop();
+  assert.deepEqual(seen, ["reading", "unread"]);
+  assert.deepEqual([door.now().waits, door.now().folder?.says], ["unread", "Lines could not read your rules, so none of them shows here yet."]);
+  at.fails = null;
+  await door.refresh();
+  const readAt = door.rulesNow()?.readAt;
+  assert.deepEqual([door.now().waits, door.now().items.map((i) => i.rule.id), typeof readAt, read], [null, ["type"], "string", true]);
+  // From then on they are known, and a read that fails says they are as last read, with the time they were.
+  at.fails = new Error("GitHub answered 502");
+  await door.refresh();
+  assert.deepEqual([door.now().waits, door.now().folder?.says, door.rulesNow()?.readAt], [null, "GitHub answered 502. These are your rules as last read.", readAt]);
+});
+
+test("a folder's rules are as the page was built until it is opened, and Rules says so, so nothing waits", async () => {
+  const { door } = await setUp();
+  assert.deepEqual([door.now().waits, door.rulesNow()?.readAt, door.everRead], [null, null, undefined]);
+});

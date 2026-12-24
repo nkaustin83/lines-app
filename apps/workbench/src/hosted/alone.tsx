@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 import { hasAt, NAME_HAS_AT } from "../../server/names.ts";
 import { inLook } from "../mount.tsx";
 import { MARK } from "../page.ts";
+import { Sentences } from "../ruleset/sentences.tsx";
 import type { CodeDoor } from "./code-door.ts";
 import type { ToSet, Ways } from "./hosted-place.ts";
 
@@ -211,6 +212,22 @@ export function Waiting({ handle, toSet, go }: { handle: string; toSet?: ToSet |
           Look again
         </Button>
         <Button onClick={() => void go.out().then(setTold)}>Sign out</Button>
+      </Buttons>
+    </Alone>
+  );
+}
+
+/** Whether this person is signed in is not known, since the server did not say, or not in time. So it says nothing of signing in, and opens nothing. */
+export function NoAnswer({ unsaid, again }: { unsaid: string; again: () => void }) {
+  return (
+    <Alone title="No answer yet">
+      <Words>
+        <Sentences words={`${unsaid} Reload the page to look again.`} />
+      </Words>
+      <Buttons>
+        <Button tone="primary" onClick={again}>
+          Reload
+        </Button>
       </Buttons>
     </Alone>
   );

@@ -6,6 +6,7 @@ import { useState } from "react";
 
 import { WHERE_ELSEWHERE } from "./elsewhere.ts";
 import { type BriefAt, NO_BRIEF, type Where, WHERE_WORDS } from "./ruleset.ts";
+import { Sentences } from "./sentences.tsx";
 import { type Form, TYPE_WORDS, TYPES } from "./types.ts";
 
 const focus = (el: HTMLElement | null) => el?.focus({ preventScroll: true });
@@ -22,10 +23,10 @@ export function NewRule({ brief, elsewhere = false, onStart, onBack }: { brief: 
     <div data-new-rule={form ?? "type"} className="grid gap-4">
       <header className="flex flex-wrap items-center gap-3">
         <div className="min-w-0 flex-1">
-          <h2 key={form ?? ""} ref={focus} tabIndex={-1} className="m-0 font-display text-xl font-label outline-none">
+          <h2 key={form ?? ""} ref={focus} tabIndex={-1} className="m-0 font-display text-xl font-label text-balance outline-none">
             {form ? `Where does this ${TYPE_WORDS[form]} run?` : "What type of rule is it?"}
           </h2>
-          <p className="m-0 text-sm text-text-2">You can change this later.</p>
+          <p className="m-0 text-sm text-text-2"><Sentences words="You can change this later." /></p>
         </div>
         <Button onClick={form ? () => setForm(null) : onBack}>{form ? "Back to the types" : "Back to Rules"}</Button>
       </header>
@@ -33,21 +34,21 @@ export function NewRule({ brief, elsewhere = false, onStart, onBack }: { brief: 
         {form
           ? WHERES.filter((w) => w.where === "asked" || brief).map((w) => (
               <button key={w.where} type="button" data-where={w.where} className={CARD} onClick={() => onStart(form, w.where)}>
-                <span className="text-base font-label">{WHERE_WORDS[w.where]}</span>
-                <span className="text-sm text-text-2">{elsewhere ? WHERE_ELSEWHERE[w.where] : w.what}</span>
+                <span className="text-base font-label text-balance">{WHERE_WORDS[w.where]}</span>
+                <span className="text-sm text-text-2"><Sentences words={elsewhere ? WHERE_ELSEWHERE[w.where] : w.what} /></span>
               </button>
             ))
           : TYPES.map((t) => (
               <button key={t.form} type="button" data-type-card={t.form} className={CARD} onClick={() => setForm(t.form)}>
                 <span className="text-lg font-label">{TYPE_WORDS[t.form]}</span>
-                <span className="text-sm">{t.what}</span>
+                <span className="text-sm"><Sentences words={t.what} /></span>
                 <span className="text-sm text-text-2">
-                  Like: {t.example} {t.answers.replace(/^./, (c) => c.toUpperCase())}.
+                  <Sentences words={`Like: ${t.example} ${t.answers.replace(/^./, (c) => c.toUpperCase())}.`} />
                 </span>
               </button>
             ))}
       </div>
-      {form && !brief ? <p data-no-brief="" className="m-0 max-w-[46rem] text-sm text-text-2">{NO_BRIEF}</p> : null}
+      {form && !brief ? <p data-no-brief="" className="m-0 max-w-[46rem] text-sm text-text-2"><Sentences words={NO_BRIEF} /></p> : null}
     </div>
   );
 }

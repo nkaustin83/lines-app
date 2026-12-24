@@ -60,6 +60,35 @@ test("it reads the rules from the server, and says where a change goes: who is s
   assert.deepEqual(tags(live.host), ["ana/lines", "main", "Live"]);
 });
 
+test("a member is told that the rules are as the page was built, and when, and anyone else is told no such thing", async () => {
+  const at = new Date(2026, 11, 23, 17, 23).toISOString();
+  const none = (async () => assert.fail("a member's page asks no server for the rules")) as unknown as typeof fetch;
+  const theirs = hostedPlace({ fetch: none, go: () => {}, built: { files: { "rules/a.json": "{}" }, at } });
+  assert.deepEqual((await theirs.place.read()).files, { "rules/a.json": "{}" });
+  assert.equal(theirs.line(null).says.replace(/\s/g, " "), "These are the rules as this page was built, Dec 23 at 5:23 PM.");
+  assert.equal(theirs.line("Made up.").says, "Made up.");
+  assert.equal(setUp({}).host.line(null).says, "");
+});
+
+test("a server that takes the read and never answers, or begins to and never ends, has a limit, and the next read is a new one", async () => {
+  let how: "never" | "begins" | "answers" = "never";
+  const let_go: boolean[] = [];
+  const get = (async (_: string, init: RequestInit = {}) => {
+    init.signal?.addEventListener("abort", () => let_go.push(true));
+    if (how === "never") return new Promise<Response>(() => {});
+    if (how === "begins") return new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode('{"files":')) }));
+    return Response.json({ files: { "rules/a.json": "{}" }, at: "x", repo: "ana/lines", branch: "main", via: "commit" });
+  }) as typeof fetch;
+  const { place } = hostedPlace({ fetch: get, go: () => {}, most: 40 });
+  for (how of ["never", "begins"] as const) await assert.rejects(place.read(), { message: "This Lines did not answer within 0.04 seconds." }, how);
+  assert.equal(let_go.length, 2, "each call that is late is let go");
+  how = "answers";
+  assert.deepEqual((await place.read()).files, { "rules/a.json": "{}" });
+  // One that answered in time is not let go later.
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(let_go.length, 2);
+});
+
 test("a commit in a repo that is not this Lines' own starts no deploy of it, so none is looked for and the bar says nothing of one", async () => {
   const elsewhere = { kept: "ana/rules", own: "ana/lines" };
   const { host, waited } = setUp({ elsewhere });
@@ -153,7 +182,7 @@ test("with pull requests, a press says it counts once merged, watches no deploy,
   assert.equal(host.place.waits?.(), false);
   await host.place.read();
   assert.equal(host.place.waits?.(), true);
-  assert.equal(await host.place.convert({ rule, labels }, "now"), `Your press for stale is in a pull request: ${URL_} . It counts once that is merged, and not squashed.`);
+  assert.equal(await host.place.convert({ rule, labels }, "now"), `Your press for stale is in a pull request: ${URL_}. It counts once that is merged, and not squashed.`);
   assert.equal(waiting(), 0);
   assert.deepEqual(tags(host), ["ana/lines", "main", "by pull request"]);
 });
@@ -211,6 +240,50 @@ test("who is in: no answer, or one that is not an answer, is no one", async () =
   // Which ways are on, and the name to show, as the server says: a way it does not say is off.
   assert.deepEqual(await of(() => Response.json({ setUp: true, ways: { github: true, email: true, google: "yes" }, handle: "lines:Xk3 Dana", name: "Dana", github: null })), { setUp: true, ways: { github: true, google: false, email: true }, handle: "lines:Xk3 Dana", name: "Dana", github: null });
   for (const bad of [() => Response.json({ handle: "ana" }, { status: 500 }), () => new Response("<html>"), () => Promise.reject(new Error("offline")), () => Response.json({ handle: 5 })]) assert.equal((await of(bad)).handle, null);
+});
+
+test("who is in: a server that takes the call and never answers is late, and is told apart from no one signed in", async () => {
+  const late = await whoIsIn((() => new Promise<Response>(() => {})) as unknown as typeof fetch, 40);
+  assert.deepEqual([late.unsaid, late.handle, late.role], ["This Lines did not answer within 0.04 seconds.", null, undefined]);
+  // It answers, and what it answers never ends.
+  const begun = async () => new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode('{"handle":')) }));
+  assert.equal((await whoIsIn(begun as unknown as typeof fetch, 40)).unsaid, "This Lines did not answer within 0.04 seconds.");
+  const none = await whoIsIn((async () => Response.json({ setUp: true, handle: null })) as unknown as typeof fetch, 40);
+  assert.deepEqual([none.unsaid, none.setUp], [undefined, true]);
+});
+
+test("who is in: a server that fails, one whose answer is not its own, and none at all say nothing of who is signed in; only its own word says that sign-in is not set up", async () => {
+  const of = (res: () => Response | Promise<Response>) => whoIsIn((async () => res()) as typeof fetch);
+  for (const [what, res] of [
+    ["a 500", () => Response.json({ why: "Made up." }, { status: 500 })],
+    ["a good word with a 500", () => Response.json({ setUp: false, handle: null }, { status: 500 })],
+    ["not JSON", () => new Response("<html>")],
+    ["JSON of another's", () => Response.json({ ok: true })],
+    ["nothing", () => Response.json(null)],
+    ["offline", () => Promise.reject(new TypeError("offline"))],
+  ] as const) assert.equal((await of(res)).unsaid, "This Lines could not say who is signed in.", what);
+  // What a new Lines with nothing set answers, word for word: server/sign-in.test.ts holds it there.
+  const blank = await of(() => Response.json({ setUp: false, ways: { github: false, google: false, email: false }, handle: null }));
+  assert.deepEqual([blank.unsaid, blank.setUp, blank.handle], [undefined, false, null]);
+});
+
+test("a bad minute while a deploy is watched is not known, and no more: the bar stays, and the watch goes on to the end", async () => {
+  const bad: (() => Response | Promise<Response>)[] = [() => Response.json({}, { status: 500 }), () => new Response("<html>"), () => Promise.reject(new TypeError("offline"))];
+  const answers = [...bad, () => Response.json({ setUp: true, handle: "ana", running: "new" })];
+  const waits: (() => void)[] = [];
+  let heard = 0;
+  const get = (async (path: string) => (path === AT.who ? answers.shift()!() : Response.json({ at: "new", url: URL_, via: "commit" }))) as unknown as typeof fetch;
+  const host = hostedPlace({ fetch: get, go: () => assert.fail("it leaves the page"), running: "old", wait: () => new Promise((r) => void waits.push(r)) });
+  host.listen?.(() => heard++);
+  await host.place.press(pressed, "off", "now");
+  const look = async () => { waits.shift()!(); await new Promise((r) => setTimeout(r, 5)); };
+  const before = heard;
+  for (const _ of bad) {
+    await look();
+    assert.deepEqual([tags(host)?.at(-1), heard, waits.length], ["Deploying", before, 1]);
+  }
+  await look();
+  assert.equal(tags(host)?.at(-1), "Live");
 });
 
 test("the drafts sent to the owner say whether they could be read, and stay as last read when they could not", async () => {

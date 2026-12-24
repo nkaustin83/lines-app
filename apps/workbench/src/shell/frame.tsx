@@ -6,7 +6,11 @@ import { Button, Tag } from "@wxbase/ui";
 import { SettingsGroup } from "@wxbase/shell";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
+import { askedName, ofRules } from "../rules/rule-views.ts";
+import { READ_AGAIN, READING_RULES, type Ruleset, type RulesetDoor } from "../ruleset/ruleset-view.tsx";
+import { Sentences } from "../ruleset/sentences.tsx";
 import { type Here, RailFoot } from "./rail-foot.tsx";
+import { recordHere } from "./record-here.ts";
 import { PAGE, type SettingsPage, type SettingsPages, WHERE } from "./settings-pages.ts";
 
 export type Bodies = Readonly<Partial<Record<SettingsPage, ReactNode>>>;
@@ -79,10 +83,67 @@ function VisitorNeeds({ signIn, stage }: { signIn: () => void; stage: ReactNode 
   );
 }
 
-export function LinesFrame({ parts, here, pages, bodies, asksToJoin, mode, onMode }: { parts: MountParts; /** Whether a card is for someone who asks to join, by its id: mount.tsx. */ asksToJoin?: ((card: string) => boolean) | undefined; here: Here; pages: SettingsPages | null; bodies: Bodies; mode: ModeSetting; onMode: (mode: ModeSetting) => void }) {
+/**
+ * A rule's own page before the rules have been read: that Lines reads them, or why it could not and the way to try again. It says nothing of
+ * the rule. The base's own stage stays under it, unseen, since a phone's strip keeps its room by it.
+ */
+function RulesWait({ now, door, under }: { now: Ruleset; door: Pick<RulesetDoor, "openFolder" | "refresh">; under: ReactNode }) {
+  const { folder, waits } = now;
+  return (
+    <>
+      <div data-rules-wait={waits ?? ""} className="flex max-w-[46rem] flex-wrap items-center gap-3 self-start">
+        <p role="status" className="m-0 min-w-0 flex-1 basis-[16rem] text-text-2">
+          <Sentences words={waits === "unread" ? (folder?.says ?? "Your rules could not be read.") : READING_RULES} />
+        </p>
+        {waits === "unread" ? <Button onClick={() => void (folder?.press ? door.openFolder() : door.refresh?.())}>{folder?.press ?? READ_AGAIN}</Button> : null}
+      </div>
+      <div hidden>{under}</div>
+    </>
+  );
+}
+
+/**
+ * The dock, with room for what the page is about while a rule's own page waits. The base names that in a line of its own over the ask box, once
+ * it is known. The same line, unseen, keeps its room until then, so the box does not move. A phone has no such line, and one that is there
+ * already is enough. The dock stands in one place here, waiting or not, so a person who types in it keeps the cursor.
+ */
+function DockRoom({ page, waits, children }: { /** The page's address. */ page: string; waits: boolean; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [kept, keep] = useState<string | null>(null);
+  if (waits && kept !== page) keep(page);
+  if (!waits && kept !== null && kept !== page) keep(null);
+  // The rules are read a moment before the base has drawn its line, so the room goes when the line has come, and for good.
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (waits || kept === null || !el) return undefined;
+    const look = () => void (el.querySelector("[data-chip]") && keep(null));
+    look();
+    const seen = new MutationObserver(look);
+    seen.observe(el, { childList: true, subtree: true });
+    return () => seen.disconnect();
+  }, [waits, kept]);
+  return (
+    <div ref={box} className="group/dock contents">
+      {kept === null ? null : (
+        <div aria-hidden="true" data-dock-room="" className="invisible flex max-desk:hidden group-has-[[data-chip]]/dock:hidden">
+          <span className="flex items-center rounded-full border py-px pr-1 pl-3 text-sm">
+            <span>&nbsp;</span>
+            <span className="size-5" />
+          </span>
+        </div>
+      )}
+      {children}
+    </div>
+  );
+}
+
+export function LinesFrame({ parts, rules, here, pages, bodies, asksToJoin, mode, onMode }: { parts: MountParts; rules: Pick<RulesetDoor, "now" | "listen" | "openFolder" | "refresh">; /** Whether a card is for someone who asks to join, by its id: mount.tsx. */ asksToJoin?: ((card: string) => boolean) | undefined; here: Here; pages: SettingsPages | null; bodies: Bodies; mode: ModeSetting; onMode: (mode: ModeSetting) => void }) {
   const { regions } = parts;
   const at = useSyncExternalStore(pages?.listen ?? noPages, pages?.now ?? noPage);
   const phone = usePhone();
+  const ruleset = useSyncExternalStore(rules.listen, rules.now);
+  const record = regions.layout === "record" ? recordHere(location) : null;
+  const waiting = ruleset.waits && record && ofRules(record) ? record : null;
   const view = useRailView();
   // A place that was gone to, from the rail, Find, a tab or a link, closes the page. Before the paint, so the page never covers it.
   useLayoutEffect(() => pages?.moved());
@@ -137,6 +198,12 @@ export function LinesFrame({ parts, here, pages, bodies, asksToJoin, mode, onMod
       <Shell
         {...regions}
         {...(here.signIn && regions.layout === "brief" ? { stage: <VisitorNeeds signIn={here.signIn} stage={regions.stage} /> } : {})}
+        {...(waiting ? { stage: <RulesWait now={ruleset} door={rules} under={regions.stage} />, heading: askedName(waiting), headed: false } : {})}
+        dock={
+          <DockRoom page={location.search} waits={waiting !== null}>
+            {regions.dock}
+          </DockRoom>
+        }
         rail={
           <>
             {regions.rail}

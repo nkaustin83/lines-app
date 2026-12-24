@@ -5,7 +5,7 @@
 import { sameSigner } from "@eve-lines/shapes";
 import { thinkingPort } from "@wxbase/seam";
 
-import { showAlone, SignIn, TurnedAway, Waiting } from "./hosted/alone.tsx";
+import { NoAnswer, showAlone, SignIn, TurnedAway, Waiting } from "./hosted/alone.tsx";
 import { AppKeyBox } from "./hosted/app-key.tsx";
 import { appKeyDoor } from "./hosted/app-key-door.ts";
 import { AccountPanel } from "./hosted/account.tsx";
@@ -35,8 +35,7 @@ import type { Here } from "./shell/rail-foot.tsx";
 import { opensOnRules } from "./shell/first-place.ts";
 import type { ShellNow } from "./seam/needs.ts";
 import { settingsPages } from "./shell/settings-pages.ts";
-import { rulesetFiles } from "./rules/rule-files.ts";
-import { readRuleset } from "./ruleset/read.ts";
+import { builtAt, rulesetFiles } from "./rules/rule-files.ts";
 import { rulesDoor } from "./ruleset/rules-door.ts";
 import { whereOf } from "./ruleset/ruleset.ts";
 import { signAsked, signAt } from "./ruleset/sign-at.ts";
@@ -65,10 +64,12 @@ if (opensAt !== null) {
   toSign.keep(opensAt);
   history.replaceState(history.state, "", location.pathname);
 }
-const { setUp, ways, handle, name = handle ?? "", github = null, role, by, running, cameAs, toSet } = await whoIsIn(get);
+const { unsaid, setUp, ways, handle, name = handle ?? "", github = null, role, by, running, cameAs, toSet } = await whoIsIn(get);
 const backTo = role && role !== "waiting" ? sessionStorage.getItem(THEN) : null;
 
-if (!handle || !role) {
+if (unsaid !== undefined) {
+  showAlone("No answer yet", <NoAnswer unsaid={unsaid} again={() => location.reload()} />);
+} else if (!handle || !role) {
   const asked = new URLSearchParams(location.search);
   // With GitHub alone, Create an account goes straight there; with more ways, to this page, asking how.
   const onlyGitHub = ways.github && !ways.google && !ways.email;
@@ -93,16 +94,15 @@ if (!handle || !role) {
   const me: Looking = { kind: "person", id, name };
   // Before anything here reads what this browser keeps for them.
   for (const store of [localStorage, sessionStorage]) carryOver(store, id);
-  const built = await readRuleset(rulesetFiles, null, forms);
   const people = role === "owner" ? peopleDoor(get) : null;
   const more = () => (role === "member" ? [{ about: "What you may do here", words: "member" }] : []);
   // Lines' runs, for the Work pane, the Run layout and Current work: planning's shell order, Part 3. Each yes saved here is one.
   let runs: RunBook | null = null;
   let steps = 0;
   // Known once the rules are read, below.
-  let runsWhenAsked = (_rule: string) => false;
+  let runsWhenAsked = (_rule: string): boolean | null => null;
   // Races, and the signing of their lines: Nate passed the walk, Dec 11, "2. Done."
-  const host = hostedPlace({ fetch: get, go, running: running ?? null, races: true, more, ran: (y) => runs?.note(yesStep(++steps, y.rule, y.said, y)), ...(role === "member" ? { built: rulesetFiles } : {}) });
+  const host = hostedPlace({ fetch: get, go, running: running ?? null, races: true, more, ran: (y) => runs?.note(yesStep(++steps, y.rule, y.said, y)), ...(role === "member" ? { built: { files: rulesetFiles, at: builtAt } } : {}) });
   const races = host.race;
   runs = runBook({ races: async () => (races ? ((l) => ("why" in l ? null : l.races))(await races.look()) : null), brief: () => briefOf(get), asked: (rule) => runsWhenAsked(rule) });
   // A race begun here goes into the book as it starts, so the pane and Current work follow it live.
@@ -112,7 +112,7 @@ if (!handle || !role) {
   }
   // A draft goes to the owner by Send to owner, and the owner's Rules shows what was sent: the orchestrator's call, Dec 11, B.
   const sent = role === "owner" ? { inbox: inbox(get) } : { outbox: outbox(get) };
-  const door = rulesDoor({ built, me, owner, owners: forms, store: localStorage, host, drafter: drafterOf({ handle, github, name }), ...sent });
+  const door = rulesDoor({ me, owner, owners: forms, store: localStorage, host, drafter: drafterOf({ handle, github, name }), ...sent });
   // A rule to sign is in Rules, so the page opens there, and Rules is told of it once.
   let sign = toSign.take();
   if (sign !== null) opensOnRules(window, true);
@@ -122,10 +122,14 @@ if (!handle || !role) {
     return once;
   };
   runsWhenAsked = (rule) => {
-    const { items, brief } = door.rulesNow();
+    const now = door.rulesNow();
+    if (!now) return null;
+    const { items, brief } = now;
     const i = items.find((x) => x.rule.id === rule);
     return i !== undefined && whereOf(i.labels, brief) === "asked";
   };
+  // What a race's lines would do is said once the rules have been read.
+  void door.everRead?.().then(() => runs?.refresh());
   // What this person keeps follows them, shell Part 5: read once before the mount reads it, and never waited on past 3 seconds.
   const kept = followingStore(localStorage, id, keptDoor(get));
   await Promise.race([kept.start(), new Promise((r) => setTimeout(r, 3000))]);
@@ -174,7 +178,7 @@ if (!handle || !role) {
     glance: glanceOf,
     views: needViews,
   };
-  const seam = seamOver(door, owner, role === "member" ? "as the page was built" : "on GitHub", needs, runs, talk);
+  const seam = seamOver(door, owner, role === "member" ? null : "on GitHub", needs, runs, talk);
   // eve is a generative model, so anything it would do waits for a yes. It drafts, and answers in words.
   const plug = thinkingPort(seam, chatThink({ fetch: get, door, mine: role === "owner", shown: shownInPane(document), ran: (d) => runs?.note(draftStep(++steps, d.rule, d.changed, role === "owner", undefined, me.name || undefined)) }), { plug: "eve", generated: true, unread: CHAT_UNREAD });
   mountWorkbench({

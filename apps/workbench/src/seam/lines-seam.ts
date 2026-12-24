@@ -10,7 +10,7 @@ import type { Yes } from "@eve-lines/shapes";
 import type { MountSeam } from "@wxbase/shell";
 
 import type { ReadRule } from "../rules/read-rules.ts";
-import { type More, ruleViews } from "../rules/rule-views.ts";
+import { type More, notReadView, ofRules, ruleViews } from "../rules/rule-views.ts";
 import type { feedOf, glanceOf, needViews, ShellNow } from "./needs.ts";
 import { mayAccept } from "./only-owner.ts";
 import type { TalkDoor } from "../hosted/talk-door.ts";
@@ -18,10 +18,11 @@ import type { RunBook } from "./runs.ts";
 import { type Drafted, findRules, historyAbout, type Matcher, trailOf } from "./trail.ts";
 
 /** The rules on the page, and how the floats read them. None: Rules is empty. */
-export type RulesRead = { rules: readonly ReadRule[]; readAt: string; more?: More; how?: string; /** The owner's yeses, oldest first: the trail, and who signed. */ yeses?: readonly Yes[] };
+export type RulesRead = { rules: readonly ReadRule[]; readAt: string; more?: More; how?: string; /** What Find heads them with, where that is not "Rules" alone. */ heads?: string; /** The owner's yeses, oldest first: the trail, and who signed. */ yeses?: readonly Yes[] };
 type Options = {
   owner: string | undefined;
-  rules?: () => RulesRead;
+  /** Null while they are not known: `first` is the wait for them. */
+  rules?: () => RulesRead | null;
   now?: () => string;
   /**
    * What waits on the owner and what Lines keeps, read fresh when asked, and how each is shown: Nate's shell order, Dec 16, Parts 0
@@ -43,15 +44,36 @@ type Options = {
    * Without it there is no talk, truthfully.
    */
   talk?: TalkDoor;
+  /**
+   * Where the rules come from a server, nothing is said of one before they have been read: what the page was built with may be old, and a
+   * line it holds may no longer be signed. Left out where the page shows the rules it was built with, and says so.
+   */
+  first?: FirstRead;
+};
+/** The wait for the first read of rules that are kept on a server. */
+export type FirstRead = {
+  /** Ends with the read under way, and says whether they have been read. */
+  tried(): Promise<boolean>;
+  /** Ends once they have been read, however many tries that takes. */
+  read(): Promise<void>;
+  /** Whether this is what the page on the stage is about. */
+  onStage(p: Pointer): boolean;
 };
 export type Shell = { read: () => Promise<ShellNow>; feed: typeof feedOf; glance: typeof glanceOf; views: typeof needViews };
 
-export function linesSeam({ owner, rules, now = () => new Date().toISOString(), shell, runs, find, talk }: Options): MountSeam {
+export function linesSeam({ owner, rules, now = () => new Date().toISOString(), shell, runs, find, talk, first }: Options): MountSeam {
   const isRule = (p: Pointer) => p.app === "lines" && p.type === "rule";
   const none = (what: string) => Promise.reject(new Error(`Lines has no ${what} yet.`));
-  const view = (p: Pointer) => {
-    const read = rules?.() ?? { rules: [], readAt: now() };
-    return ruleViews(read.rules, read.readAt, read.more, read.how)(p);
+  /** The rules, or null while they are not known. With none given, there are none, and that is known. */
+  const read = (): RulesRead | null => (rules ? rules() : { rules: [], readAt: now() });
+  /**
+   * The rules, once they are known, or null where they could not be read: the one way to them for whatever asks the seam. The page on the
+   * stage says itself that they are being read, or could not be, and is drawn once they are. For a float the base asks once and keeps what it
+   * is told, so a float is told that they could not be read.
+   */
+  const readFor = async (p?: Pointer): Promise<RulesRead | null> => {
+    if (first && !read()) await (p && first.onStage(p) ? first.read() : first.tried());
+    return read();
   };
   // eve's drafts on this page, for the trail. A draft is never committed, so only this page knows of one.
   const drafted = (): Drafted[] => (runs?.steps() ?? []).flatMap((s) => (s.drafted ? [{ run: s.id, at: s.at, ...s.drafted }] : []));
@@ -59,7 +81,9 @@ export function linesSeam({ owner, rules, now = () => new Date().toISOString(), 
   return {
     // Rules, read only: the list, each rule, and each option. Lines reads nothing else yet.
     resolve: async (ref: Pointer): Promise<EntityView> => {
-      const found = view(ref) ?? (shell ? shell.views(await shell.read())(ref) : null);
+      const got = ofRules(ref) ? await readFor(ref) : null;
+      if (ofRules(ref) && !got) return notReadView(ref, now());
+      const found = (got && ruleViews(got.rules, got.readAt, got.more, got.how)(ref)) ?? (shell ? shell.views(await shell.read())(ref) : null);
       return found ?? none(`${ref.type} ${ref.id}`);
     },
     actions: async () => [],
@@ -89,16 +113,18 @@ export function linesSeam({ owner, rules, now = () => new Date().toISOString(), 
     // The trail, newest last: a rule's commits, each the owner's yes, with its time and who, and eve's drafts here. Given a rule, only
     // its own. No line carries an act, so the base shows no Undo by it: Undo stays a press in Rules.
     history: async (about?: Pointer): Promise<HistoryEntry[]> => {
-      const read = rules?.();
-      return historyAbout(trailOf(read?.yeses ?? [], drafted(), (id) => read?.more?.(id)?.asked === true), about);
+      const got = about && ofRules(about) ? await readFor(about) : read();
+      return historyAbout(trailOf(got?.yeses ?? [], drafted(), (id) => got?.more?.(id)?.asked === true), about);
     },
     resume: async (): Promise<Outcome> => ({ outcome: "refused", why: "Lines has no run to pick up. Nothing changed." }),
     undo: async (): Promise<Outcome> => ({ outcome: "refused", why: "Lines has nothing to take back yet. Nothing changed." }),
-    // Find: rules by name, question and signer. Who asks may see every rule the page shows, so nothing is held back by who.
+    // Find: rules by name, question and signer. Who asks may see every rule the page shows, so nothing is held back by who. Rules that could
+    // not be read are not rules that were not found, so it fails, and the base says that Lines could not be searched.
     search: async (ask: Search, signal?: AbortSignal): Promise<Found> => {
+      const got = await readFor();
       if (signal?.aborted) throw new DOMException("A newer search replaced this one.", "AbortError");
-      const read = rules?.();
-      return find && read ? findRules(ask, read.rules, read.yeses ?? [], find) : { kinds: [], hits: [] };
+      if (!got) throw new Error("Lines could not read the rules just now.");
+      return find ? findRules(ask, got.rules, got.yeses ?? [], find, got.heads) : { kinds: [], hits: [] };
     },
     // Each rule's channel, read by anyone signed in, said by people alone: shell Part 6. Nothing else has talk here.
     ...(talk ? { channels: isRule } : {}),

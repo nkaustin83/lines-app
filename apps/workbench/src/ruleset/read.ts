@@ -161,6 +161,9 @@ function rulingOf(id: string, rule: InFile | null, presses: readonly Press[], ke
   };
 }
 
+/** Before anything is read: no rule, no list, and no yes. */
+export const nothingRead = (): Read => ({ rules: [], labels: {}, lists: { project: [], workflow: [], type: [...FIRST_TYPES] }, listsFile: null, briefOf: null, signed: [], fileLines: [], linesOf: {}, closed: {}, rulings: {}, yeses: [], problems: [] });
+
 /**
  * Reads it all. A file that does not fit its shape is a problem in words, and never stops the rest. A yes counts only when it
  * is the owner's: a rule someone else accepted reads as a draft, and a line someone else signed signs nothing.

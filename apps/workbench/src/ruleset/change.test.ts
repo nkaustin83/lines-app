@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { parseRule } from "@eve-lines/shapes";
 import priority from "../../../../rules/priority/rule.json" with { type: "json" };
-import { changer } from "./change.ts";
+import { ASKS, changer } from "./change.ts";
 import { type Change, changesOf, noLabels, type RulesetItem } from "./ruleset.ts";
 
 const item = (more: Partial<RulesetItem> = {}): RulesetItem => ({ key: "rule:priority", rule: parseRule(priority), labels: noLabels(), state: "accepted", uncommitted: false, off: false, converted: false, noDelete: false, waiting: false, madeUp: false, needs: null, ...more });
@@ -51,6 +51,14 @@ for (const [what, first] of [["off", item()], ["on", item({ off: true })], ["und
     assert.deepEqual(wrote, []);
   });
 }
+
+test("Turn off says its signed lines stay signed only of a rule that has one, in use or not", () => {
+  const kept = "Turn off priority? It stays accepted, and its signed lines stay signed. Nothing runs it until you turn it on.";
+  assert.equal(ASKS.off(item()), "Turn off priority? It stays accepted. Nothing runs it until you turn it on.");
+  assert.equal(ASKS.off(item({ closedLines: [] })), "Turn off priority? It stays accepted. Nothing runs it until you turn it on.");
+  assert.equal(ASKS.off(item({ state: "signed" })), kept);
+  assert.equal(ASKS.off(item({ closedLines: [{ why: "too-few-cases" }] })), kept);
+});
 
 test("a yes within half a second of the ask asks again", async () => {
   const { change, wrote, at } = setUp();

@@ -1,4 +1,4 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "node scripts/rules-list.mjs && eve build && node ../../apps/workbench/scripts/into-brief.mjs"
+  "buildCommand": "node scripts/rules-list.mjs && eve build && node ../../apps/workbench/scripts/into-brief.mjs && node scripts/keep-files.mjs"
 }

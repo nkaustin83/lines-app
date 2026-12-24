@@ -88,8 +88,8 @@ test("an accept waits on its row, with its pull request, after a reload too; and
   assert.deepEqual([page.row("a")?.state, page.row("a")?.pull], ["draft", { rule: "a", kind: "accepted", url }]);
   assert.equal(page.row("b")?.pull, undefined);
 
-  assert.deepEqual(await page.door.convert(b), { outcome: "refused", why: `a's pull request is still open, and a second one would clash with it. Merge that one first, or close it: ${url} . Nothing changed.` });
-  assert.deepEqual(await page.door.convert(a), { outcome: "refused", why: `A pull request for a is open already. Merge it, or close it, before you press again: ${url} . Nothing changed.` });
+  assert.deepEqual(await page.door.convert(b), { outcome: "refused", why: `a's pull request is still open, and a second one would clash with it. Merge that one first, or close it: ${url}. Nothing changed.` });
+  assert.deepEqual(await page.door.convert(a), { outcome: "refused", why: `A pull request for a is open already. Merge it, or close it, before you press again: ${url}. Nothing changed.` });
   assert.equal(gitHub.pulls.length, 1);
 
   const again = await open();

@@ -2,6 +2,7 @@
 // rule-surface-css.ts, and its parser is rule-draft.ts, where node can test it.
 import { LEVELS, type Rule } from "@eve-lines/shapes";
 
+import { Sentences, Whole } from "../ruleset/sentences.tsx";
 import { OPTION_WORDS, typeOf } from "../ruleset/types.ts";
 import { weakSpots } from "./weak-spots.ts";
 
@@ -55,7 +56,16 @@ export function RuleFields({ value, change, does = null, asked = false }: { valu
           ))}
           {asked ? null : does === "label" ? (
             <p className="note" data-flag-label="">
-              A yes adds the label <strong>{value.id || "you name this rule"}</strong>{value.id ? ", the rule's own name" : ""}. A no adds nothing.
+              <Whole>
+                {/* The mark after the name stays with it. */}
+                A yes adds the label{" "}
+                <span className="inline-block max-w-full">
+                  <strong>{value.id || "you name this rule"}</strong>
+                  {value.id ? "," : "."}
+                </span>
+                {value.id ? " the rule's own name." : ""}
+              </Whole>{" "}
+              <Whole>A no adds nothing.</Whole>
             </p>
           ) : null}
         </>
@@ -93,13 +103,13 @@ export function RuleFields({ value, change, does = null, asked = false }: { valu
             <button type="button" disabled={value.options.length >= most} onClick={() => set({ options: [...value.options, { id: "", sentence: "" }] })}>
               {form === "rate" ? "Add a level" : "Add an option"}
             </button>
-            {form === "rate" ? <span className="note"> A Rate has {LEVELS.fewest} to {LEVELS.most} levels.</span> : null}
+            {form === "rate" ? <> <span className="note inline-block max-w-full text-balance">A Rate has {LEVELS.fewest} to {LEVELS.most} levels.</span></> : null}
           </div>
         </fieldset>
       )}
       {asked ? (
         <p className="note" data-asked-says="">
-          It answers your coding agent, and adds nothing to an issue. With no signed line, your coding agent cannot ask it yet.
+          <Sentences words="It answers your coding agent, and adds nothing to an issue. With no signed line, your coding agent cannot ask it yet." />
         </p>
       ) : null}
       {form !== "sort" && asked ? null : <div className="row">
@@ -141,7 +151,7 @@ export function RuleFields({ value, change, does = null, asked = false }: { valu
       )}
       {weakSpots(value).map((w) => (
         <p className="note" data-rule-weak="" key={w}>
-          {w}
+          <Sentences plain words={w} />
         </p>
       ))}
     </form>

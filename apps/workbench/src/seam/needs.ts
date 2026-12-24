@@ -6,6 +6,7 @@ import { bestToSign, linesOfModel, type RacedSide, type Side } from "../ruleset/
 import type { SignedLine } from "../ruleset/ruleset.ts";
 import { linesShort, oneSided, type SidedLine } from "../ruleset/types.ts";
 import { draftWord, PEOPLE, raceWord } from "../ruleset/asks.ts";
+import { when } from "../when.ts";
 import { WHERE } from "../shell/settings-pages.ts";
 import type { Card, EntityView, Evidence, Feed, Glance, Pointer, Ref, Row } from "@wxbase/contracts";
 
@@ -70,7 +71,6 @@ export const asksToJoin = (card: string): boolean => card.startsWith(JOINS);
 const at = (record: Ref): Pick<Extract<Card, { section: "decide" }>, "about" | "opens"> => ({ about: [record], opens: placeOf(record) ?? record });
 
 /** A day and its time, as one statement: "Dec 22 at 8:00 AM". The base ends a figure's statement at a comma, so one between them would let a line end there. */
-const when = (iso: string) => new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).replace(",", " at");
 const money = (usd: number) => (usd < 0.01 ? `${(usd * 100).toFixed(2)} cents` : `$${usd.toFixed(2)}`);
 const pct = (r: number | null) => (r === null ? "none" : `${Math.floor(r * 100)}%`);
 
@@ -158,9 +158,11 @@ export function glanceOf(now: ShellNow): Glance[] {
   }
   const signed = now.rules.filter((r) => r.state === "signed").length;
   const drafts = now.rules.filter((r) => r.state === "draft").length;
+  // The folded glance reads the value and then the label, "1 rule signed", so the label counts as the value does.
+  const label = signed === 1 ? "Rule signed" : "Rules signed";
   // Not read, they are as the page was built: a number from then is not said as if it were read now.
   if (now.rulesRead === false) figures.push({ label: "Rules signed", value: "Not read", reading: AGAIN, opens: REFS.rules });
-  else figures.push(now.rules.length ? { label: "Rules signed", value: signed, reading: small(`of ${now.rules.length}`, `${drafts} ${drafts === 1 ? "is a draft" : "are drafts"}`), opens: REFS.rules } : { label: "Rules signed", value: "None yet", reading: "No rules here yet.", opens: REFS.rules });
+  else figures.push(now.rules.length ? { label, value: signed, reading: small(`of ${now.rules.length}`, `${drafts} ${drafts === 1 ? "is a draft" : "are drafts"}`), opens: REFS.rules } : { label: "Rules signed", value: "None yet", reading: "No rules here yet.", opens: REFS.rules });
   const last = (now.races ?? []).find((r) => r.run);
   const brief: Glance =
     now.brief === null

@@ -21,8 +21,10 @@ export type MakeChange = (key: string, change: Change, yes: boolean, who: Actor,
 
 /** What each would do, said before it is done. */
 const named = (i: RulesetItem) => i.rule.id || "this draft";
+/** What a press leaves as it was. Signed lines are said only of a rule that has one, in use or not. */
+export const stays = (i: RulesetItem): string => `stays accepted${i.state === "signed" || i.closedLines?.length ? ", and its signed lines stay signed" : ""}.`;
 export const ASKS: Record<Change, (i: RulesetItem) => string> = {
-  off: (i) => `Turn off ${named(i)}? It stays accepted, and its signed lines stay signed. Nothing runs it until you turn it on.`,
+  off: (i) => `Turn off ${named(i)}? It ${stays(i)} Nothing runs it until you turn it on.`,
   on: (i) => `Turn on ${named(i)}? It runs again, as it did before.`,
   reopen: (i) =>
     `Reopen ${named(i)}'s file line? At 3 undos in its last 20 filings, it stops filing by itself, and your Brief tells you. This starts that count again, so it may file by itself again once the Brief is next deployed. This page cannot see whether it is shut now.`,

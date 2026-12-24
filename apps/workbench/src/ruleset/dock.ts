@@ -24,11 +24,13 @@ type Given = {
 };
 
 /** What an ask to accept is answered with, by code and with no model. Null when it is not one. */
-export function acceptSays(words: string, all: readonly Pick<RulesetItem, "needs">[], mine = true): string | null {
+export function acceptSays(words: string, /** Null while the rules have not been read, so no draft is counted. */ all: readonly Pick<RulesetItem, "needs">[] | null, mine = true): string | null {
   if (!ASKS_TO_ACCEPT.test(words)) return null;
+  const never = `Only ${mine ? "your" : "the owner's"} press of Convert accepts a rule, so I cannot.`;
+  if (!all) return never;
   const ready = all.filter((d) => !d.needs).length;
   const waits = all.length ? `Rules holds ${all.length} ${all.length === 1 ? "draft" : "drafts"}, ${ready} ready to convert.` : "Rules holds no drafts now.";
-  return `Only ${mine ? "your" : "the owner's"} press of Convert accepts a rule, so I cannot. ${waits}`;
+  return `${never} ${waits}`;
 }
 
 export const rulesThink = ({ eve, drafts, start, eveSays }: Given): Think => async (ask, signal) => {

@@ -97,7 +97,7 @@ type RuleThing = Findable & { ref: Ref; signer: string | null; when?: string };
  * Finds rules by name, question and signer. A rule's name and question are its label and line. Its signer is who signed its lines,
  * from the owner's yeses: a rule found by its signer says "Signed by" them as its line, so a person sees why it was found.
  */
-export function findRules(ask: Search, rules: readonly ReadRule[], yeses: readonly Yes[], match: Matcher): Found {
+export function findRules(ask: Search, rules: readonly ReadRule[], yeses: readonly Yes[], match: Matcher, heads = "Rules"): Found {
   const asked = ask.after ? ask.after.kind === "rule" : !ask.kinds || ask.kinds.includes("rule");
   if (!asked) return { kinds: [], hits: [] };
   const signedBy = new Map<string, Yes>();
@@ -129,5 +129,5 @@ export function findRules(ask: Search, rules: readonly ReadRule[], yeses: readon
     }
     return { ref: thing.ref, kind: "rule", ...(thing.line === undefined ? {} : { line: thing.line }), matched: m.matched, ...(thing.when ? { when: thing.when } : {}) };
   });
-  return { kinds: [{ kind: "rule", words: "Rules", count: found.length, ...(from > 0 ? { before: from } : {}), ...(next < found.length ? { cursor: String(next) } : {}) }], hits };
+  return { kinds: [{ kind: "rule", words: heads, count: found.length, ...(from > 0 ? { before: from } : {}), ...(next < found.length ? { cursor: String(next) } : {}) }], hits };
 }

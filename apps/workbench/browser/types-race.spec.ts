@@ -273,7 +273,7 @@ test("a Flag, in one sitting: accepted, raced on type's cases once Lines holds i
   }
   await looksAt(page, "11-flag-sign-both", found);
   await sign.locator('[data-sign-side="no"]').getByRole("checkbox").uncheck();
-  await expect(sign.locator('[data-left-out="no"]')).toHaveText("The no side is not signed, so when it would say no, it says a person decides.");
+  await expect(sign.locator('[data-left-out="no"]')).toHaveText("This signature leaves the no side out, so when it would say no, it says a person decides.");
   await looksAt(page, "12-flag-sign-one", found);
   await expect(button(sign, "Sign")).toBeDisabled();
   await sign.getByRole("textbox").fill("is-bug");
@@ -355,7 +355,7 @@ test("a Flag with too few cases on one side proposes no line there, says about h
   await button(found, "Sign these lines").click();
   await expect(found.locator('[data-sign-side="yes"]').getByRole("checkbox")).toBeDisabled();
   await expect(found.locator('[data-sign-side="no"]').getByRole("checkbox")).toBeChecked();
-  await expect(found.locator('[data-left-out="yes"]')).toHaveText("The yes side is not signed, so when it would say yes, it says a person decides.");
+  await expect(found.locator('[data-left-out="yes"]')).toHaveText("This signature leaves the yes side out, so when it would say yes, it says a person decides.");
 });
 
 test("a race waits three minutes at most, then opens by itself, though the update never comes", async ({ page }) => {
@@ -445,8 +445,20 @@ test("by pull request: the row says one is open, with its link, after a reload t
   await looksAt(page, "19-pull-open", row(page, "is-bug"));
 
   await button(row(page, "urgency"), "Convert").click();
-  await expect(row(page, "urgency")).toContainText(`is-bug's pull request is still open, and a second one would clash with it. Merge that one first, or close it: ${url} .`);
+  const clash = `is-bug's pull request is still open, and a second one would clash with it. Merge that one first, or close it: ${url}. Nothing changed.`;
+  await expect(row(page, "urgency")).toContainText(clash);
   await looksAt(page, "20-pull-held", row(page, "urgency"));
+  // Turn off is held too, and answers in the panel that asked. Read as the owner's proof reads it: whole, once Close is there, with its link.
+  const asks = row(page, "priority").locator("[data-change-panel]");
+  await button(row(page, "priority"), "Turn off").click();
+  await button(asks, "Turn it off").waitFor();
+  // A yes within half a second of its question is none.
+  await page.waitForTimeout(600);
+  await button(asks, "Turn it off").click();
+  await button(asks, "Close").waitFor();
+  expect(await asks.locator("p").textContent()).toBe(clash);
+  expect(await asks.getByRole("link").evaluateAll((all) => all.map((a) => a.getAttribute("href")))).toEqual([url]);
+  await button(asks, "Close").click();
   expect(gitHub.pulls.length).toBe(1);
 
   // Merged in another tab. This page reads it as it is looked at again, and only then is an update on its way.
@@ -483,20 +495,30 @@ test("by pull request: the row says one is open, with its link, after a reload t
 const car = async (lap: Locator) => Number(await lap.locator("[data-lap-car]").getAttribute("data-at"));
 const sector = (lap: Locator, n: number) => lap.locator(`[data-lap-sector="${n}"]`);
 const split = (lap: Locator, n: number) => sector(lap, n).locator("[data-lap-split]");
+/** How many times the car is looked at while a step has not answered. */
+const LOOKS = 12;
 /** While a step has not answered: the car moves, and is not past that step's gate, and the sector is drawn, and is not solid. */
 const runsShortOf = async (lap: Locator, n: number, of = 4) => {
   await expect(sector(lap, n)).toHaveAttribute("data-lap-sector-at", "runs");
   const before = await car(lap);
   const seen = new Set<number>();
-  for (let i = 0; i < 12; i++) {
+  let [from, to] = [0, 0];
+  for (let i = 0; i < LOOKS; i++) {
     await lap.page().waitForTimeout(120);
+    from ||= performance.now();
     const now = await car(lap);
+    to = performance.now();
     seen.add(now);
     expect(now).toBeGreaterThanOrEqual((n - 1) / of);
     expect(now).toBeLessThan(n / of);
   }
   expect([...seen].at(-1), `it moves in sector ${n}`).toBeGreaterThan(before);
-  expect(seen.size, "twice a second, and not at every frame").toBeLessThanOrEqual(5);
+  // A place for each whole half second between the first look and the last, and one at each end. On a full processor the looks take longer, so
+  // the time is measured and not taken as known. A page that draws at every frame shows a new place at each look, so with room for as many
+  // places as looks nothing is told, and that is a failure of its own.
+  const places = Math.floor((to - from) / 500) + 2;
+  expect(places, `the looks came too slowly to tell: ${LOOKS} in ${Math.round(to - from)} ms`).toBeLessThan(LOOKS);
+  expect(seen.size, `twice a second, and not at every frame, in ${Math.round(to - from)} ms`).toBeLessThanOrEqual(places);
   const [solid, dithered] = (await sector(lap, n).locator("[data-lap-cells]").getAttribute("data-lap-cells"))!.split(" ").map(Number);
   expect([solid, dithered! > 0 && dithered! < 16]).toEqual([0, true]);
   // Drawn as it is meant to be: the cells have their height, and the clock is at the map's top left and not on the board.
@@ -825,12 +847,13 @@ test("an address opens nothing until the rules are read, so a race that is signe
   await boxOf(page, "type").getByRole("textbox").fill("type");
   await button(boxOf(page, "type"), "Sign").click();
   await expect(row(page, "type")).toContainText("Signed");
-  // The rules' answer is held, so the page has only what it was built with, where this signature is not.
+  // The rules' answer is held, so the page knows no rule yet. What it was built with has not this signature, and is not shown.
   const letGo = holdOn("GET");
   await opened(page, "?sign=type");
   await expect(page.locator("[data-ruleset][data-reading]")).toBeVisible({ timeout: 15_000 });
-  await expect(row(page, "type")).toBeVisible();
+  await expect(page.locator("[data-rules-wait]")).toHaveText("Lines is reading your rules.");
   await page.waitForTimeout(1_500);
+  await expect(row(page, "type")).toHaveCount(0);
   await expect(page.locator("[data-race-panel]")).toHaveCount(0);
   letGo();
   await expect(row(page, "type").locator("[data-to-sign]")).toHaveText("The lines of this race are signed already.", { timeout: 15_000 });

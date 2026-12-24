@@ -3,6 +3,7 @@
 import type { LabelDoor, LabelLook, Race, RaceDoor, RaceLook, RacePlan, Refusal } from "../ruleset/race.ts";
 import { splitsOf } from "../ruleset/convert-lap.ts";
 import type { Elsewhere } from "../ruleset/elsewhere.ts";
+import { when } from "../when.ts";
 import { asLabels, askOf, type BarTag, type DeployAt, DID, type Host, type OpenPull, type Place, Refused, type Went } from "../ruleset/place.ts";
 
 /** server/hosted.ts and server/sign-in.ts hold the same two. hosted-place.test.ts holds them together. */
@@ -18,17 +19,41 @@ type Given = {
   running?: string | null;
   /** Races show on a rule's row. */
   races?: boolean;
-  /** The rules as the page was built, for a member, whose own GitHub may not open the repo they are in. */
-  built?: Record<string, string>;
+  /** The rules as the page was built, and when, for a member, whose own GitHub may not open the repo they are in. */
+  built?: { files: Record<string, string>; at: string };
   /** Hears each yes saved, by a commit or in a pull request, for the Work pane's runs: shell Part 3. */
   ran?: (yes: { rule: string; said: string; url: string | null; via: "commit" | "pr" }) => void;
   /** More for the bar to say, after who is signed in. */
   more?(): readonly BarTag[];
+  /** The most one read of the rules may take, in milliseconds: READ_MS, but in a test. */
+  most?: number;
   /** Waits, between two looks for the deploy. */
   wait?(ms: number): Promise<void>;
 };
 
 const NO_ANSWER = "This Lines did not answer. Check that you are online, and try again.";
+const NOT_SAID = "This Lines could not say who is signed in.";
+/** No answer came in the time there is for one. It says nothing of what the answer would have been. */
+class Late extends Error {}
+/**
+ * The most one read of the rules may take, and the most the page waits to hear who is signed in. A server may take the call and never answer, and every place that waits on the rules would wait
+ * with it, and so would the next read. A read is about ten calls to GitHub one after another for thirty files, and one more for each six files
+ * past that.
+ */
+const READ_MS = 15_000;
+/** What is asked, or a failure once `ms` have passed. The clock is kept here, so an answer that began and never ended is late too. */
+async function within<T>(ms: number, of: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const stop = new AbortController();
+  let clock: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, no) => {
+    clock = setTimeout(() => (no(new Late(`This Lines did not answer within ${ms / 1000} seconds.`)), stop.abort()), ms);
+  });
+  try {
+    return await Promise.race([of(stop.signal), late]);
+  } finally {
+    clearTimeout(clock);
+  }
+}
 /** How often the deploy is looked for: every 3 seconds for two minutes, since most come in half of one, then every 15, for ten in all. */
 const SOON = { every: 3_000, until: 2 * 60_000 };
 const LATER = { every: 15_000, until: 10 * 60_000 };
@@ -53,15 +78,20 @@ const isToSet = (v: unknown): v is ToSet => !!v && typeof v === "object" && type
 
 /**
  * Who is signed in, what they may do, and whether anyone could be. No answer reads as no sign-in here. `handle` is how they are
- * written where Lines keeps who did something; `name` is what to show: with no GitHub, the handle is their Lines account's.
+ * written where Lines keeps who did something; `name` is what to show: with no GitHub, the handle is their Lines account's. `unsaid` is why
+ * nothing is known of them, where the server gave no answer in time, or none that says: they may well be signed in. Whether sign-in is set
+ * up is the server's own word alone, and a new Lines with nothing set says so with a good answer: who, server/sign-in.ts.
  */
-export async function whoIsIn(get: typeof fetch): Promise<{ setUp: boolean; ways: Ways; handle: string | null; name?: string; github?: string | null; role?: Role; by?: CameBy; running?: string; cameAs?: string; toSet?: ToSet }> {
+export async function whoIsIn(get: typeof fetch, most = READ_MS): Promise<{ unsaid?: string; setUp: boolean; ways: Ways; handle: string | null; name?: string; github?: string | null; role?: Role; by?: CameBy; running?: string; cameAs?: string; toSet?: ToSet }> {
   try {
-    const res = await get(AT.who, { headers: { accept: "application/json" } });
-    const b = (await res.json()) as { setUp?: unknown; ways?: unknown; handle?: unknown; name?: unknown; github?: unknown; role?: unknown; by?: unknown; running?: unknown; cameAs?: unknown; toSet?: unknown };
-    return res.ok ? { setUp: b.setUp === true, ways: waysIn(b.ways, b.setUp === true), handle: typeof b.handle === "string" ? b.handle : null, ...(typeof b.name === "string" ? { name: b.name } : {}), ...(cameBy(b.by) ? { by: cameBy(b.by)! } : {}), ...(typeof b.github === "string" || b.github === null ? { github: b.github } : {}), ...(ROLES.includes(b.role) ? { role: b.role as Role } : {}), ...(typeof b.running === "string" ? { running: b.running } : {}), ...(typeof b.cameAs === "string" ? { cameAs: b.cameAs } : {}), ...(isToSet(b.toSet) ? { toSet: b.toSet } : {}) } : { setUp: false, ways: NO_WAYS, handle: null };
-  } catch {
-    return { setUp: false, ways: NO_WAYS, handle: null };
+    const [res, b] = await within(most, async (signal) => {
+      const res = await get(AT.who, { headers: { accept: "application/json" }, signal });
+      return [res, await res.json()] as const;
+    }) as [Response, { setUp?: unknown; ways?: unknown; handle?: unknown; name?: unknown; github?: unknown; role?: unknown; by?: unknown; running?: unknown; cameAs?: unknown; toSet?: unknown }];
+    if (!res.ok || typeof b.setUp !== "boolean") throw new Error();
+    return { setUp: b.setUp, ways: waysIn(b.ways, b.setUp), handle: typeof b.handle === "string" ? b.handle : null, ...(typeof b.name === "string" ? { name: b.name } : {}), ...(cameBy(b.by) ? { by: cameBy(b.by)! } : {}), ...(typeof b.github === "string" || b.github === null ? { github: b.github } : {}), ...(ROLES.includes(b.role) ? { role: b.role as Role } : {}), ...(typeof b.running === "string" ? { running: b.running } : {}), ...(typeof b.cameAs === "string" ? { cameAs: b.cameAs } : {}), ...(isToSet(b.toSet) ? { toSet: b.toSet } : {}) };
+  } catch (e) {
+    return { unsaid: e instanceof Late ? e.message : NOT_SAID, setUp: false, ways: NO_WAYS, handle: null };
   }
 }
 
@@ -79,7 +109,7 @@ const BY = { github: "GitHub", google: "Google", email: "a code by email" } as c
  */
 export const madeBy = (by: CameBy | undefined): string => (by ? `Account made with ${BY[by.way]}${by.as ? `: ${by.as}` : ""}` : "Signed in");
 
-export function hostedPlace({ fetch: get, go, running = null, races = false, built, more, ran, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }: Given): Host {
+export function hostedPlace({ fetch: get, go, running = null, races = false, built, more, ran, most = READ_MS, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }: Given): Host {
   let now: Got | null = null;
   let ended = false;
   let deploy: "waits" | "live" | "slow" | null = null;
@@ -89,11 +119,11 @@ export function hostedPlace({ fetch: get, go, running = null, races = false, bui
   const commits: { at: string; before: string | null }[] = [];
   let heard = () => {};
 
-  const ask = async <T>(body?: unknown, path = AT.rules, heads?: (h: Headers) => void): Promise<T> => {
+  const ask = async <T>(body?: unknown, path = AT.rules, heads?: (h: Headers) => void, signal?: AbortSignal): Promise<T> => {
     let res: Response;
     let b: Record<string, unknown>;
     try {
-      res = await get(path, body === undefined ? { headers: { accept: "application/json" } } : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      res = await get(path, body === undefined ? { headers: { accept: "application/json" }, ...(signal ? { signal } : {}) } : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
       b = (await res.json()) as Record<string, unknown>;
     } catch {
       throw new Error(NO_ANSWER);
@@ -108,7 +138,7 @@ export function hostedPlace({ fetch: get, go, running = null, races = false, bui
     return b as T;
   };
   const read = async (): Promise<Got> => {
-    now = await ask<Got>();
+    now = await within(most, (signal) => ask<Got>(undefined, AT.rules, undefined, signal));
     // What is on the branch is what is running, so there is nothing left to deploy.
     if (deploy === null && running && now.at === running) deploy = "live";
     return now;
@@ -152,7 +182,7 @@ export function hostedPlace({ fetch: get, go, running = null, races = false, bui
     went?.({ at, url: url ?? null, via, splits });
     const link = url ? `: ${url}` : "";
     if (via === "pr") {
-      const said = `Your press for ${id} is in a pull request${link} . It counts once that is merged, and not squashed.`;
+      const said = `Your press for ${id} is in a pull request${link}. It counts once that is merged, and not squashed.`;
       ran?.({ rule: id, said, url: url ?? null, via });
       return said;
     }
@@ -165,7 +195,7 @@ export function hostedPlace({ fetch: get, go, running = null, races = false, bui
 
   const place: Place = {
     read: async () => {
-      if (built) return { files: built, answers: null };
+      if (built) return { files: built.files, answers: null };
       const got = await read();
       return { files: got.files, answers: null, behind: got.behind, ...(got.elsewhere ? { elsewhere: got.elsewhere } : {}), ...(got.pulls ? { pulls: got.pulls } : {}) };
     },
@@ -213,7 +243,8 @@ export function hostedPlace({ fetch: get, go, running = null, races = false, bui
       if (now) bar.push({ about: "A change is saved in", words: now.repo }, { about: "On the branch", words: now.branch });
       if (now?.via === "pr") bar.push({ about: "A change waits for you to merge it", words: "by pull request" });
       else if (deploy) bar.push(DEPLOY[deploy]);
-      return { says: trouble ?? "", press: null, bar };
+      // A member is told how old the rules they read may be.
+      return { says: trouble ?? (built ? `These are the rules as this page was built, ${when(built.at)}.` : ""), press: null, bar };
     },
     async pressed() {
       if (ended) go(AT.in);

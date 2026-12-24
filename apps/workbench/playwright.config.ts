@@ -5,6 +5,8 @@
 import { freemem } from "node:os";
 import { defineConfig, devices } from "@playwright/test";
 
+import { CHROME } from "./test/chrome.ts";
+
 const port = Number(process.env["LINES_KIT_PORT"] ?? 4331);
 
 export default defineConfig({
@@ -20,7 +22,7 @@ export default defineConfig({
   reporter: [["list"], ["json", { outputFile: "test-results/kit.json" }]],
   // A failed check keeps its trace, so a hang names its step: kept only on failure, and timed at no cost on hosted.spec.ts.
   use: { baseURL: `http://localhost:${port}`, trace: "retain-on-failure" },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"], channel: "chrome" } }],
+  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"], channel: CHROME.channel, launchOptions: { args: CHROME.args } } }],
   webServer: {
     // Its own port, so a person's own dev server may run beside it: Vite refuses a second dev server without --bypass-lock.
     command: `pnpm exec vite --port ${port} --strictPort --bypass-lock`,

@@ -149,6 +149,11 @@ test("a rule's float shows its question, its options, and its fields in words", 
   assert.equal(about["The way out"], "large");
   assert.equal(about["Accepted by"], "No one yet");
   assert.equal(v.evidence[0]?.source, "rules/made-up-size/rule.json, as the page was built");
+  // As old as the page, it says so first among its facts; read from where it is kept, it has no such row.
+  const facts = (how?: string) => ruleViews(readRules({ "rules/made-up-size/rule.json": madeUp({}) }), new Date(2026, 11, 23, 17, 23).toISOString(), undefined, how)({ app: "lines", type: "rule", id: "made-up-size" })!.sections.find((s) => s.label === "About the rule")!.rows;
+  assert.deepEqual([facts()[0]!.label, facts()[0]!.value.replace(/\s/g, " ")], ["Last read", "When this page was built, Dec 23 at 5:23 PM"]);
+  assert.equal(facts("on GitHub")[0]!.label, "Type");
+  assert.ok(!JSON.stringify(facts("on GitHub")).includes("Last read"));
   const o = view({ app: "lines", type: "rule-option", id: "made-up-size/large" });
   assert.deepEqual(
     o?.badges.map((b) => b.label),

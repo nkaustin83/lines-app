@@ -119,7 +119,8 @@ export function RailFoot({ here, pages, mode, onMode }: { here: Here; pages: Set
                 {here.under}
               </span>
             </span>
-            <button type="button" aria-label="Settings" title="Settings" onClick={() => (shut(), showSettings())} className="wx-btn grid size-8 shrink-0 place-items-center rounded-sm hover:bg-bg-2">
+            {/* It reaches into the menu's own edge, so its drawing stands over the ones below, and its focus ring is inside it. */}
+            <button type="button" aria-label="Settings" title="Settings" onClick={() => (shut(), showSettings())} className="wx-btn -mr-2 grid size-[var(--wx-press-area)] shrink-0 items-center justify-items-end rounded-sm pr-2 hover:bg-bg-2 focus-visible:outline-offset-[calc(-1*var(--wx-focus-width))]!">
               <Drawn what="gear" />
             </button>
           </div>

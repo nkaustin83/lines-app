@@ -61,3 +61,40 @@ test("a rule's float has its labels, says both marks, and reads the rules as the
   rules = read("After.");
   assert.equal((await seam.resolve(at)).title, "After.");
 });
+
+test("before the rules have been read, nothing is said of one: a float is told they could not be read, and the page on the stage waits until they are", async () => {
+  const options = [{ id: "small", sentence: "Small." }, { id: "large", sentence: "Large." }];
+  const file = JSON.stringify({ ...rule, options, wayOut: null, floor: "ask", undo: true, outsideEffect: false, askOnly: [], draftedBy: "A test", madeUp: true });
+  const accepted = { kind: "accept", rule: "made-up-size", by: OWNER, at: AT, words: "made-up" } as never;
+  const at = { app: "lines", type: "rule", id: "made-up-size" };
+  const about = { ...at, type: "rule-option", id: "made-up-size/small" };
+  let rules: ReturnType<typeof readRules> = [];
+  let yeses: never[] = [];
+  let done = false;
+  let read = () => {};
+  const ever = new Promise<void>((r) => (read = r));
+  const seam = linesSeam({
+    owner: OWNER,
+    now: () => AT,
+    rules: () => (done ? { rules, yeses, readAt: AT, how: "on GitHub" } : null),
+    find: (things) => things.map((thing) => ({ thing, match: { matched: [] } as never })),
+    first: { tried: async () => done, read: () => ever, onStage: (p) => p.type === "rule" },
+  });
+  const float = await seam.resolve(about);
+  assert.deepEqual([float.title, float.badges, float.sections.map((x) => x.rows.map((r) => r.value)), float.evidence.map((e) => e.source)], ["small", [], [["Lines could not read your rules just now. Reload the page to look again."]], ["no file, since none could be read"]]);
+  assert.equal((await seam.resolve(RULES_LIST)).title, "Rules");
+  await assert.rejects(seam.search({ words: "size", who: { kind: "person", id: OWNER, name: "Owner" }, per: 5 }), /could not read the rules/);
+  // What is not of the rules does not wait.
+  await assert.rejects(seam.resolve({ app: "lines", type: "race", id: "nope" }), /Lines has no race nope yet/);
+  const said: string[] = [];
+  const page = seam.resolve(at).then((v) => said.push(v.title));
+  const its = seam.history(at).then((h) => said.push(...h.map((x) => String(x.did))));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(said, [], "neither the rule nor its history is answered yet");
+  [rules, yeses, done] = [readRules({ "rules/made-up-size/rule.json": file }), [accepted], true];
+  read();
+  await Promise.all([page, its]);
+  assert.deepEqual(said.sort(), ["Accepted made-up-size.", "Made up."]);
+  assert.equal((await seam.resolve(about)).title, "small");
+  assert.equal((await seam.search({ words: "size", who: { kind: "person", id: OWNER, name: "Owner" }, per: 5 })).hits.length, 1);
+});

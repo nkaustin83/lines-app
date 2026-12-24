@@ -14,6 +14,7 @@ import { Beside, FoundModel } from "./race-report.tsx";
 import { bestToSign, capToBegin, dollars, lastOf, linesOfModel, money, type Race, type RaceDoor, type RaceLook, type RacePlan, type RaceWant, measuredFirst, neverSure, readAsWords, saysYes } from "./race.ts";
 import { reveal } from "./reveal.ts";
 import type { SignedLine } from "./ruleset.ts";
+import { Sentences, Whole } from "./sentences.tsx";
 import { NO_LINES, NO_RACE, ONLY_OWNER, SIGNED_ALREADY } from "./sign-at.ts";
 import { TYPE_WORDS, typeOf } from "./types.ts";
 
@@ -114,11 +115,11 @@ export function RacePanel({ rule: whole, asked = false, updating = null, signed,
 
   return (
     <div ref={reveal} data-race-panel="" className="grid max-w-[46rem] gap-3 rounded-sm border border-border-2 bg-bg-2 p-3">
-      <h4 className="m-0 text-sm font-label">
+      <h4 className="m-0 text-sm font-label text-balance">
         Race models on {rule}, a {TYPE_WORDS[typeOf(whole)]}
       </h4>
-      {toSayOfSigning ? <p data-to-sign="" role="status" className="m-0 text-sm">{toSayOfSigning}</p> : null}
-      {told ? <Notice kind="warning">{inWords(told)}</Notice> : null}
+      {toSayOfSigning ? <p data-to-sign="" role="status" className="m-0 text-sm"><Sentences words={toSayOfSigning} /></p> : null}
+      {told ? <Notice kind="warning"><Sentences words={inWords(told)} /></Notice> : null}
       {step.at === "pick" && look ? <PickRace rule={whole} look={look} onCost={seeCost} onDone={onDone} /> : null}
       {step.at === "cost" ? <Cost plan={step.plan} updating={updating} onGo={(cap, typed) => void go(step.want, step.plan, cap, typed)} onBack={() => setStep({ at: "pick" })} /> : null}
       {/* One track from the lights to the finish, so its cars drive the last stretch from where they are. The report under it waits on nothing. */}
@@ -126,7 +127,7 @@ export function RacePanel({ rule: whole, asked = false, updating = null, signed,
       {step.at === "found" ? <Found never={neverSure(step.race.run?.askOnly, whole.wayOut, asked)} asked={asked} race={step.race} door={race} signed={signed} toSign={toSign} owner={look?.owner === true} may={look?.may !== false} onAgain={() => setStep({ at: "pick" })} onDone={onDone} onSaid={onSaid} /> : null}
       {step.at === "wait" || step.at === "none" ? (
         <div className="flex flex-wrap items-center gap-2">
-          {step.at === "none" ? <p className="m-0 flex-1 text-sm text-text-2">No race of {rule} yet. An admin starts one.</p> : told ? null : <p className="m-0 flex-1 text-sm text-text-2">Reading the models there are.</p>}
+          {step.at === "none" ? <p className="m-0 flex-1 text-sm text-text-2"><Sentences words={`No race of ${rule} yet. An admin starts one.`} /></p> : told ? null : <p className="m-0 flex-1 text-sm text-text-2"><Sentences words="Reading the models there are." /></p>}
           <Button tone="quiet" onClick={onDone}>
             Close
           </Button>
@@ -156,32 +157,34 @@ function PickRace({ rule: whole, look, onCost, onDone }: { rule: Rule; look: Rac
   };
   return (
     <>
-      <p className="m-0 text-sm text-text-2">Each model answers cases a person already labeled. {type === "flag" ? "You see how often each is right when it says yes, and when it says no, and where the lines for each would sit." : type === "rate" ? "You see how often each picks the exact level, how far off it is when it does not, and where its two lines would sit." : "You see how often each is right, and where its two lines would sit."}</p>
+      <p className="m-0 text-sm text-text-2"><Sentences words={`Each model answers cases a person already labeled. ${type === "flag" ? "You see how often each is right when it says yes, and when it says no, and where the lines for each would sit." : type === "rate" ? "You see how often each picks the exact level, how far off it is when it does not, and where its two lines would sit." : "You see how often each is right, and where its two lines would sit."}`} /></p>
       {froms.length ? (
         <div className="flex flex-wrap items-end gap-3">
           <Pick label="Cases" value={from} choices={froms} onPick={setFrom} />
           {of ? null : <Pick label="At most" value={String(most)} choices={MOSTS.map((n) => ({ value: String(n), words: `${n} cases` }))} onPick={(v) => setMost(Number(v))} />}
         </div>
       ) : (
-        <Notice kind="warning">There are no cases to race on. The owner of this Lines sets LINES_CASES_REPO on Vercel, to race on that repo's closed issues.</Notice>
+        <Notice kind="warning"><Sentences words="There are no cases to race on. The owner of this Lines sets LINES_CASES_REPO on Vercel, to race on that repo's closed issues." /></Notice>
       )}
       <fieldset className="m-0 grid gap-1 border-0 p-0">
         <legend className="p-0 pb-1 text-xs text-text-2">Models</legend>
-        {look.models.length ? null : <p className="m-0 text-sm text-text-2">The gateway's list of models could not be read. Try again in a minute.</p>}
+        {look.models.length ? null : <p className="m-0 text-sm text-text-2"><Sentences words="The gateway's list of models could not be read. Try again in a minute." /></p>}
         {measuredFirst(look.models, of?.models).map((m) => {
           const keeps = m.zeroDataRetention === "none";
           const measured = of?.models?.includes(m.id) ? of.rule : null;
           return (
-            <label key={m.id} className={cx("flex min-w-0 items-baseline gap-2 text-sm", keeps && "text-text-2", measured && "flex-wrap")}>
+            <label key={m.id} className={cx("grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-2 text-sm", keeps && "text-text-2")}>
               <input type="checkbox" className="accent-text" checked={models.includes(m.id)} disabled={keeps} onChange={(e) => setModels(e.target.checked ? [...models, m.id] : models.filter((x) => x !== m.id))} />
-              <span className="min-w-0 wrap-anywhere">{m.id}</span>
-              <span className="text-xs text-text-2">{keeps ? "keeps what it is sent, so it needs an exception you sign" : "keeps nothing"}</span>
-              {measured ? <span data-measured-on={measured} className="basis-full pl-6 text-xs">{measured} was measured on this one, so the two can be set side by side</span> : null}
+              <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                <span className="min-w-0 wrap-anywhere">{m.id}</span>
+                <span className="text-xs text-balance text-text-2">{keeps ? "keeps what it is sent, so it needs an exception you sign" : "keeps nothing"}</span>
+                {measured ? <span data-measured-on={measured} className="basis-full text-xs text-balance">{measured} was measured on this one, so the two can be set side by side</span> : null}
+              </span>
             </label>
           );
         })}
       </fieldset>
-      {look.can ? null : <p className="m-0 text-sm text-attn">This Lines may not call a model here, so you can see the cost and not race.</p>}
+      {look.can ? null : <p className="m-0 text-sm text-attn"><Sentences words="This Lines may not call a model here, so you can see the cost and not race." /></p>}
       <div className="flex flex-wrap gap-2">
         <Button tone="primary" disabled={busy !== null || !models.length || !froms.length} onClick={() => void cost()}>
           See the cost
@@ -226,28 +229,33 @@ function Cost({ plan, updating, onGo, onBack }: { plan: RacePlan; updating: Upda
   return (
     <>
       <p data-race-cost="" className="m-0 text-sm">
-        {plan.cases} cases, {plan.models.length === 1 ? "one model" : `${plan.models.length} models`}: {plan.calls} calls, for about <strong>{money(plan.estimateUsd)}</strong>. Nothing has been called yet.
+        <Whole>
+          {plan.cases} cases, {plan.models.length === 1 ? "one model" : `${plan.models.length} models`}: {plan.calls} calls, for about <strong>{money(plan.estimateUsd)}</strong>.
+        </Whole>{" "}
+        <Whole>Nothing has been called yet.</Whole>
       </p>
-      {plan.read ? <p data-race-read="" className="m-0 max-w-[60ch] text-sm">{plan.read}</p> : null}
-      <p className="m-0 text-sm text-text-2">{(plan.options ?? Object.keys(plan.byOption)).map((o) => `${o} ${plan.byOption[o] ?? 0}`).join(", ")}{plan.form === "rate" ? ", lowest first" : ""}</p>
-      {plan.leftOut ? <p data-left-out-cases="" className="m-0 text-sm">{plan.leftOut} {plan.leftOut === 1 ? "case of that race is" : "cases of that race are"} left out: the issue is gone, moved, or could not be read.</p> : null}
+      {plan.read ? <p data-race-read="" className="m-0 max-w-[60ch] text-sm"><Sentences words={plan.read} /></p> : null}
+      <p className="m-0 text-sm text-text-2"><Whole>{(plan.options ?? Object.keys(plan.byOption)).map((o) => `${o}\u00a0${plan.byOption[o] ?? 0}`).join(", ")}{plan.form === "rate" ? ", lowest\u00a0first" : ""}</Whole></p>
+      {plan.leftOut ? <p data-left-out-cases="" className="m-0 text-sm"><Sentences words={`${plan.leftOut} ${plan.leftOut === 1 ? "case of that race is" : "cases of that race are"} left out: the issue is gone, moved, or could not be read.`} /></p> : null}
       <Left left={plan.dropped} />
-      {few ? <p className="m-0 text-sm text-attn">{few}</p> : null}
+      {few ? <p className="m-0 text-sm text-attn"><Sentences words={few} /></p> : null}
       <label className="grid max-w-[14rem] gap-1 text-xs text-text-2">
         Spend no more than, in dollars
         <input className={FIELD} inputMode="decimal" value={cap} onChange={(e) => setCap(e.target.value)} />
       </label>
-      {usd === null ? <p className="m-0 text-sm text-attn">Write an amount, like 0.05.</p> : usd < plan.estimateUsd ? <p className="m-0 text-sm text-attn">That is less than it would cost.</p> : null}
+      {usd === null ? <p className="m-0 text-sm text-attn"><Sentences words="Write an amount, like 0.05." /></p> : usd < plan.estimateUsd ? <p className="m-0 text-sm text-attn"><Sentences words="That is less than it would cost." /></p> : null}
       {over ? (
         <label htmlFor={id} className="grid max-w-[22rem] gap-1 text-sm">
-          That may spend more than this Lines' own cap of {money(plan.capUsd)}. Type yes to let it.
+          <span>
+            <Sentences words={`That may spend more than this Lines' own cap of ${money(plan.capUsd)}. Type yes to let it.`} />
+          </span>
           <input id={id} className={cx(FIELD, "max-w-[8rem]")} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
         </label>
       ) : null}
-      {over && typed.trim() && !saysYes(typed) ? <p data-not-yes="" role="status" className="m-0 text-sm text-attn">That box does not say yes, so Race stays shut.</p> : null}
+      {over && typed.trim() && !saysYes(typed) ? <p data-not-yes="" role="status" className="m-0 text-sm text-attn"><Sentences words="That box does not say yes, so Race stays shut." /></p> : null}
       {waits && updating ? (
         <p data-race-waits="" role="status" className="m-0 text-sm">
-          Lines is updating with a change to {updating.rule}. A race begun now could be cut off, so Race opens when the update is in. It waits three minutes at most.
+          <Sentences words={`Lines is updating with a change to ${updating.rule}. A race begun now could be cut off, so Race opens when the update is in. It waits three minutes at most.`} />
         </p>
       ) : null}
       <div className="flex flex-wrap gap-2">
@@ -273,7 +281,7 @@ function Found({ never, asked, race, door, signed, toSign, owner, may, onAgain, 
   return (
     <>
       <p className="m-0 text-sm text-text-2">
-        Raced {new Date(race.startedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}, for {money(run.spentUsd)}.{run.stopped ? ` ${run.stopped}` : ""}
+        <Sentences words={`Raced ${new Date(race.startedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}, for ${money(run.spentUsd)}.${run.stopped ? ` ${run.stopped}` : ""}`} />
       </p>
       <ul ref={box} className="m-0 grid list-none gap-2 p-0">
         {run.models.map((m) => (

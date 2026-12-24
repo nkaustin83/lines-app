@@ -40,6 +40,6 @@ export async function openPulls({ owner, repo, branch }: Place, token: string, s
 export function clashOf(open: readonly OpenPull[] | null, rule: string): Response | null {
   const first = open?.at(-1);
   if (!first) return null;
-  const why = first.rule === rule ? `A pull request for ${rule} is open already. Merge it, or close it, before you press again: ${first.url} .` : `${first.rule ? `${first.rule}'s pull request` : "A pull request from Lines"} is still open, and a second one would clash with it. Merge that one first, or close it: ${first.url} .`;
+  const why = first.rule === rule ? `A pull request for ${rule} is open already. Merge it, or close it, before you press again: ${first.url}.` : `${first.rule ? `${first.rule}'s pull request` : "A pull request from Lines"} is still open, and a second one would clash with it. Merge that one first, or close it: ${first.url}.`;
   return no(409, `${why} Nothing changed.`, { open: first });
 }

@@ -53,7 +53,9 @@ export function turnsToSend(before: readonly Turn[], words: string): Turn[] {
 
 // Nate's words, Dec 11: "I have a budget set by month, as I've stated many times. Do not worry about daily limits or user limits."
 // So there is no day's cap to show, only what was spent.
-const cost = ({ costUsd, todayUsd }: Got): string => `This ask cost ${money(costUsd)}. ${todayUsd === null ? "Today's total could not be read." : `Today: ${money(todayUsd)}.`}`;
+/** A sum whose last word stays with the one before it: the chat is running text, and a line that ended there left "cents." alone. */
+const sum = (usd: number): string => money(usd).replace(/ (?=\S+$)/, "\u00a0");
+const cost = ({ costUsd, todayUsd }: Got): string => `This ask cost ${sum(costUsd)}. ${todayUsd === null ? "Today's total could not be read." : `Today:\u00a0${sum(todayUsd)}.`}`;
 
 type Given = {
   fetch: typeof fetch;
@@ -88,7 +90,8 @@ export function chatThink({ fetch: get, door, mine, shown, ran }: Given): Think 
   const current = () => drafts().find((d) => d.key === door.left.read().writing) ?? drafts().find((d) => d.key === last);
 
   return async (ask, signal) => {
-    const code = acceptSays(ask.words, door.now().items.filter((i) => i.state === "draft" && !isBlank(i)), mine);
+    const { items, waits } = door.now();
+    const code = acceptSays(ask.words, waits ? null : items.filter((i) => i.state === "draft" && !isBlank(i)), mine);
     if (code) return { says: code };
     const open = current();
     let res: Response;

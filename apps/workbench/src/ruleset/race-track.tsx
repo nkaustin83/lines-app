@@ -10,6 +10,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { money } from "./race.ts";
+import { Sentences, Whole } from "./sentences.tsx";
 import { advance, CATCH_UP_MS, countOf, driven, FINISH_MS, type Motion, onFinish, onRead, placeOf, placesBy, rightOf } from "./race-motion.ts";
 
 /**
@@ -52,9 +53,9 @@ export function CostWait({ from, since }: { from: string; since: number }) {
         <div className="lines-sweep absolute inset-y-0 left-0 w-1/5" style={{ background: "var(--wx-text)" }} />
       </div>
       <p role="status" className="m-0 text-sm">
-        Reading {from}, to count the cases. <span data-elapsed="" style={NUM}>{elapsed}</span>
+        <Sentences words={`Reading ${from}, to count the cases.`} /> <span data-elapsed="" style={NUM}>{elapsed}</span>
       </p>
-      <p className="m-0 text-sm text-text-2">Nothing has been called. This takes about a minute.</p>
+      <p className="m-0 text-sm text-text-2"><Sentences words="Nothing has been called. This takes about a minute." /></p>
     </div>
   );
 }
@@ -184,6 +185,13 @@ function useShown(progress: RaceProgress | null, planned: RaceProgress, still: b
 /** P1, P2, by right so far, then by calls back. A model out of the race comes last. */
 const order = (models: RaceProgress["models"]) => [...models].sort((a, b) => Number(a.dropped) - Number(b.dropped) || b.right - a.right || b.back - a.back);
 
+/**
+ * On a narrow page a model has a line of its own, and its figures stand whole under it, each below its own head. Beside a name they had so
+ * little room that "70 of 120" broke. A race's cost in cents never parts from its number.
+ */
+const NARROW = "@max-wide:grid @max-wide:grid-cols-[2.25rem_3.5rem_4.25rem_minmax(0,1fr)]";
+const spent = (usd: number) => money(usd).replace(/^(\S+) (cents?)$/, "$1\u00a0$2");
+
 /** 2A: the race, from the lights to the finish. `progress` is null until the server has counted the first calls back. */
 export function RaceTrack({ progress, planned, lights, finished, stopped }: { progress: RaceProgress | null; planned: RaceProgress; lights: boolean; finished: boolean; stopped?: string | null }) {
   const [out, setOut] = useState(() => !lights || stillWanted());
@@ -231,32 +239,32 @@ export function RaceTrack({ progress, planned, lights, finished, stopped }: { pr
           );
         })}
       </div>
-      <table data-tower="" className="w-full border-collapse text-sm" style={NUM}>
-        <thead>
-          <tr className="text-left text-xs text-text-2">
-            <th className="py-1 pr-2 font-normal">Pos</th>
-            <th className="py-1 pr-2 font-normal" style={{ fontFamily: "var(--wx-font-ui)" }}>Model</th>
-            <th className="py-1 pr-2 text-right font-normal">Calls back</th>
-            <th className="py-1 pr-2 text-right font-normal">Right</th>
-            <th className="py-1 text-right font-normal">Spent</th>
+      <table data-tower="" className="w-full border-collapse text-sm @max-wide:block" style={NUM}>
+        <thead className="@max-wide:block">
+          <tr className={`text-left text-xs text-text-2 ${NARROW}`}>
+            <th className="py-1 pr-2 font-normal @max-wide:pb-0">Pos</th>
+            <th className="py-1 pr-2 font-normal @max-wide:col-span-3 @max-wide:pb-0" style={{ fontFamily: "var(--wx-font-ui)" }}>Model</th>
+            <th className="py-1 pr-2 text-right font-normal whitespace-nowrap @max-wide:col-span-2 @max-wide:pt-0 @max-wide:text-left">Calls back</th>
+            <th className="py-1 pr-2 text-right font-normal @max-wide:pt-0 @max-wide:text-left">Right</th>
+            <th className="py-1 text-right font-normal @max-wide:pt-0 @max-wide:text-left">Spent</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody className="@max-wide:block">
           {ranked.map((m, i) => (
-            <tr key={m.id} data-tower-row={m.id} className="border-t" style={{ borderColor: "var(--wx-border)" }}>
-              <td className="py-1 pr-2">{m.dropped ? "Out" : `P${i + 1}`}</td>
-              <td className="py-1 pr-2 wrap-anywhere" style={{ fontFamily: "var(--wx-font-ui)" }}>{m.id}</td>
-              <td className="py-1 pr-2 text-right">{`${countOf(seen(m))} of ${m.calls}`}</td>
+            <tr key={m.id} data-tower-row={m.id} className={`border-t ${NARROW}`} style={{ borderColor: "var(--wx-border)" }}>
+              <td className="py-1 pr-2 @max-wide:pb-0">{m.dropped ? "Out" : `P${i + 1}`}</td>
+              <td className="py-1 pr-2 wrap-anywhere @max-wide:col-span-3 @max-wide:pb-0" style={{ fontFamily: "var(--wx-font-ui)" }}>{m.id}</td>
+              <td className="py-1 pr-2 text-right whitespace-nowrap @max-wide:col-span-2 @max-wide:pt-0 @max-wide:text-left">{`${countOf(seen(m))} of ${m.calls}`}</td>
               {/* Right waits for the count beside it: never a percent beside "0 of 75". */}
-              <td className="py-1 pr-2 text-right">{countOf(seen(m)) > 0 && m.back - m.failed > 0 ? `${right(m)}%` : "none yet"}</td>
-              <td className="py-1 text-right">{money(m.spentUsd)}</td>
+              <td className="py-1 pr-2 text-right whitespace-nowrap @max-wide:pt-0 @max-wide:text-left">{countOf(seen(m)) > 0 && m.back - m.failed > 0 ? `${right(m)}%` : "none yet"}</td>
+              <td className="py-1 text-right text-balance @max-wide:pt-0 @max-wide:text-left">{spent(m.spentUsd)}</td>
             </tr>
           ))}
         </tbody>
       </table>
       <Left left={now.left} />
       <p role="status" data-race-status="" className="m-0 text-sm">
-        {over ? `Finished: ${now.back} of ${now.calls} calls came back.${stopped ? ` ${stopped}` : ""}` : `Racing: ${now.models.reduce((n, m) => n + countOf(seen(m)), 0)} of ${now.calls} calls back. You can leave this page; the race goes on.`}
+        <Sentences words={over ? `Finished: ${now.back} of ${now.calls} calls came back.${stopped ? ` ${stopped}` : ""}` : `Racing: ${now.models.reduce((n, m) => n + countOf(seen(m)), 0)} of ${now.calls} calls back. You can leave this page; the race goes on.`} />
       </p>
     </div>
   );
@@ -269,7 +277,10 @@ export function Left({ left }: { left: readonly { id: string; why: string }[] | 
     <ul data-race-left="" className="m-0 grid list-none gap-1 p-0 text-sm">
       {left.map((d) => (
         <li key={d.id} data-race-left-model={d.id} className="wrap-anywhere">
-          <span className="font-label">Not in this race: {d.id}.</span> {d.why}
+          <Whole>
+            <span className="font-label">Not in this race: {d.id}.</span>
+          </Whole>{" "}
+          <Sentences words={d.why} />
         </li>
       ))}
     </ul>

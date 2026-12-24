@@ -82,7 +82,7 @@ test("a race brought here from a laptop proposes nothing, so nothing waits on it
 test("each figure is read from what Lines keeps, opens what it counts, and says so in words when there is nothing", () => {
   const figures = glanceOf(NOW);
   for (const f of figures) Glance.parse(f);
-  assert.deepEqual(figures.map((f) => [f.label, f.value]), [["Waiting for your yes", 3], ["Rules signed", 1], ["The last race", "93% right"], ["The last race's cost", "0.94 cents"], ["The last Brief", "3 filed, 2 asked"]]);
+  assert.deepEqual(figures.map((f) => [f.label, f.value]), [["Waiting for your yes", 3], ["Rule signed", 1], ["The last race", "93% right"], ["The last race's cost", "0.94 cents"], ["The last Brief", "3 filed, 2 asked"]]);
   assert.equal(figures[2]!.reading, "on type");
   assert.match(figures[3]!.reading, /^Dec 12 at \d{1,2}:\d\d [AP]M$/);
   assert.match(figures[4]!.reading, /^Dec 16 at \d{1,2}:\d\d [AP]M$/);
@@ -96,10 +96,14 @@ test("each figure is read from what Lines keeps, opens what it counts, and says 
   const unread = glanceOf({ ...NOW, waiting: null, sent: null, races: null, brief: null });
   assert.deepEqual(unread.map((f) => f.value), ["Not read", 1, "Not read", "Not read"]);
   // One who is not the owner has no waiting figure: nothing waits on them.
-  assert.equal(glanceOf({ ...NOW, owner: false })[0]!.label, "Rules signed");
+  assert.equal(glanceOf({ ...NOW, owner: false })[0]!.label, "Rule signed");
+  // The folded glance says the value and then the label in one sentence: "0 rules signed", "1 rule signed", "2 rules signed".
+  const signs = (n: number) => glanceOf({ ...NOW, rules: ["area", "type"].map((id, i) => ({ id, state: i < n ? ("signed" as const) : ("accepted" as const) })) })[1]!;
+  assert.deepEqual([0, 1, 2].map((n) => `${signs(n).value} ${signs(n).label.toLowerCase()}`), ["0 rules signed", "1 rule signed", "2 rules signed"]);
+  assert.equal(glanceOf({ ...NOW, rulesRead: false })[1]!.label, "Rules signed", "not read, so not counted");
 });
 
-/** The base's own rule for where a line may end, statementsOf in its bars.tsx: after a comma, a semicolon or a full stop with a space after it. */
+/** The base's own rule for where a line may end, statementsOf in its bars.tsx: after a comma, a semicolon or a full stop with a plain space after it. A no-break space there ends none since 0.8.0, and the glance's words hold none. */
 const statements = (words: string) => words.split(/(?<=[,;.])\s+/);
 
 test("each statement of a figure's small line is short enough for a figure's narrowest column, whatever it says, and a day with its time is one", () => {
@@ -142,7 +146,7 @@ test("each statement of a figure's small line is short enough for a figure's nar
 test("the race's cost is a figure of its own only where that fills a phone's rows of two, and else it is in the race's small line", () => {
   const none = { at: null, filed: 0, asked: 0, items: [] };
   const race = [{ ...RACE, endedAt: "2026-12-22T08:00:00", rule: "has-proof", run: { ...RACE.run, spentUsd: 0.02 } }];
-  const [WAITING, RULES, LAST, COST, BRIEF] = ["Waiting for your yes", "Rules signed", "The last race", "The last race's cost", "The last Brief"];
+  const [WAITING, RULES, LAST, COST, BRIEF] = ["Waiting for your yes", "Rule signed", "The last race", "The last race's cost", "The last Brief"];
   const [alone, within] = [["on has-proof", "Dec 22 at 8:00 AM"], ["on has-proof; cost $0.02; Dec 22 at 8:00 AM"]];
   const cases: [string, Partial<ShellNow>, (string | undefined)[], string[]][] = [
     ["the owner, a Brief", {}, [WAITING, RULES, LAST, COST, BRIEF], alone],

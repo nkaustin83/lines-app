@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { extname, join, normalize } from "node:path";
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { build } from "./build.ts";
 import { dropFolder, tempFolder } from "../test/temp-folder.ts";
@@ -69,6 +69,16 @@ const open = async (page: Page) => {
   await expect(page.locator("[data-ruleset]")).toBeVisible();
   return sent;
 };
+
+test("a rule's own page and its float tell a visitor when the page was built, since that is how old its words are", async ({ page }) => {
+  await open(page);
+  const facts = (of: Locator) => of.locator("section").filter({ hasText: /^About the rule/ }).locator("li");
+  const LAST_READ = /^Last read\s*When this page was built, [A-Z][a-z]{2}\s\d{1,2}\sat\s\d{1,2}:\d{2}\s[AP]M/;
+  await page.locator(`[data-rule-row="${ACCEPTED[0]}"] [data-mention]`).click();
+  await expect(facts(page.locator(`[data-float="lines/rule/${ACCEPTED[0]}"]`)).first()).toHaveText(LAST_READ);
+  await page.goto(`${address}?layout=record&of=lines/rule/${ACCEPTED[0]}`);
+  await expect(facts(page.locator('article[data-frame-layout="record"]')).first()).toHaveText(LAST_READ);
+});
 
 test("a visitor sees the accepted rules, and not one button that changes anything", async ({ page }) => {
   await open(page);

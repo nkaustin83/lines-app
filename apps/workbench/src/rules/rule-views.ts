@@ -4,6 +4,7 @@
 import type { EntityView, Evidence, Pointer, Ref, Row } from "@wxbase/contracts";
 
 import { OPTION_WORDS, TYPE_WORDS, typeOf } from "../ruleset/types.ts";
+import { when } from "../when.ts";
 import type { ReadRule } from "./read-rules.ts";
 
 const APP = "lines";
@@ -30,8 +31,32 @@ function rowOf(r: ReadRule): Row {
 /** What a rule's file does not hold: where it runs and its signed lines, its labels, whether its acceptance is in the engine's commit yet, and whether it is off. */
 export type More = (id: string) => { /** It runs only when asked. */ asked?: boolean; about?: { label: string; value: string }[]; labels: { label: string; value: string }[]; uncommitted: boolean; off: boolean } | undefined;
 
+/** Whether this is read from the rules: the list, a rule, or an option of one. */
+export const ofRules = (p: Pointer): boolean => p.app === APP && ["rules", "rule", "rule-option"].includes(p.type);
+
+/** The name it was asked for by: an option's without its rule's before it. */
+export const askedName = (p: Pointer): string => (p.type === "rules" ? RULES_LIST.label : (p.id.split("/").at(-1) ?? p.id));
+
+/** The view for any of those while the rules could not be read. It says nothing of the rule but the name it was asked for by. */
+export function notReadView(p: Pointer, at: string): EntityView {
+  const label = askedName(p);
+  const me: Ref = { app: p.app, type: p.type, id: p.id, label };
+  return {
+    ref: me,
+    title: label,
+    crumb: [],
+    badges: [],
+    sections: [{ rows: [{ label: "Not read", value: "Lines could not read your rules just now. Reload the page to look again.", opens: me }] }],
+    actions: [],
+    evidence: [{ source: "no file, since none could be read", asOf: at, by: "system", stale: true }],
+  };
+}
+
+/** How the rules were read, where they are the ones the page was built with. */
+export const AS_BUILT = "as the page was built";
+
 /** Read the rule files with this time, and answer the base's resolve for Rules, a rule, or an option. */
-export function ruleViews(read: readonly ReadRule[], readAt: string, more: More = () => undefined, how = "as the page was built") {
+export function ruleViews(read: readonly ReadRule[], readAt: string, more: More = () => undefined, how = AS_BUILT) {
   const fromFile = (file: string): Evidence => ({ source: `${file}, ${how}`, asOf: readAt, by: "system", stale: false });
   const fromAll: Evidence = { source: `rules/*/rule.json, ${how}`, asOf: readAt, by: "system", stale: false };
 
@@ -77,6 +102,8 @@ export function ruleViews(read: readonly ReadRule[], readAt: string, more: More 
         {
           label: "About the rule",
           rows: [
+            // The base says where a rule was read from at the foot of a float, and nowhere on a rule's own page. So a rule that is as old as the page says it here. The date and its time stay on one line.
+            ...(how === AS_BUILT ? [{ label: "Last read", value: `When this page was built, ${when(readAt).replace(/\s/g, "\u00a0")}`, opens: me }] : []),
             { label: "Type", value: TYPE_WORDS[form], opens: me },
             { label: "Its name", value: x.id, opens: me },
             ...(more(r.folder)?.about ?? []).map((l) => ({ ...l, opens: me })),

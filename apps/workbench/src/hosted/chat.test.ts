@@ -15,7 +15,7 @@ const rule = (id: string, sentence = "Old."): Rule => ({ ...emptyRule("ana, by h
 const item = (key: string, r: Rule, state = "draft"): RulesetItem => ({ key, rule: r, labels: { ...noLabels(), project: r.id ? "shop" : null }, state, needs: null }) as never;
 type Says = Record<string, unknown>;
 
-const setUp = (how: { items?: RulesetItem[]; writing?: string | null; mine?: boolean; meanwhile?: (items: RulesetItem[]) => void } = {}) => {
+const setUp = (how: { items?: RulesetItem[]; writing?: string | null; mine?: boolean; waits?: string; meanwhile?: (items: RulesetItem[]) => void } = {}) => {
   const items = how.items ?? [];
   const sent: { turns: { by: string; text: string }[]; draft: Rule | null }[] = [];
   const answers: (Says | Response | Error)[] = [];
@@ -30,7 +30,7 @@ const setUp = (how: { items?: RulesetItem[]; writing?: string | null; mine?: boo
     return next instanceof Response ? next : Response.json({ draft: null, costUsd: 0.0004, todayUsd: 0.002, ...next });
   }) as typeof fetch;
   const door: Pick<RulesDoor, "now" | "start" | "save" | "left"> = {
-    now: () => ({ items }) as never,
+    now: () => ({ items, waits: how.waits ?? null }) as never,
     left: { read: () => ({ writing: how.writing ?? null }) as never, keep() {} },
     start(r, _labels, advice) {
       const key = `draft-${items.length + 1}`;
@@ -60,7 +60,8 @@ const setUp = (how: { items?: RulesetItem[]; writing?: string | null; mine?: boo
   };
   return { ask, sent, did, items, newChat: () => void (pane = []), noChat: () => void (pane = null) };
 };
-const COST = "This ask cost 0.04 cents. Today: 0.2 cents.";
+/** The day's total is on one line, and no sum leaves its last word alone on one. */
+const COST = "This ask cost 0.04\u00a0cents. Today:\u00a00.2\u00a0cents.";
 
 test("words come back with what the ask cost and the day's total, and nothing else happens", async () => {
   const { ask, sent, did } = setUp();
@@ -105,6 +106,10 @@ test("what a person changed while eve worked is never written over", async () =>
   assert.match((await ask("Plainer", { says: "Done.", draft: rule("a", "eve's."), changes: true })) ?? "", /moved meanwhile, so this one is beside it/);
   assert.equal(did[0]![0], "start");
   assert.equal(items[0]!.rule.options[0]!.sentence, "By hand, just now.");
+});
+
+test("an ask to accept counts no draft while the rules have not been read", async () => {
+  for (const waits of ["reading", "unread"]) assert.equal(await setUp({ waits }).ask("accept all drafts"), "Only your press of Convert accepts a rule, so I cannot.");
 });
 
 test("an ask to accept is answered by code: nothing is sent, and no model is asked", async () => {

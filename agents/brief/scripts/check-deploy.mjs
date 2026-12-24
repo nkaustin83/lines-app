@@ -1,5 +1,6 @@
-// What a stranger gets from a deployed Lines, signed out: every door is shut, and no model is called. Run it whenever
-// you deploy. Add --try-on only if you turned the Try box on: without it, a Try box that is on fails.
+// What a stranger gets from a deployed Lines, signed out: every door is shut, and no model is called. And what their
+// browser may keep: the built files, and never a page. Run it whenever you deploy. Add --try-on only if you turned the Try box on:
+// without it, a Try box that is on fails.
 //
 //   node agents/brief/scripts/check-deploy.mjs <the app's address> [--try-on]
 import { fileURLToPath } from "node:url";
@@ -194,6 +195,30 @@ export async function checkDeploy(base, send = fetch, { tryOn = false } = {}) {
   return results;
 }
 
+/** The workbench's three pages. Each names its own script and the fonts its first words are drawn in. */
+const PAGES = ["/", "/admin", "/setup.html"];
+
+/** One check: what each page asks for from the build is kept for a year, and neither a page nor a file that is not there is kept. */
+export async function checkKept(base, send = fetch) {
+  const wrong = [];
+  const look = async (path, method, fine) => {
+    const response = await send(`${base}${path}`, { method, redirect: "manual" });
+    const says = response.headers.get("cache-control") ?? "";
+    if (!fine(says, response.status)) wrong.push({ status: response.status, why: `${path} says "${says}"` });
+    return response;
+  };
+  const forAYear = (says, status) => status === 200 && /\bimmutable\b/.test(says) && Number(/\bmax-age=(\d+)/.exec(says)?.[1]) >= 31_536_000;
+  const notKept = (says) => /\bmax-age=0\b|\bno-store\b|\bno-cache\b/.test(says) && !/\bimmutable\b/.test(says);
+  for (const page of PAGES) {
+    const response = await look(page, "GET", (says, status) => status === 200 && notKept(says));
+    const files = [...new Set([...(await response.text()).matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map(([, file]) => file))];
+    if (![".js", ".woff2"].every((ending) => files.some((file) => file.endsWith(ending)))) wrong.push({ status: response.status, why: `${page} names no script of the build's, or no font` });
+    for (const file of files) await look(file, "HEAD", forAYear);
+  }
+  await look("/assets/made-up-AAAAAAAA.js", "HEAD", notKept);
+  return { name: "Each page's built files are kept for a year, and the page is not", status: wrong[0]?.status ?? 200, ok: wrong.length === 0, why: wrong.map((one) => one.why).join("; ") };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [address, ...flags] = process.argv.slice(2);
   const base = URL.parse(address ?? "")?.origin;
@@ -201,8 +226,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.error("Once it is deployed, say where: node agents/brief/scripts/check-deploy.mjs <the app's address>");
     process.exitCode = 1;
   } else {
-    const results = await checkDeploy(base, fetch, { tryOn: flags.includes("--try-on") });
-    for (const r of results) console.log(`${r.ok ? "PASS" : "FAIL"}  ${r.name}  (HTTP ${r.status})`);
+    const results = [...(await checkDeploy(base, fetch, { tryOn: flags.includes("--try-on") })), await checkKept(base)];
+    for (const r of results) console.log(`${r.ok ? "PASS" : "FAIL"}  ${r.name}  (HTTP ${r.status})${r.why ? `\n      ${r.why}` : ""}`);
     const passed = results.filter((r) => r.ok).length;
     console.log(`\n${passed} of ${results.length} checks passed.`);
     process.exitCode = passed === results.length ? 0 : 1;

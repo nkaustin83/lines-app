@@ -6,8 +6,8 @@ import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStor
 
 import { CELLS, cellsOf, DRAWN_EVERY_MS, drawnAt, type LapNow, lapNow, lapTime, mayFlash, type Running, type Sector, type ServerSplits, stepOf, tenths } from "./convert-lap.ts";
 import { HIGH, lineOf, namesOn, trackOf, WIDE } from "./lap-tracks.ts";
-import { linked } from "./linked.tsx";
 import { reveal } from "./reveal.ts";
+import { Sentences, Whole } from "./sentences.tsx";
 
 /** Two of one flash, so a second one starts again though the first has just ended. With less motion asked for there is none. */
 export const LAP_CSS = `
@@ -226,23 +226,43 @@ function Board({ run: { lap }, now }: { run: Running; now: LapNow }) {
   );
 }
 
+/** A link that stands by itself, after what is said. */
 const Out = ({ href, children }: { href: string; children: ReactNode }) => (
-  <a href={href} className="underline" target="_blank" rel="noreferrer">
-    {children}
-  </a>
+  <Whole>
+    <a href={href} className="underline" target="_blank" rel="noreferrer">
+      {children}
+    </a>
+  </Whole>
 );
 
-/** What a lap says, in words. They change when the sector does, so a screen reader hears each once, and never the clock. */
-function LapWords({ run: { lap, says }, now }: { run: Running; now: LapNow }) {
+/** What a lap says, in words. They change when the sector does, so a screen reader hears each once, and never the clock. `lead` is whose it is. */
+function LapWords({ run: { lap, says }, now, lead }: { run: Running; now: LapNow; lead: ReactNode }) {
   const sec = lap.secs[now.done];
-  if (sec?.at === "held") return <>Waits for your merge. Merge it on GitHub with a merge commit, not squashed, and it counts. {sec.url ? <Out href={sec.url}>The pull request</Out> : null}</>;
+  if (sec?.at === "held")
+    return (
+      <>
+        <Sentences lead={lead} words="Waits for your merge. Merge it on GitHub with a merge commit, not squashed, and it counts." /> {sec.url ? <Out href={sec.url}>The pull request</Out> : null}
+      </>
+    );
   // The first two write nothing that is not said; after them the yes is saved, so it never reads as a Convert that failed.
-  if (sec?.at === "stopped") return <>{now.done < 2 ? `Stopped in sector ${now.done + 1}. ` : ""}{linked(sec.why)}</>;
-  if (sec?.at !== "runs") return <>{lap.sectors === 4 ? "Live." : linked(says ?? "In Rules.")}</>;
+  // Why may begin with a rule's name, in small letters, so where it stopped is a sentence by itself.
+  if (sec?.at === "stopped" && now.done < 2)
+    return (
+      <>
+        <Sentences lead={lead} words={`Stopped in sector ${now.done + 1}.`} /> <Sentences words={sec.why} />
+      </>
+    );
+  if (sec?.at === "stopped") return <Sentences lead={lead} words={sec.why} />;
+  if (sec?.at !== "runs") return <Sentences lead={lead} words={lap.sectors === 4 ? "Live." : (says ?? "In Rules.")} />;
+  const first = (
+    <>
+      {lead}
+      {now.late ? <span aria-hidden="true">Still: </span> : null}
+    </>
+  );
   return (
     <>
-      {now.late ? <span aria-hidden="true">Still: </span> : null}
-      {stepOf((now.done + 1) as Sector, lap.sectors)}.{now.done === 3 ? " The rule is in Rules, and Vercel is building it. You can keep working." : ""} {sec.url ? <Out href={sec.url}>The commit</Out> : null}
+      <Sentences lead={first} words={`${stepOf((now.done + 1) as Sector, lap.sectors)}.${now.done === 3 ? " The rule is in Rules, and Vercel is building it. You can keep working." : ""}`} /> {sec.url ? <Out href={sec.url}>The commit</Out> : null}
     </>
   );
 }
@@ -282,15 +302,21 @@ export function ConvertLap({ run, next, named = false, arrives }: { run: Running
       {over ? null : <Circuit run={run} now={now} still={still} />}
       {over ? null : <Board run={run} now={now} />}
       <p ref={words} role="status" tabIndex={-1} data-lap-words="" className="m-0 text-sm wrap-anywhere">
-        {named ? <span className="font-label">{run.id}: </span> : null}
-        <LapWords run={run} now={now} />
+        <LapWords run={run} now={now} lead={named ? <span className="font-label">{run.id}: </span> : null} />
         {over ? (
           <>
             {" "}
-            <button type="button" data-lap-fold="" aria-expanded={open} title="Each sector's time" className="wx-btn inline p-0 underline" onClick={() => setOpen(!open)}>
-              Lap <span style={NUM}>{lapTime(now.total)}</span>.
-            </button>
-            {next && run.lap.sectors === 4 ? ` ${next}` : ""}
+            <Whole>
+              <button type="button" data-lap-fold="" aria-expanded={open} title="Each sector's time" className="wx-btn inline p-0 underline" onClick={() => setOpen(!open)}>
+                Lap <span style={NUM}>{lapTime(now.total)}</span>.
+              </button>
+            </Whole>
+            {next && run.lap.sectors === 4 ? (
+              <>
+                {" "}
+                <Sentences words={next} />
+              </>
+            ) : null}
           </>
         ) : null}
       </p>

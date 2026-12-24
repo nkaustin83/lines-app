@@ -32,11 +32,13 @@ function raceStage(r: Race): RunStage {
   return back > 0 ? "done" : "failed";
 }
 
+/** What a line does turns on where its rule runs, so nothing is said of it before the rules have been read. */
+const NOT_KNOWN = "What they would do shows here once your rules have been read.";
 /** A model's proposed lines, in words. A side of a Flag with none says so, since it would ask about every case. */
-const proposesInWords = (m: RacedModel, asked: boolean): string => [...linesOfModel(m).map((l) => lineInWords(l, asked)), ...(m.sides ? ((["yes", "no"] as const).filter((s) => !m.sides?.[s].line).map((s) => `On ${s}: no line from this race.`)) : [])].join(" ");
+const proposesInWords = (m: RacedModel, asked: boolean | null): string => asked === null ? NOT_KNOWN : [...linesOfModel(m).map((l) => lineInWords(l, asked)), ...(m.sides ? ((["yes", "no"] as const).filter((s) => !m.sides?.[s].line).map((s) => `On ${s}: no line from this race.`)) : [])].join(" ");
 
 /** What a finished race made: each model's proposed lines, to sign on the race panel in Rules, or why it proposes none. */
-export function raceOutputs(r: Race, asked = false): Output[] {
+export function raceOutputs(r: Race, asked: boolean | null = false): Output[] {
   if (!r.run || !r.endedAt) return [];
   return r.run.models.map((m) => ({
     id: `${raceRunOf(r.id)}:${m.id}`,
@@ -48,7 +50,7 @@ export function raceOutputs(r: Race, asked = false): Output[] {
 }
 
 /** A race, as a run, first seen now: its start, where it is, and its end. A reader's own numbering, from 0 with no gap. */
-function raceKept(r: Race, asked: boolean): Kept {
+function raceKept(r: Race, asked: boolean | null): Kept {
   const id = raceRunOf(r.id);
   const stage = raceStage(r);
   const kept: Kept = { run: { id, title: `Racing models on ${r.rule}.`, stage, trouble: NONE }, events: [], outputs: raceOutputs(r, asked), going: r.endedAt === null };
@@ -59,7 +61,7 @@ function raceKept(r: Race, asked: boolean): Kept {
 }
 
 /** A race read again: an event for each new count back, and one for its end. */
-function raceSeen(kept: Kept, r: Race, asked: boolean): Kept {
+function raceSeen(kept: Kept, r: Race, asked: boolean | null): Kept {
   const p = r.progress ?? null;
   const done = r.endedAt !== null;
   const next = (e: ProgressEvent | null) => e && kept.events.push(e);
@@ -160,7 +162,7 @@ export type RunBook = {
  * The book of Lines' runs. `races` and `brief` read what the server keeps; null is a read that failed, which changes nothing kept.
  * While a race goes, races are read every `everyMs`, Nate's "now" order of Dec 17: "the page reads it every 500 ms".
  */
-export function runBook({ races, brief, asked = () => false, everyMs = 500, wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)) }: { races?: () => Promise<readonly Race[] | null>; brief?: () => Promise<BriefToday | null>; /** Whether a rule runs only when asked, so its lines read as what they do. */ asked?: (rule: string) => boolean; everyMs?: number; wait?: (ms: number) => Promise<void> }): RunBook {
+export function runBook({ races, brief, asked = (): boolean | null => false, everyMs = 500, wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)) }: { races?: () => Promise<readonly Race[] | null>; brief?: () => Promise<BriefToday | null>; /** Whether a rule runs only when asked, or null while that is not known, so its lines read as what they do. */ asked?: (rule: string) => boolean | null; everyMs?: number; wait?: (ms: number) => Promise<void> }): RunBook {
   const kept = new Map<string, Kept>();
   const order: string[] = [];
   const listeners = new Map<string, Set<(e: ProgressEvent) => void>>();
