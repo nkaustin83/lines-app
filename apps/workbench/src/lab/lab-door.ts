@@ -8,6 +8,7 @@ import { changer } from "../ruleset/change.ts";
 import { converter, needsOf } from "../ruleset/convert.ts";
 import { keptDrafts, labelsOf } from "../ruleset/drafts.ts";
 import { leftIn } from "../ruleset/left.ts";
+import { mayOf } from "../ruleset/may.ts";
 import { isBlank, type Labels, type Lists, noLabels, runAt, type RulesetItem, type SignedLine } from "../ruleset/ruleset.ts";
 import type { Ruleset, RulesetDoor } from "../ruleset/ruleset-view.tsx";
 import { LAB_BRIEF, LAB_DRAFTS, LAB_GONE, LAB_LABELS, LAB_LISTS, LAB_RULES } from "./lab-rules.ts";
@@ -150,6 +151,7 @@ export function labDoor({ read, signed, fileLines, store, me, owner, drafter }: 
     edit: (key) => key,
     openFolder: async () => {},
     readOnly: false,
+    may: mayOf({ standing: "owner", can: { where: true } }),
     save: (key, rule, labels) => drafts.save({ key, rule, labels, savedAt: new Date().toISOString() }),
     remove: (key) => drafts.remove(key),
     add(list, slug) {

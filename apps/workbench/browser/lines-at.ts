@@ -79,10 +79,11 @@ export const at = async (page: Page, width: number, spacing: (typeof SPACINGS)[n
 /**
  * Every sentence that is drawn wrong: one on more than one line though it fits one, or one too long for a line that leaves a word alone.
  * It reads the words as they are drawn, and nothing of how they are made to be so: each element that lays out words of its own, but for a
- * box a person types in or picks from. `plain` draws paragraphs as running text first, to show that a break is seen.
+ * box a person types in or picks from. `plain` draws paragraphs as running text first, to show that a break is seen. `every` names each
+ * sentence on more than one line, though it may not fit one, for words that are written to fit.
  */
-export const broken = (of: Locator, plain = false) =>
-  of.evaluate((view, unwhole) => {
+export const broken = (of: Locator, plain = false, every = false) =>
+  of.evaluate((view, [unwhole, named]) => {
     const planted = document.createElement("style");
     planted.textContent = "[data-ruleset] p, [data-ruleset] p * { display: inline !important; text-wrap: wrap !important }";
     if (unwhole) view.getRootNode() instanceof ShadowRoot ? (view.getRootNode() as ShadowRoot).append(planted) : document.head.append(planted);
@@ -152,6 +153,10 @@ export const broken = (of: Locator, plain = false) =>
         if (lines.length < 2) continue;
         const whole = widthOf(p, sentence.trim());
         const drawn = lines.map((l) => l.words.join(" ")).join(" / ");
+        if (named) {
+          wrong.push(drawn);
+          continue;
+        }
         // A width is given in whole pixels, so one pixel says nothing.
         if (whole <= room - 1) wrong.push(`breaks, and needs ${Math.ceil(whole)} of ${Math.floor(room)} px: ${drawn}`);
         // Two joined by a space that never breaks are a statement, as a figure and its name, so they may stand on a line of their own.
@@ -160,4 +165,94 @@ export const broken = (of: Locator, plain = false) =>
     }
     planted.remove();
     return wrong;
-  }, plain);
+  }, [plain, every] as const);
+
+/** Each sentence in it that is on more than one line of a phone, light and dark, in both spacings, by its lines. */
+export const onTwoLines = async (page: Page, of: Locator, width = 390) => {
+  const found: string[] = [];
+  for (const colorScheme of ["light", "dark"] as const)
+    for (const spacing of SPACINGS) {
+      await page.emulateMedia({ colorScheme });
+      await at(page, width, spacing);
+      found.push(...(await broken(of, false, true)));
+    }
+  await page.emulateMedia({ colorScheme: "light" });
+  return found.map((f) => f.replaceAll("\u00a0", " "));
+};
+
+/** No sentence in it is broken, at each phone's width and on a desktop, in both spacings. */
+export const wholeAt = async (page: Page, of: Locator, name: string) => {
+  for (const spacing of SPACINGS)
+    for (const width of [...PHONES, 1280]) {
+      await at(page, width, spacing);
+      expect(await broken(of), `${name}, ${spacing} at ${width}`).toEqual([]);
+    }
+  await at(page, 1280, "comfortable");
+};
+
+/**
+ * Words with a press after them, at each phone's width, on a tablet, and on a desktop, in both spacings: each sentence is on one line, and the
+ * press stands beside the words only where they need no more lines for it. Where they do, it goes under them. Says where it is not so.
+ */
+export const pressAfter = async (page: Page, of: Locator): Promise<string[]> => {
+  const wrong: string[] = [];
+  for (const spacing of SPACINGS)
+    for (const width of [...PHONES, 768, 1024, 1280]) {
+      await at(page, width, spacing);
+      const where = `${spacing} at ${width}`;
+      wrong.push(...(await broken(of)).map((w) => `${where}: ${w}`));
+      const [beside, drawn, alone, long] = await of.evaluate((box) => {
+        const [words, press] = [box.querySelector("p")!, box.querySelector("button")!];
+        const lines = () => Math.round(words.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(words).lineHeight));
+        const [stands, now] = [press.getBoundingClientRect().top < words.getBoundingClientRect().bottom, lines()];
+        press.style.display = "none";
+        const whole = lines();
+        press.style.display = "";
+        const high = Number.parseFloat(getComputedStyle(words).lineHeight);
+        // Words that are one sentence are drawn as they are, with nothing around it.
+        const drawnEach = [...words.querySelectorAll<HTMLElement>(":scope > span")];
+        const each = drawnEach.length ? drawnEach : [words];
+        return [stands, now, whole, each.filter((s) => s.getBoundingClientRect().height > high * 1.5).map((s) => s.innerText)] as const;
+      });
+      wrong.push(...long.map((s) => `${where}: on more than one line: ${s}`));
+      if (beside && drawn > alone) wrong.push(`${where}: the press beside its words makes ${drawn} lines of ${alone}`);
+    }
+  await at(page, 1280, "comfortable");
+  return wrong;
+};
+
+/**
+ * Looks at every frame from now on, and keeps each part that is not where it stood in the first, in whole pixels. What is under the glance is
+ * counted from the glance's lower edge: on a phone its sentence takes a second line once its figures are read, and that room is the base's.
+ */
+export const watchStands = (page: Page) =>
+  page.evaluate(() => {
+    const stands = () => {
+      const out: Record<string, [number, number]> = {};
+      const under = document.querySelector('[data-region="glance"]')?.getBoundingClientRect();
+      const mark = (name: string, e: Element | null | undefined) => {
+        const r = e?.getBoundingClientRect();
+        if (r?.width) out[name] = [Math.round(r.left), Math.round(r.top - (under && r.top >= under.bottom - 1 && !e?.closest('[data-region="dock"]') ? under.bottom : 0))];
+      };
+      for (const e of document.querySelectorAll("[data-region]")) mark(`the ${e.getAttribute("data-region")}`, e);
+      for (const e of document.querySelectorAll("[data-find-open], [data-ask-open], [data-ask-box], [data-strip-room], [data-strip-sections]")) mark(e.hasAttribute("data-strip-sections") || e.hasAttribute("data-strip-room") ? "the strip" : [...e.getAttributeNames()].find((n) => n.startsWith("data-"))!, e);
+      const rules = [...document.querySelectorAll("*")].find((e) => e.shadowRoot?.querySelector("[data-ruleset]"))?.shadowRoot;
+      mark("Rules' title", rules?.querySelector("header h2"));
+      mark("the line under it", rules?.querySelector("[data-rules-wait], [data-rules-count]"));
+      for (const b of rules?.querySelectorAll("header button") ?? []) mark(`the button ${b.textContent}`, b);
+      return out;
+    };
+    const first = stands();
+    const moved: Record<string, string> = {};
+    (window as unknown as { moved: typeof moved }).moved = moved;
+    const look = () => {
+      const now = stands();
+      for (const [part, [x, y]] of Object.entries(first)) {
+        const at = now[part];
+        if (at && (at[0] !== x || at[1] !== y)) moved[part] = `from ${x}, ${y} to ${at[0]}, ${at[1]}`;
+      }
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+    return Object.keys(first);
+  });

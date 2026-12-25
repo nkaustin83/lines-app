@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { readFileSync } from "node:fs";
 
 import { forgetOlder } from "../own-keys.ts";
-import { followingStore, FORGOTTEN_HERE, keyOf, type Kind, type KeptDoor, sentOf, usesWith } from "./kept-store.ts";
+import { followingStore, FORGOTTEN_HERE, keptDoor, keyOf, type Kind, type KeptDoor, sentOf, usesWith } from "./kept-store.ts";
 
 const USER = "99";
 const memory = (start: Record<string, string> = {}) => {
@@ -29,7 +29,7 @@ const fakeDoor = (rows: Partial<Record<Kind, unknown>> | null = {}, how: { refus
     },
     forget: async () => {
       forgot++;
-      return how.refuse ? "This Lines could not reach its database, so nothing was forgotten. Try again." : null;
+      return how.refuse ? "This Lines could not reach its database. What it keeps for you may still be there. Forget it again in a minute." : null;
     },
   };
   return { door, sent, forgotten: () => forgot };
@@ -122,7 +122,7 @@ test("Forget deletes the server's rows, then this browser's three; if the server
   const start = { [keyOf("pins", USER)]: PINS, [keyOf("notes", USER)]: "[{}]", [keyOf("usage", USER)]: "[]", [`wx.lines.settings.${USER}`]: "{}" };
   const no = fakeDoor({ pins: [REF] }, { refuse: true });
   const kept = memory(start);
-  assert.match((await followingStore(kept, USER, no.door).forget())!, /nothing was forgotten/);
+  assert.match((await followingStore(kept, USER, no.door).forget())!, /may still be there/);
   assert.equal(kept.getItem(keyOf("pins", USER)), PINS);
   const yes = fakeDoor({ pins: [REF] });
   const base = memory(start);
@@ -152,10 +152,21 @@ test("Forget takes the Brief's marks out of this browser too, under every name o
   const store = (m: ReturnType<typeof memory>) => ({ ...m, key: (i: number) => [...m.m.keys()][i] ?? null, get length() { return m.m.size; } });
   // Refused, nothing goes: the marks stay with the rest.
   const no = memory(all);
-  assert.match((await followingStore(no, me, fakeDoor({}, { refuse: true }).door).forget())!, /nothing was forgotten/);
+  assert.match((await followingStore(no, me, fakeDoor({}, { refuse: true }).door).forget())!, /may still be there/);
   assert.deepEqual(Object.fromEntries(no.m), all);
   const yes = store(memory(all));
   assert.equal(await followingStore(yes, me, fakeDoor().door).forget(), null);
   forgetOlder(yes, me, FORGOTTEN_HERE);
   assert.deepEqual(Object.fromEntries(yes.m), kept);
+});
+
+test("a Forget with no answer claims nothing: what is kept may still be there, and nothing here goes", async () => {
+  const WORDS = "This Lines did not answer. What it keeps for you may still be there. Forget it again in a minute.";
+  for (const get of [async () => Promise.reject(new TypeError("made up: offline")), async () => new Response("<html>", { status: 504 }), async () => Response.json({}, { status: 500 })]) {
+    const base = memory({ [keyOf("pins", USER)]: PINS });
+    assert.equal(await followingStore(base, USER, keptDoor(get as unknown as typeof fetch)).forget(), WORDS);
+    assert.equal(base.getItem(keyOf("pins", USER)), PINS);
+  }
+  const thrown = { ...fakeDoor().door, forget: () => Promise.reject(new Error("made up")) };
+  assert.equal(await followingStore(memory(), USER, thrown).forget(), WORDS);
 });

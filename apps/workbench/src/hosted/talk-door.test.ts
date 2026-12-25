@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { linesSeam } from "../seam/lines-seam.ts";
-import { asSeen, bodyOf, talkDoor } from "./talk-door.ts";
+import { asSeen, bodyOf, SAME_MS, talkDoor } from "./talk-door.ts";
 
 const RULE = { app: "lines", type: "rule", id: "made-up-size", label: "made-up-size" };
 const caller = { who: { kind: "person" as const, id: "Mallory", name: "Mallory" }, how: "click" as const, where: "web" as const };
@@ -72,4 +72,65 @@ test("Lines' seam: rules have channels; talk, post, seen and heard go through th
   const none = linesSeam({ owner: "made-up-owner" });
   assert.equal(none.channels, undefined);
   assert.equal((await none.post({ caller, line: { do: "remove", id: "l1" } })).posted, false);
+});
+
+test("a comment that may have been said keeps its id: the same words said again are that one, and other words, another place, or ten minutes later are not", async () => {
+  const kept = new Map<string, string>();
+  let meets: "good" | "lost" | "silent" | "not sent" | "refused" = "good";
+  const ids: string[] = [];
+  const get = (async (_: string, init: RequestInit) => {
+    const { id, words } = JSON.parse(String(init.body)) as { id: string; words: string };
+    ids.push(id);
+    if (meets === "not sent") throw new TypeError("made up: offline");
+    if (meets === "refused") return Response.json({ why: "That is not a comment Lines keeps. Nothing was said." }, { status: 400 });
+    if (!kept.has(id)) kept.set(id, words);
+    if (meets === "lost") throw new TypeError("made up: the answer was lost");
+    if (meets === "silent") return Response.json({ why: "This Lines could not reach its database. Look again before you press again." }, { status: 503 });
+    return Response.json({ posted: true, line: { ...line({ id, words: kept.get(id) }), mine: true } });
+  }) as unknown as typeof fetch;
+  let at = 0;
+  const door = talkDoor(get, { now: () => at });
+  // The base makes a new id at each press.
+  let n = 0;
+  const say = (words: string, more: object = {}) => door.post({ caller, line: { do: "say", id: `new-${++n}`, to: { record: RULE }, words, names: [], ...more } }, "Mallory");
+  for (const how of ["lost", "silent", "not sent"] as const) {
+    [meets, n, at] = [how, 0, 0];
+    kept.clear();
+    ids.length = 0;
+    const got = await say("Made-up words.");
+    assert.ok(!got.posted);
+    // Each sentence is kept whole by its own spaces, and a line may end between them.
+    assert.deepEqual(got.why.split(" ").map((s) => s.replaceAll("\u00a0", " ")), [`This Lines ${how === "silent" ? "could not reach its database" : "did not answer"}.`, "Look again before you press again."]);
+    meets = "good";
+    at = SAME_MS - 1;
+    assert.equal((await say("Made-up words.")).posted, true);
+    assert.deepEqual([ids, [...kept]], [["new-1", "new-1"], [["new-1", "Made-up words."]]], how);
+    // It is said, so the same words again are a comment of their own.
+    await say("Made-up words.");
+    assert.equal(ids.at(-1), "new-3");
+  }
+  for (const [what, words, more, after] of [["other words", "Other words.", {}, 0], ["a reply", "Made-up words.", { replyTo: "l0" }, 0], ["later", "Made-up words.", {}, SAME_MS]] as const) {
+    [meets, n, at] = ["lost", 0, 0];
+    await say("Made-up words.");
+    [meets, at] = ["good", after];
+    await say(words, more);
+    assert.equal(ids.at(-1), "new-2", what);
+  }
+  // One that was refused was not said, so nothing is kept of it.
+  [meets, n] = ["refused", 0];
+  await say("Made-up words.");
+  meets = "good";
+  await say("Made-up words.");
+  assert.equal(ids.at(-1), "new-2");
+  // One too long for a phone's line may break inside.
+  const long = `${"Made-up words ".repeat(5)}end.`;
+  const refused = await talkDoor((async () => Response.json({ why: `${long} No.` }, { status: 400 })) as unknown as typeof fetch).post({ caller, line: { do: "remove", id: "l9" } }, "Mallory");
+  assert.deepEqual(refused, { posted: false, why: `${long} No.` });
+  // A change goes by the comment's own id.
+  await door.post({ caller, line: { do: "change", id: "l9", words: "Made-up words.", names: [] } }, "Mallory");
+  assert.equal(ids.at(-1), "l9");
+});
+
+test("comments that could not be read say that, and nothing of what was said", async () => {
+  for (const get of [async () => new Response("<html>", { status: 502 }), async () => Response.json({}, { status: 500 })]) await assert.rejects(talkDoor(get as unknown as typeof fetch).channel("made-up-size", "Mallory"), { message: "This Lines did not answer, so the comments could not be read." });
 });

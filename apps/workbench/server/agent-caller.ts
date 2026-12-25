@@ -43,21 +43,31 @@ const consentStands = (pool: () => PeoplePool) => async (userId: string, clientI
 const KEYS = {};
 
 /**
+ * Whether the token check looked, and said no: Better Auth's own no is an APIError with a 4xx status. One no of its comes as something else:
+ * a token that names no key, where Lines has two, as when two copies each made one. Every token of Lines' own names its key. All else that
+ * the check throws is that it could not look: it stopped waiting for the keys, it asks no one for 30 seconds after a read of them failed, or
+ * the database's own error.
+ */
+const saidNo = (e: unknown): boolean => {
+  const { name, statusCode, code } = (e ?? {}) as { name?: unknown; statusCode?: unknown; code?: unknown };
+  return (name === "APIError" && typeof statusCode === "number" && statusCode >= 400 && statusCode < 500) || code === "ERR_JWKS_MULTIPLE_MATCHING_KEYS";
+};
+
+/**
  * Who calls, at one of the two addresses. "ended": no token; a bad, expired or wrong-audience one; one from another copy, or for the
  * other address; the Allow gone, or for the other kind; or the person gone. All one word, so a stranger learns nothing from it. "waits":
- * a good token of one set back to waiting. "unread": the database did not answer. It never throws.
+ * a good token of one set back to waiting. "unread": Lines could not look, whatever went wrong. An application throws its sign-in away at
+ * "ended", so that is said only where Lines, or Better Auth for it, has looked. It never throws.
  */
 export async function callerAt(kind: Kind, request: Request, outside: Pick<Outside, "env">, deps: CallerDeps): Promise<AgentCaller | "ended" | "waits" | "unread"> {
   const at = kind === "ask" ? agentSignIn(outside.env) : readSignIn(outside.env);
   if (!at) return "ended";
-  // The keys are in the database too, and a verifier that could not read them says the same of it as of a bad token.
-  let unread = false;
+  // The keys are in the database too. What goes wrong there is made an error of its own, so none of it can pass for the check's no.
   const jwks = async () => {
     try {
       return await deps.jwks();
-    } catch (e) {
-      unread = true;
-      throw e;
+    } catch (cause) {
+      throw new Error("The keys could not be read.", { cause });
     }
   };
   let payload: Record<string, unknown>;
@@ -66,8 +76,8 @@ export async function callerAt(kind: Kind, request: Request, outside: Pick<Outsi
       deps.verify.requestToResourceInput(request) as never,
       { verifyOptions: { issuer: at.issuer, audience: at.resource }, requiredScopes: at.scopes, jwksFetch: jwks, jwksCacheKey: KEYS } as never,
     );
-  } catch {
-    return unread ? "unread" : "ended";
+  } catch (e) {
+    return saidNo(e) ? "ended" : "unread";
   }
   const userId = typeof payload["sub"] === "string" ? payload["sub"] : null;
   const clientId = typeof payload["azp"] === "string" ? payload["azp"] : typeof payload["client_id"] === "string" ? payload["client_id"] : null;

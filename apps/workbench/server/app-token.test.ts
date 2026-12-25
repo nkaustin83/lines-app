@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { after, before, beforeEach, test } from "node:test";
+import { after, before, beforeEach, mock, test } from "node:test";
 
 import { PGlite } from "@electric-sql/pglite";
 import { betterAuth } from "better-auth";
@@ -13,6 +13,7 @@ import { APP_KEY, type AppPool, appJwt, appKeyOf, appToken, forgetAppTokens, sea
 import { hostedRoutes } from "./hosted.ts";
 import { CLIENT_SECRET, madeUpAuth, madeUpGitHub } from "./made-up-auth.mjs";
 import { callback, type Env, ROUTES, signIn, signInOptions } from "./sign-in.ts";
+import { trouble } from "./trouble.ts";
 
 const ADDRESS = "https://lines.example";
 const SECRET = "a made-up Secret 4 the tests, long enough";
@@ -174,6 +175,27 @@ test("only the owner: an admin, and a visitor, can neither look nor keep", async
   const r = await routes.find((x) => x.method === "POST" && x.path === APP_KEY)!.handler(new Request(ADDRESS + APP_KEY, { method: "POST", headers: { origin: ADDRESS }, body: JSON.stringify({ do: "keep", key: KEY }) }));
   assert.equal(r.status, 401);
   assert.equal((await made.db.query(`select * from "lines_app"`)).rows.length, 0);
+});
+
+test("GitHub that gives no answer is no word on the owner's key: a person is told so, and the Brief hears that there is none, as before", async () => {
+  const { installationToken } = await import("./app-token.ts");
+  const repo = { owner: "ana", repo: "lines" };
+  await keep();
+  const step = { route: "GET /x", doing: "token", next: "Read again in a minute." };
+  const silent = () => Promise.reject(new TypeError("fetch failed: ghs_madeUp", { cause: Object.assign(new Error("ghs_madeUp"), { code: "ECONNRESET" }) }));
+  const broken = async () => Response.json({ message: "ghs_madeUp" }, { status: 502 });
+  // The first call answers, and the second does not.
+  const second = (async (input: string, init: RequestInit) => (init.method === "POST" ? silent() : appGitHub().send(input, init))) as typeof fetch;
+  for (const [send, why] of [[silent, "GitHub did not answer."], [broken, "Lines asked GitHub, and could not use what came back."], [second, "GitHub did not answer."]] as [typeof fetch, string][]) {
+    const e = await appToken(ENV, pool, repo, { send }).then(() => assert.fail("it gave one"), (x: unknown) => x);
+    const logged = mock.method(console, "error", () => {});
+    const got = trouble(e, step);
+    logged.mock.restore();
+    assert.deepEqual([got.status, await got.json(), logged.mock.callCount()], [502, { why: `${why} Read again in a minute.` }, 1]);
+    assert.ok(!String(logged.mock.calls[0]!.arguments).includes("ghs_"));
+    await assert.rejects(installationToken(ENV, pool, repo, { send }), /^Error: Lines' GitHub App has no token for ana\/lines/);
+  }
+  assert.equal(await appToken(ENV, pool, repo, { send: appGitHub().send }), "ghs_madeUpInstallationToken", "the next press has it");
 });
 
 test("the Brief's own token: own tokens only does not hold it, and with none it says why", async () => {

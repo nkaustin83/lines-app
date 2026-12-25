@@ -6,7 +6,7 @@ import { parseRule, wordsFingerprint } from "@eve-lines/shapes";
 import { expect, type Page, test } from "@playwright/test";
 
 import type { LabelLook, Race, RaceLook, RacePlan } from "../src/ruleset/race.ts";
-import { type Answers, answers, asDraft, at, broken, filesOf, kept, open, owner, press, row, rules, shot, SHOTS, SPACINGS } from "./lines-at.ts";
+import { type Answers, answers, asDraft, at, broken, filesOf, kept, onTwoLines, open, owner, press, row, rules, shot, SHOTS, SPACINGS } from "./lines-at.ts";
 
 const WIDTHS = [360, 390, 412, 768, 1280];
 /** The names are long, as real ones are. */
@@ -190,6 +190,118 @@ test("and a Rate's, and a Sort's", async ({ page }) => {
   const { wrong, look } = looker(page);
   await race(page, given, "urgency", look);
   await race(page, given, "type", look);
+  expect(wrong).toEqual([]);
+});
+
+test("a race that may not be kept shows what it found and signs nothing; one with nothing to show says what it cost; one whose answer was lost is found", async ({ page }) => {
+  test.setTimeout(180_000);
+  const { says, posts } = await answers(page, [kept("is-bug")]);
+  const asked: string[] = [];
+  const day = "2026-12-23T19:00:00.000Z";
+  const track = (back: number) => ({ calls: 120, back, spentUsd: 0.02, capUsd: 1, models: [{ id: MODELS[0]!, calls: 120, back, right: back - 9, failed: 2, spentUsd: 0.02, dropped: false }] });
+  let [plans, races] = [0, [] as Race[]];
+  const nextId = () => `made-up-${plans}`;
+  const as = (more: Partial<Race>): Race => ({ id: nextId(), rule: "is-bug", by: owner, startedAt: day, endedAt: "2026-12-23T19:04:00.000Z", why: null, progress: track(120), run: null, ...more });
+  const found = { ...FOUND["is-bug"]!, unbilled: 2, models: [FOUND["is-bug"]!.models[0]!] };
+  let runs: () => { status?: number; body: object } = () => ({ body: {} });
+  says["race"] = () => ({ models: MODELS.map((id) => ({ id, usdPerInputToken: 1e-7, usdPerCall: 0, zeroDataRetention: "all" })), capUsd: 1, mostUsd: 25, repo: "public-org/history", taps: false, can: true, may: true, owner: true, labeled: {}, others: [], races });
+  posts["race"] = async ({ do: what }: { do: string }) => {
+    asked.push(what);
+    if (what === "run") return runs();
+    plans++;
+    return { body: { cases: 120, calls: 120, estimateUsd: 0.02, capUsd: 1, byOption: { yes: 70, no: 50 }, options: ["yes", "no"], form: "flag", models: [{ id: MODELS[0]!, calls: 120, usd: 0.02 }], dropped: [], plan: nextId() } };
+  };
+  await open(page, 1);
+  const { wrong, look } = looker(page);
+  await press(row(page, "is-bug"), "Race");
+  const panel = row(page, "is-bug").locator("[data-race-panel]");
+  const box = panel.getByRole("checkbox", { name: new RegExp(MODELS[0]!) });
+  await panel.getByRole("combobox", { name: "At most", exact: true }).selectOption("300");
+  await box.check();
+  const race = async () => {
+    await press(panel, "See the cost");
+    await expect(panel.locator("[data-race-cost]")).toContainText("Nothing has been called yet.");
+    await press(panel, "Race");
+  };
+
+  // The database was silent as it ended.
+  runs = () => ({ body: { ...as({ run: found }), notKept: "This Lines could not reach its database. This race may not be kept. What it found is here until you close it. Its lines cannot be signed. Open it again in a minute to see." } });
+  await race();
+  await expect(panel.locator("[data-not-kept]")).toContainText("This race may not be kept.");
+  // Its cars are still driving home, and leaving now would lose it.
+  await expect(panel.locator("[data-race-status]")).toHaveText(/^Racing: \d+ of 120 calls back\.$/);
+  await expect(panel).toContainText("for 2.3 cents or more.");
+  await expect(panel.locator("[data-raced]")).toHaveCount(1);
+  await expect(panel.getByRole("button", { name: "Sign these lines", exact: true })).toHaveCount(0);
+  // Each on its own line on a phone. What it cost goes under the time, which never breaks.
+  expect(await onTwoLines(page, panel.locator("[data-not-kept]"))).toEqual([]);
+  for (const lines of await onTwoLines(page, panel.getByText(/^Raced /))) expect(lines).toMatch(/^Raced \w+ \d+, \d{4}, \d+:\d\d [AP]M, \/ for 2\.3 cents or more\.$/);
+  await look("a race that may not be kept", true);
+
+  // One that was cut off: why, what it spent as far as that is known, and what was picked is picked still.
+  await press(panel, "Race again");
+  await panel.getByRole("combobox", { name: "At most", exact: true }).selectOption("300");
+  await box.check();
+  runs = () => ({ body: as({ why: "It was cut off.", progress: track(70) }) });
+  await race();
+  await expect(panel).toContainText("It was cut off. What it found is not kept. It spent 2 cents or more. Racing again costs again.");
+  await expect(panel.locator("[data-race-cost]")).toHaveCount(0);
+  await expect(box).toBeChecked();
+  await expect(panel.getByRole("combobox", { name: "At most", exact: true })).toHaveValue("300");
+  await look("a race with nothing to show", true);
+
+  // Its answer was lost, and it is not there: the cost stands, and no words say that nothing was called.
+  runs = () => ({ status: 500, body: {} });
+  await race();
+  await expect(panel.getByRole("button", { name: "Race", exact: true })).toBeVisible();
+  await expect(panel.locator("[data-race-cost]")).toHaveText(/ 120 calls, for about 2 cents\.$/);
+  await look("a race whose answer was lost");
+  // Pressed again for the same cost, it is there by then: found by its plan's own id, though the answer is lost once more.
+  runs = () => ((races = [as({ run: found })]), { status: 500, body: {} });
+  await press(panel, "Race");
+  await expect(panel.locator("[data-raced]")).toHaveCount(1);
+  await expect(panel.locator("[data-not-kept]")).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: "Sign these lines", exact: true })).toHaveCount(1);
+  // One still going when its answer was lost is watched to its end.
+  await press(panel, "Race again");
+  await box.check();
+  runs = () => ((races = [as({ endedAt: null, progress: track(40) })]), { status: 500, body: {} });
+  await race();
+  await expect(panel.locator("[data-race-status]")).toContainText("Racing: 40 of 120 calls back.");
+  races = [as({ why: "It was cut off.", progress: track(40) }), as({ id: "older", run: found })];
+  await expect(panel).toContainText("It was cut off. What it found is not kept.");
+  expect(asked.filter((a) => a === "run")).toHaveLength(5);
+  expect(wrong).toEqual([]);
+});
+
+test("a draft sent again since the page read it says so, whole, on its row, and so does one that is still here after no answer", async ({ page }) => {
+  test.setTimeout(90_000);
+  const { says, posts } = await answers(page, [kept("type")]);
+  const rule = (question: string) => ({ id: "stale", question, options: [{ id: "stale", sentence: "Nothing new in a year." }, { id: "not-stale", sentence: "Something new." }] });
+  const draft = { id: "0b7e1c52-94d3-4f0a-8c61-5d2f7a90e3b4", by: "bo", labels: { project: "eve", workflow: "new-issues", type: "mark", tags: [] } };
+  let drafts = [{ ...draft, rule: rule("Is it stale?"), sentAt: "2026-12-24T09:00:00.000Z" }];
+  says["drafts"] = () => ({ drafts });
+  const meets = {
+    "a draft sent again": () => ((drafts = [{ ...draft, rule: rule("Has it had nothing new in a year?"), sentAt: "2026-12-24T09:05:00.000Z" }]), { body: { id: draft.id, taken: false, newer: true } }),
+    "a draft still here": () => ({ status: 503, body: { why: "Made up: no database." } }),
+  };
+  await open(page, 2);
+  const { wrong, look } = looker(page);
+  for (const [what, meet] of Object.entries(meets)) {
+    posts["drafts"] = meet;
+    await press(row(page, "stale"), "Keep writing");
+    await expect(row(page, "stale")).toContainText(what === "a draft still here" ? "The draft is still here, so try again." : "Read it as it is now, and press again.");
+    await expect(row(page, "stale")).toContainText("Has it had nothing new in a year?");
+    // Its words, each sentence on its own line on a phone, as far under the buttons as one line of them is under another.
+    const told = row(page, "stale").locator("[data-told]");
+    expect(await onTwoLines(page, told)).toEqual([]);
+    for (const width of [390, 1280]) {
+      await at(page, width, "comfortable");
+      const [buttons, box] = [await row(page, "stale").locator("[data-row-buttons]").boundingBox(), await told.boundingBox()];
+      expect(Math.round(box!.y - buttons!.y - buttons!.height), `${what}, how far the box is under the buttons at ${width}`).toBe(8);
+    }
+    await look(what, true);
+  }
   expect(wrong).toEqual([]);
 });
 

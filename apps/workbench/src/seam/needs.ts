@@ -2,9 +2,9 @@
 // keeps. A card's Open it goes to where the yes is given: People, the draft's row, or the race panel. The yes and the signing stay his
 // own presses there, and a card gives none. A figure opens a float of its own here, which says what it counts, and its rows go there too.
 // No model is called, and a figure with nothing to count says so in words, never a number made up.
-import { bestToSign, linesOfModel, type RacedSide, type Side } from "../ruleset/race.ts";
+import { bestToSign, costIsSure, linesOfModel, type RacedSide, type Side } from "../ruleset/race.ts";
 import type { SignedLine } from "../ruleset/ruleset.ts";
-import { linesShort, oneSided, type SidedLine } from "../ruleset/types.ts";
+import { linesShort, onlySide, type SidedLine } from "../ruleset/types.ts";
 import { draftWord, PEOPLE, raceWord } from "../ruleset/asks.ts";
 import { when } from "../when.ts";
 import { WHERE } from "../shell/settings-pages.ts";
@@ -36,7 +36,7 @@ export type RaceNow = {
   id: string;
   rule: string;
   endedAt: string | null;
-  run: { spentUsd: number; /** When it ran, as a line signed from it says it was measured. */ ranAt?: string; models: readonly { id: string; asked: number; right: number; rightRate: number | null; line: SidedLine | null; sides?: Readonly<Record<Side, RacedSide>> }[] } | null;
+  run: { spentUsd: number; unbilled?: number; /** When it ran, as a line signed from it says it was measured. */ ranAt?: string; models: readonly { id: string; asked: number; failed?: number; why?: string | null; right: number; rightRate: number | null; line: SidedLine | null; sides?: Readonly<Record<Side, RacedSide>> }[] } | null;
 };
 
 const ref = (type: string, id: string, label: string): Ref => ({ app: APP, type, id, label });
@@ -72,6 +72,8 @@ const at = (record: Ref): Pick<Extract<Card, { section: "decide" }>, "about" | "
 
 /** A day and its time, as one statement: "Dec 22 at 8:00 AM". The base ends a figure's statement at a comma, so one between them would let a line end there. */
 const money = (usd: number) => (usd < 0.01 ? `${(usd * 100).toFixed(2)} cents` : `$${usd.toFixed(2)}`);
+/** What a race cost, as sure only where Lines can know it: spentWords in race.ts, in this page's way of writing money. */
+const costOf = (run: NonNullable<RaceNow["run"]>) => (costIsSure(run) ? money(run.spentUsd) : run.spentUsd > 0 ? `${money(run.spentUsd)} or more` : "not known");
 const pct = (r: number | null) => (r === null ? "none" : `${Math.floor(r * 100)}%`);
 
 /**
@@ -182,8 +184,8 @@ export function glanceOf(now: ShellNow): Glance[] {
     // Read down, it is one sentence: "94% right", "on has-proof".
     const [on, cost, ended] = [last.rule.length > NAME ? `of ${best?.asked ?? 0} asked` : `on ${last.rule}`, money(last.run.spentUsd), last.endedAt ? when(last.endedAt) : null];
     race(
-      { value: best && best.rightRate !== null ? `${pct(best.rightRate)} right` : "None right", reading: apart ? on : small(on, `cost ${cost}`, ...(ended ? [ended] : [])), opens: REFS.race(last.rule) },
-      { value: cost, reading: ended ?? "Its time was not kept." },
+      { value: best && best.rightRate !== null ? `${pct(best.rightRate)} right` : "None right", reading: apart ? on : small(on, `cost ${costOf(last.run)}`, ...(ended ? [ended] : [])), opens: REFS.race(last.rule) },
+      costIsSure(last.run) ? { value: cost, reading: ended ?? "Its time was not kept." } : last.run.spentUsd > 0 ? { value: cost, reading: small("or more", ...(ended ? [ended] : [])) } : { value: "Not known", reading: ended ?? "Its time was not kept." },
     );
   }
   figures.push(brief);
@@ -199,7 +201,7 @@ export function needViews(now: ShellNow): (p: Pointer) => EntityView | null {
     if (p.app !== APP) return null;
     if (p.type === "people" && p.id === REFS.people.id) {
       const rows = (now.waiting ?? []).map((w) => ({ label: w.name, value: `waits since ${when(w.since)}`, opens: REFS.people }));
-      return view(REFS.people, now.waiting === null ? "Lines could not read who waits just now" : rows.length ? "People waiting for your yes" : "No one waits for your yes", rows, "Lines' accounts", "Settings, People: Member, Admin, or No on each row.");
+      return view(REFS.people, now.waiting === null ? "Lines could not read who waits just now" : rows.length ? "People waiting for your yes" : "No one waits for your yes", rows, "Lines' accounts", `Settings, People: ${now.waiting === null ? "it says why they could not be read" : rows.length ? "Member, Admin, or No on each row" : "anyone who asks to join shows there"}.`);
     }
     if (p.type === "sent") {
       const d = (now.sent ?? []).find((x) => x.key === p.id);
@@ -212,7 +214,7 @@ export function needViews(now: ShellNow): (p: Pointer) => EntityView | null {
       const rows = race.run.models.map((m) => ({ label: m.id, value: `${pct(m.rightRate)} right of ${m.asked}; ${linesOfModel(m).length ? linesShort(linesOfModel(m)) : "it proposes no lines"}`, opens: REFS.rule(race.rule) }));
       const s = now.rules.find((r) => r.id === race.rule)?.signedLines ?? [];
       if (s[0]) rows.push({ label: "Signed now", value: `${s[0].model}, ${linesShort(s)}`, opens: REFS.rule(race.rule) });
-      return view(REFS.race(race.rule), `${race.rule}'s last race`, rows, `The race of ${race.endedAt ? when(race.endedAt) : "now"}, ${money(race.run.spentUsd)}`, "Rules: Race on its row opens the race, where Sign these lines is, signed by your typed press.");
+      return view(REFS.race(race.rule), `${race.rule}'s last race`, rows, `The race of ${race.endedAt ? when(race.endedAt) : "now"}, ${costOf(race.run)}`, now.owner ? "Rules: Race on its row opens the race, where Sign these lines is, signed by your typed press." : "Rules: its row opens the race, and the owner signs these lines there.");
     }
     if (p.type === "glance" && p.id === "waiting") {
       const rows: Row[] = [
@@ -221,12 +223,12 @@ export function needViews(now: ShellNow): (p: Pointer) => EntityView | null {
         ...proposedOf(now).map((x) => ({ label: x.race.rule, value: `proposed lines for ${x.model}, not signed`, opens: goes(REFS.race(x.race.rule)) })),
       ];
       const unread = unreadIn(now).what.map((u) => ({ label: "Not read just now", value: u.what, opens: u.at }));
-      return view(REFS.waitingAll, rows.length ? "Waiting for your yes" : unread.length ? "Lines could not read what waits just now" : "Nothing waits for your yes", [...rows, ...unread], "Lines' accounts, drafts sent, and races", "Each row opens what waits.");
+      return view(REFS.waitingAll, rows.length ? "Waiting for your yes" : unread.length ? "Lines could not read what waits just now" : "Nothing waits for your yes", [...rows, ...unread], "Lines' accounts, drafts sent, and races", rows.length || unread.length ? "Each row opens what waits." : "Needs you: what waits shows there.");
     }
     if (p.type === "glance" && p.id === "rules") {
       const unread = now.rulesRead === false;
-      const rows = (unread ? [] : now.rules).map((r) => ({ label: r.id, value: r.state === "signed" ? `signed${r.signedLines?.[0] ? `: ${r.signedLines[0].model}, ${linesShort(r.signedLines)}${oneSided(r.signedLines) ? "; one side only" : ""}` : ""}` : r.state === "draft" ? "a draft" : r.state, opens: REFS.rule(r.id) }));
-      return view(REFS.rules, unread ? "Lines could not read its rules just now" : rows.length ? "Rules, signed and drafts" : "No rules yet", rows, "Rules, as Rules reads them", "Rules: each row.");
+      const rows = (unread ? [] : now.rules).map((r) => ({ label: r.id, value: r.state === "signed" ? `signed${r.signedLines?.[0] ? `: ${r.signedLines[0].model}, ${linesShort(r.signedLines)}${onlySide(r.signedLines) ? "; one side only" : ""}` : ""}` : r.state === "draft" ? "a draft" : r.state, opens: REFS.rule(r.id) }));
+      return view(REFS.rules, unread ? "Lines could not read its rules just now" : rows.length ? "Rules, signed and drafts" : "No rules yet", rows, "Rules, as Rules reads them", `Rules: ${unread ? "it says why they could not be read" : rows.length ? "each row" : "New rule writes one"}.`);
     }
     if (p.type === "glance" && p.id === "brief") {
       const b = now.brief;

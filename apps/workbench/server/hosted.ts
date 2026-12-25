@@ -18,6 +18,7 @@ import { type RaceKit, raceRoutes } from "./race.ts";
 import { type ReadKit, readRoutes } from "./read-routes.ts";
 import { behindOf, runningRoutes } from "./running.ts";
 import { setupRoutes } from "./setup/hosted-setup.ts";
+import { asking, LOOK_AGAIN, MOVED, READ_AGAIN, type Step, stepOf, trouble } from "./trouble.ts";
 import type { SettingsPool } from "./settings.ts";
 import { admin, AT, callback, member, enterCode, NOT_PROVED_YES, refused, ROUTES, sendCode, signIn, signOut, who } from "./sign-in.ts";
 
@@ -85,8 +86,6 @@ export function repoOf(env: Env): { owner: string; repo: string; branch: string;
 const NOT_SET = "This Lines does not know which GitHub repo its rules are in. Its owner sets LINES_RULES_REPO and LINES_RULES_BRANCH, or LINES_RULES_VIA, on Vercel. Nothing changed.";
 const SIGN_IN_AGAIN = "Your GitHub sign-in has ended. Sign in again. Nothing changed.";
 const NO_GITHUB = "GitHub is not a way into your account, and this Lines does not write for you through its own GitHub App: its owner keeps no key for it, or set own tokens only. Add GitHub in Settings, Integrations, or ask the owner. Nothing changed.";
-const GITHUB = "GitHub could not do that. Check that your GitHub App is installed on the repo your rules are in, and that you can write to it.";
-const MOVED = "The rules changed since this page read them, so nothing was saved. Look again, then press again.";
 
 export const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const FINGERPRINT = /^sha256:[a-f0-9]{64}$/;
@@ -127,11 +126,12 @@ async function askedOf(request: Request): Promise<Asked | null> {
 }
 
 /** How long each part of a press took, for the page: the standard Server-Timing header, in ms. It says nothing but times. */
-function timings(clock: () => number) {
+function timings(clock: () => number, step: Step) {
   const parts: string[] = [];
   return {
     async of<T>(name: "read" | "accept" | "commit", work: () => Promise<T>): Promise<T> {
       const from = clock();
+      step.doing = name;
       const got = await work();
       parts.push(`${name};dur=${Math.max(0, clock() - from).toFixed(1)}`);
       return got;
@@ -143,24 +143,33 @@ function timings(clock: () => number) {
 /** The time, as a yes records it: to the thousandth, or a line signed within a second of its race would read as signed before it. */
 export const timeOf = (now: () => number): string => new Date(now()).toISOString();
 
-/** The admin's repo, with their own token, or the answer to give instead. And what to say when GitHub did not do it. */
+/** A person's token, which is kept in the database, as is the key of Lines' own App. */
+export const theirToken = (a: Admin, step: Step): Promise<string | null> => {
+  step.doing = "token";
+  return asking("the database", () => a.token());
+};
+
+/** The admin's repo, with their own token, or the answer to give instead. What its door throws is known as GitHub's: server/trouble.ts. */
 export function repoDoor(rules: Rules, env: Env, send?: typeof fetch | undefined) {
-  const at = async (a: Admin) => {
+  const at = async (a: Admin, step: Step = { route: "A read of the rules", doing: "start", next: READ_AGAIN }) => {
     const repo = repoOf(env);
-    const token = await a.token();
-    if (!repo) return no(500, NOT_SET);
-    if (!token) return a.github ? no(401, SIGN_IN_AGAIN, { again: true }) : no(403, NO_GITHUB);
-    /** Lines' own pull requests still open, where a yes goes into one: server/pulls.ts. Null where a yes is a commit, GitHub did not say, or no way to ask it was handed in. */
-    const open = () => (repo.via === "pr" && send ? openPulls(repo, token, send) : Promise.resolve(null));
-    return { ...repo, open, door: rules.githubRepo({ token, owner: repo.owner, repo: repo.repo, branch: repo.branch, ...(repo.via === "pr" ? { pullRequest: true } : {}) }) };
+    try {
+      const token = await theirToken(a, step);
+      if (!repo) return no(500, NOT_SET);
+      if (!token) return a.github ? no(401, SIGN_IN_AGAIN, { again: true }) : no(403, NO_GITHUB);
+      /** Lines' own pull requests still open, where a yes goes into one: server/pulls.ts. Null where a yes is a commit, GitHub did not say, or no way to ask it was handed in. */
+      const open = () => (repo.via === "pr" && send ? openPulls(repo, token, send) : Promise.resolve(null));
+      const gitHub = rules.githubRepo({ token, owner: repo.owner, repo: repo.repo, branch: repo.branch, ...(repo.via === "pr" ? { pullRequest: true } : {}) });
+      const door: ReturnType<Rules["githubRepo"]> = {
+        read: () => ((step.doing = "read"), asking("GitHub", () => gitHub.read())),
+        write: (result, from) => ((step.doing = "commit"), asking("GitHub", () => gitHub.write(result, from))),
+      };
+      return { ...repo, open, door };
+    } catch (e) {
+      return trouble(e, step);
+    }
   };
-  /** What went wrong. packages/rules' own words are fit to show, and hold no token. Any other error's may not be. */
-  const trouble = (e: unknown): Response => {
-    const { name, stale, message } = (e ?? {}) as { name?: unknown; stale?: unknown; message?: unknown };
-    if (stale === true) return no(409, MOVED, { stale: true });
-    return no(502, ["RepoError", "IssuesError"].includes(String(name)) && typeof message === "string" && !/gh[a-z]_/.test(message) ? message : GITHUB);
-  };
-  return { at, trouble };
+  return { at };
 }
 
 /**
@@ -204,11 +213,12 @@ export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number
   const rulesAt = repoOf(env);
   // One with no GitHub writes through Lines' own GitHub App, where the owner kept its key: C6. Never by another person's token.
   const outside = { ...given, ...(!given.appToken && base && rulesAt ? { appToken: () => appToken(env, base as () => AppPool, rulesAt, given.send ? { send: given.send } : {}) } : {}) };
-  const { at, trouble } = repoDoor(rules, env, given.send);
+  const { at } = repoDoor(rules, env, given.send);
 
   const behind = behindOf(given.race, rules);
-  const read = admin(async (_request, a) => {
-    const repo = await at(a);
+  const read = admin(async (request, a) => {
+    const step = stepOf(request, READ_AGAIN);
+    const repo = await at(a, step);
     if (repo instanceof Response) return repo;
     try {
       const got = await repo.door.read();
@@ -224,7 +234,7 @@ export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number
       const waits = away ? null : await behind(got.files, got.at).catch(() => null);
       return answer(200, { files, ...(waits ? { behind: waits } : {}), ...(away ? { elsewhere: away } : {}), ...(pulls ? { pulls } : {}), at: got.at, repo: `${repo.owner}/${repo.repo}`, branch: repo.branch, via: repo.via });
     } catch (e) {
-      return trouble(e);
+      return trouble(e, step);
     }
   }, outside);
 
@@ -233,21 +243,22 @@ export function hostedRoutes(rules: Rules, given: Outside & { now?: () => number
     if (!asked) return no(400, "That is not a press Lines knows. Nothing changed.");
     if (asked.do === "where" && a.role !== "owner") return no(403, "Only this Lines' owner says where a rule runs. Nothing changed.");
     if (!a.proved) return no(403, NOT_PROVED_YES);
-    const repo = await at(a);
+    const step = stepOf(request, LOOK_AGAIN);
+    const repo = await at(a, step);
     if (repo instanceof Response) return repo;
     // Who pressed, and when, are the server's to say, never the page's.
     const given: Given = { by: a.handle, at: timeOf(now), via: "hosted", proved: true };
     try {
       const clash = clashOf(await repo.open(), asked.id);
       if (clash) return clash;
-      const took = timings(clock);
+      const took = timings(clock, step);
       const before = await took.of("read", () => repo.door.read());
       const result = await took.of("accept", () => (asked.do === "where" ? moveRule(rules, before.files, asked, given) : asked.do === "convert" ? rules.convert(before.files, asked.draft, given) : rules.giveYes(before.files, { kind: asked.do, rule: asked.id, ...("words" in asked ? { words: asked.words } : {}) }, given)));
       if (!result.ok) return result.stale === true ? no(409, MOVED, { stale: true }) : no(409, result.why);
       const saved = await took.of("commit", () => repo.door.write(result, before.at));
       return answer(200, { at: saved.at, url: saved.url ?? null, via: repo.via }, took.header());
     } catch (e) {
-      return trouble(e);
+      return trouble(e, step);
     }
   }, outside);
 

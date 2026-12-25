@@ -28,6 +28,12 @@ const LABEL = /\b([A-Z][A-Za-z]*Error) (4\d\d)\b/;
 /** The lane's label for a call not answered: an error's name and a 5xx status, or a timeout's name alone. */
 const NO_ANSWER = /\b(?:([A-Z][A-Za-z]*Error) (5\d\d)|((?=[A-Z])[A-Za-z]*(?:Timeout|Abort)[A-Za-z]*Error))\b(?! \d)/;
 
+/**
+ * Whether a call that failed cost nothing: the Gateway said no to it before any model was asked. One that timed out, or was tried again
+ * after a try that may have been answered, is not known to. server/race.ts counts by the same, as REFUSED.
+ */
+export const costNothing = (label: string): boolean => /(?:^|\s)(?!\w*Retry)\w+Error 4(?!08)\d\d\b/.test(label);
+
 /** One refused call's words, from the lane's label: the error's name and its status. Nothing the call sent. */
 export const refusedWords = (name: string, status: number): string => (status === 403 ? ZDR_REFUSED : REFUSED(`${name} ${status}`));
 

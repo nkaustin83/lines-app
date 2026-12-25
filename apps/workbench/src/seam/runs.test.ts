@@ -7,6 +7,7 @@ import { register } from "node:module";
 
 import type { Race } from "../ruleset/race.ts";
 import type { RaceProgress } from "../ruleset/race-track.tsx";
+import { linesSeam } from "./lines-seam.ts";
 import { type BriefToday, draftStep, runBook, yesStep } from "./runs.ts";
 
 // The base's own contracts, as written: its source imports without extensions, so a resolve hook in this test alone tries ".ts".
@@ -33,7 +34,7 @@ const scripted = (states: readonly (readonly Race[])[]) => {
 
 test("a race is a run: each new count back is one event, numbered from 0 with no gap, live, to its end; a late listener hears it all", async () => {
   const s = scripted([[race(progress(0, 0))], [race(progress(2, 10))], [race(progress(3, 10))], [race(progress(5, 30))], [race(progress(7, 40), { why: null })]]);
-  const book = runBook({ races: s.races, wait: async () => {} });
+  const book = runBook({ mine: true, races: s.races, wait: async () => {} });
   const heard: ProgressEvent[] = [];
   await book.refresh();
   const stop = book.events("race:r1", (e) => heard.push(e));
@@ -50,7 +51,7 @@ test("a race is a run: each new count back is one event, numbered from 0 with no
 });
 
 test("a race's proposed lines are its output, and signing stays the typed press in Rules: no proposal, nothing signed", async () => {
-  const book = runBook({ races: async () => [race(progress(7, 40), { why: null })] });
+  const book = runBook({ mine: true, races: async () => [race(progress(7, 40), { why: null })] });
   await book.refresh();
   const [out] = book.outputs("race:r1");
   assert.equal(out!.title, "made-up/swift-1's proposed lines for type");
@@ -59,7 +60,7 @@ test("a race's proposed lines are its output, and signing stays the typed press 
 });
 
 test("a race no call answered failed, and says why; its output says it proposes no lines, and why", async () => {
-  const book = runBook({ races: async () => [race(progress(1, 1, 1), { why: "No call answered.", line: false })] });
+  const book = runBook({ mine: true, races: async () => [race(progress(1, 1, 1), { why: "No call answered.", line: false })] });
   await book.refresh();
   assert.equal(book.run("race:r1")!.stage, "failed");
   const events: ProgressEvent[] = [];
@@ -72,7 +73,7 @@ test("a race going is in Current work until it ends, and the book reads the serv
   const s = scripted([[race(progress(1, 5))], [race(progress(3, 20))], [race(progress(5, 40), { why: null })]]);
   let reads = 0;
   const seen: string[][] = [];
-  const book = runBook({ races: async () => (reads++, s.races()), wait: async () => void seen.push(book.going().map((r) => r.id)) });
+  const book = runBook({ mine: true, races: async () => (reads++, s.races()), wait: async () => void seen.push(book.going().map((r) => r.id)) });
   await book.refresh();
   assert.deepEqual(seen, [["race:r1"], ["race:r1"]]);
   assert.deepEqual(book.going(), []);
@@ -83,7 +84,7 @@ test("a race going is in Current work until it ends, and the book reads the serv
 
 test("a read that fails changes nothing kept", async () => {
   let fail = false;
-  const book = runBook({ races: async () => (fail ? null : [race(progress(7, 40), { why: null })]) });
+  const book = runBook({ mine: true, races: async () => (fail ? null : [race(progress(7, 40), { why: null })]) });
   await book.refresh();
   fail = true;
   await book.refresh();
@@ -92,7 +93,7 @@ test("a read that fails changes nothing kept", async () => {
 
 test("the morning Brief is a run that is done: what it filed and asked, and each card; with no time, it is no run", async () => {
   const b: BriefToday = { at: "2026-12-17T14:00:00.000Z", filed: 2, asked: 1, items: [{ subject: "vercel/eve#12", rule: "type", pick: "bug", filed: true }, { subject: "vercel/eve#13", rule: "type", pick: "enhancement", filed: false }, { subject: "vercel/eve#14", rule: "area", pick: null, filed: false }] };
-  const book = runBook({ brief: async () => b });
+  const book = runBook({ mine: true, brief: async () => b });
   await book.refresh();
   const [run] = book.runs();
   assert.deepEqual(run, { id: "brief:2026-12-17T14:00:00.000Z", title: "The morning Brief.", stage: "done", trouble: { trouble: "none" } });
@@ -107,13 +108,13 @@ test("the morning Brief is a run that is done: what it filed and asked, and each
       ["vercel/eve#14", "area asked you."],
     ],
   );
-  const none = runBook({ brief: async () => ({ ...b, at: null }) });
+  const none = runBook({ mine: true, brief: async () => ({ ...b, at: null }) });
   await none.refresh();
   assert.deepEqual(none.runs(), []);
 });
 
 test("an eve draft is a run of this page: the rule as eve wrote it, a draft until the owner converts it", () => {
-  const book = runBook({});
+  const book = runBook({ mine: true });
   const heard: string[] = [];
   book.watch(() => heard.push("changed"));
   book.note(draftStep(1, { id: "stale", question: "Is this issue stale?", options: [{ id: "stale", sentence: "It is stale." }, { id: "fresh", sentence: "It is not." }] }, false, false, "2026-12-17T22:00:00.000Z"));
@@ -126,7 +127,7 @@ test("an eve draft is a run of this page: the rule as eve wrote it, a draft unti
 });
 
 test("a yes that becomes a pull request: its output links the pull request; a yes by commit links the commit, and one with no web address says so", () => {
-  const book = runBook({});
+  const book = runBook({ mine: true });
   const pull = ["https://github.com", "ana", "rules", "pull", "7"].join("/");
   book.note(yesStep(1, "stale", "Your press for stale is in a pull request.", { url: pull, via: "pr" }, "2026-12-17T22:00:00.000Z"));
   const [run] = book.runs();
@@ -148,7 +149,7 @@ test("a yes that becomes a pull request: its output links the pull request; a ye
 
 test("what a race's lines would do is not said before the rules have been read, since a rule that runs only when asked files nothing", async () => {
   let asked: boolean | null = null;
-  const book = runBook({ races: async () => [race(progress(7, 40), { why: null })], asked: () => asked });
+  const book = runBook({ mine: true, races: async () => [race(progress(7, 40), { why: null })], asked: () => asked });
   const says = async () => {
     await book.refresh();
     const [o] = book.outputs("race:r1");
@@ -159,4 +160,102 @@ test("what a race's lines would do is not said before the rules have been read, 
   assert.match((await says()) ?? "", /as likely\./);
   asked = false;
   assert.match((await says()) ?? "", /^Below 0\.8, it asks you\./);
+});
+
+/** One answer that comes when it is let go. */
+const later = <T>() => {
+  let give = (_: T) => {};
+  const it = new Promise<T>((done) => (give = done));
+  return { it, give };
+};
+const soon = () => new Promise<string>((done) => setTimeout(() => done("still waits"), 20));
+const DONE = race(progress(7, 40), { why: null });
+const NO_BRIEF: BriefToday = { at: null, filed: 0, asked: 0, items: [] };
+
+test("Runs is told that there are none only once the server has said so: the races, and the last Brief", async () => {
+  const [races, brief] = [later<readonly Race[]>(), later<BriefToday>()];
+  const book = runBook({ mine: true, races: () => races.it, brief: () => brief.it });
+  const seam = linesSeam({ owner: "made-up-owner", runs: book });
+  const said = seam.runs().then((all) => all.map((r) => r.id));
+  assert.equal(await Promise.race([said, soon()]), "still waits", "before anything was asked");
+  void book.refresh();
+  assert.equal(await Promise.race([said, soon()]), "still waits", "while both are asked");
+  races.give([]);
+  assert.equal(await Promise.race([said, soon()]), "still waits", "no race, and the last Brief not said yet");
+  brief.give(NO_BRIEF);
+  assert.deepEqual(await said, []);
+  assert.equal(book.waits(), null);
+});
+
+test("a book that reads nothing of a server knows its runs at once", async () => {
+  const book = runBook({ mine: true });
+  assert.equal(book.waits(), null);
+  assert.deepEqual(await linesSeam({ owner: "made-up-owner", runs: book }).runs(), []);
+});
+
+test("a first read that fails says why, one press reads both again, and a later one that fails takes nothing back", async () => {
+  let [races, brief]: [() => Promise<readonly Race[] | { why: string } | null>, () => Promise<BriefToday | { why: string } | null>] = [async () => ({ why: "Made up: no database" }), async () => ({ why: "Lines could not read the last Brief." })];
+  const book = runBook({ mine: true, races: () => races(), brief: () => brief() });
+  const heard: unknown[] = [];
+  book.watch(() => heard.push(book.waits()));
+  assert.equal(book.waits(), "reading", "before the first read, it is about to be");
+  await book.refresh();
+  assert.deepEqual([book.waits(), book.why()], ["unread", "Made up: no database. Lines could not read its runs. None of them shows here yet."]);
+  // The races come, and the last Brief does not: what is missing is not left out in silence.
+  races = async () => [DONE];
+  heard.length = 0;
+  await book.refresh();
+  assert.deepEqual([book.waits(), book.why()], ["unread", "Lines could not read the last Brief. Lines could not read its runs. None of them shows here yet."]);
+  assert.equal(heard[0], "reading", "a press says at once that they are being read");
+  // One that failed with no words, and one that threw.
+  for (const how of [async () => null, async () => Promise.reject(new Error("x"))]) {
+    brief = how;
+    await book.refresh();
+    assert.equal(book.why(), "Lines could not read its runs. None of them shows here yet.");
+  }
+  const all = linesSeam({ owner: "made-up-owner", runs: book }).runs();
+  brief = async () => NO_BRIEF;
+  await book.refresh();
+  assert.equal(book.waits(), null);
+  assert.deepEqual((await all).map((r) => r.id), ["race:r1"], "a page that waited is given them");
+  races = async () => ({ why: "Made up: no database" });
+  await book.refresh();
+  assert.deepEqual([book.waits(), book.runs().length], [null, 1]);
+});
+
+test("while a race goes and the last Brief could not be read, the page says so, and does not turn with each look at the race", async () => {
+  const going = race(progress(1, 3));
+  let looks = 0;
+  const heard: unknown[] = [];
+  const book = runBook({ mine: true, races: async () => (++looks < 5 ? [going] : [DONE]), brief: async () => ({ why: "Made up" }), wait: async () => {} });
+  book.watch(() => heard.push(book.waits()));
+  await book.refresh();
+  assert.equal(looks, 5);
+  assert.deepEqual([...new Set(heard.slice(1))], ["unread"], JSON.stringify(heard));
+});
+
+test("the book knows which rules have a race to read: one that found something, or one going; and none before the races are read", async () => {
+  const of = (rule: string, more: object) => ({ ...DONE, id: rule, rule, ...more });
+  let races: () => Promise<readonly Race[] | { why: string }> = async () => ({ why: "Made up: no database" });
+  const book = runBook({ mine: true, races: () => races(), wait: async () => {} });
+  await book.refresh();
+  assert.deepEqual(book.raced(), []);
+  let looks = 0;
+  const all = [of("type", {}), of("area", {}), of("type", { id: "older" }), of("stopped", { run: null })] as readonly Race[];
+  races = async () => (++looks === 1 ? [{ ...race(progress(1, 3)), rule: "priority" }, ...all] : all);
+  const heard: string[] = [];
+  book.watch(() => heard.push(book.raced().join()));
+  await book.refresh();
+  assert.ok(heard.includes("area,priority,type"), JSON.stringify(heard));
+  assert.deepEqual(book.raced(), ["area", "type"], "one that ended with nothing found has nothing to read");
+});
+
+test("the runs are in the order they began, whichever read ends first", async () => {
+  const brief = later<BriefToday>();
+  const book = runBook({ mine: true, races: async () => [DONE], brief: () => brief.it });
+  const read = book.refresh();
+  book.note(yesStep(1, "type", "Saved.", { url: null, via: "commit" }, "2026-12-18T09:00:00.000Z"));
+  brief.give({ ...NO_BRIEF, at: "2026-12-17T14:00:00.000Z" });
+  await read;
+  assert.deepEqual(book.runs().map((r) => r.id), ["brief:2026-12-17T14:00:00.000Z", "race:r1", "yes:1"]);
 });

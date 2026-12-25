@@ -33,7 +33,7 @@ const setUp = (how: { env?: Env; signedIn?: boolean; token?: boolean; read?: () 
     api: {
       getSession: async () => (how.signedIn === false ? null : { session: { id: "s" }, user: { login: "Ana", githubId: "7" } }),
       listUserAccounts: async () => [{ id: "a", providerId: "github" }],
-      getAccessToken: async () => (how.token === false ? Promise.reject(new Error("the token has ended")) : { accessToken: TOKEN }),
+      getAccessToken: async () => (how.token === false ? Promise.reject(Object.assign(new Error("the token has ended"), { name: "APIError", status: "BAD_REQUEST", statusCode: 400 })) : { accessToken: TOKEN }),
     },
   };
   const outside = { env: { ...ENV, ...how.env }, auth: () => auth, now: () => NOW, ...(how.clock ? { clock: how.clock } : {}) };
@@ -142,20 +142,23 @@ test("rules that moved are said as that, from either end", async () => {
   }
 });
 
-test("GitHub failing is said in words that hold nothing it knows", async () => {
+test("GitHub failing is said in words that hold nothing it knows, and send no one to look at their GitHub App", async (t) => {
+  const logged = t.mock.method(console, "error", () => {});
   const breaks = () => { throw new Error(`401 for ${TOKEN}`); };
   for (const [method, how] of [["GET", { read: breaks }], ["POST", { read: breaks }], ["POST", { write: breaks }]] as const) {
     const got = await setUp(how).ask(method, RULES, method === "POST" ? DRAFT : undefined);
     assert.equal(got.status, 502);
-    assert.match(String(got.body["why"]), /GitHub App is installed/);
-    assert.ok(!JSON.stringify(got.body).includes(TOKEN));
+    assert.match(String(got.body["why"]), /^Lines asked GitHub, and could not use what came back\. (Read|Look) again/);
+    assert.ok(!JSON.stringify([got.body, logged.mock.calls.map((c) => c.arguments)]).includes(TOKEN));
   }
+  assert.equal(logged.mock.callCount(), 3);
 });
 
-test("packages/rules' own words for what went wrong are shown, unless they hold a token", async () => {
+test("packages/rules' own words for what went wrong are shown, unless they hold a token", async (t) => {
+  t.mock.method(console, "error", () => {});
   const say = async (message: string, name: string) => String((await setUp({ read: () => { throw Object.assign(new Error(message), { name }); } }).ask("GET", RULES)).body["why"]);
   assert.match(await say("GitHub has no such place: the branch main.", "RepoError"), /^GitHub has no such place: the branch main\.$/);
-  for (const [m, n] of [["what it knows", "Error"], [`no such place ${TOKEN}`, "RepoError"]] as const) assert.match(await say(m, n), /^GitHub could not do that\. Check/);
+  for (const [m, n] of [["what it knows", "Error"], [`no such place ${TOKEN}`, "RepoError"]] as const) assert.equal(await say(m, n), "Lines asked GitHub, and could not use what came back. Read again in a minute.");
 });
 
 test("when the GitHub token has ended, it says to sign in again, and never uses any other", async () => {

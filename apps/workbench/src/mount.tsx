@@ -7,6 +7,7 @@ import { AppMount, appStore, defaultSettings, type KeyStore, modeShown, type Mou
 import { type ComponentProps, StrictMode, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 
+import { drawnIn, FIGURES, WORDS } from "./first-fonts.ts";
 import { defaults, looks, MARK } from "./page.ts";
 import { builtAt, project } from "./rules/rule-files.ts";
 import { AS_BUILT } from "./rules/rule-views.ts";
@@ -56,7 +57,7 @@ export const seamOver = (door: RulesDoor, owner: string, where: string | null, s
       const { rules, items, yeses, brief, elsewhere } = now;
       // A member's page reads what it was built with, whenever it reads: the time is the build's, and never now.
       const readAt = where === null ? null : now.readAt;
-      return { rules, yeses, readAt: readAt ?? builtAt, how: readAt === null || where === null ? AS_BUILT : where, ...(where === null ? { heads: "Rules, as the page was built" } : {}), more: inFloat(items, brief, elsewhere === true || door.readOnly) };
+      return { rules, yeses, readAt: readAt ?? builtAt, how: readAt === null || where === null ? AS_BUILT : where, ...(where === null ? { heads: "Rules, as the page was built" } : {}), more: inFloat(items, door.may, brief, elsewhere === true || door.readOnly), mine: door.may("sign") };
     },
   });
 };
@@ -140,7 +141,7 @@ function Mounted({ door, runs, people: peopleOf, shell, unread = ALL_READ, ...pr
   }, [runs]);
   const { here, pages, bodies = {}, asksToJoin } = shell;
   const bench = {
-    frame: (parts: MountParts) => <LinesFrame parts={parts} rules={door} asksToJoin={asksToJoin} here={here} pages={pages ?? null} bodies={bodies} mode={settings.value.mode} onMode={(mode) => settings.onChange({ mode })} />,
+    frame: (parts: MountParts) => <LinesFrame parts={parts} rules={door} runs={runs} asksToJoin={asksToJoin} here={here} pages={pages ?? null} bodies={bodies} mode={settings.value.mode} onMode={(mode) => settings.onChange({ mode })} />,
     ...(pages ? { settings: () => <SettingsRows pages={pages} waiting={here.waiting} /> } : {}),
   };
   return <AppMount {...props} {...(people ? { people } : {})} settings={settings} bench={bench} places={runs ? placesWith(going, notRead) : placesSaying(notRead)} />;
@@ -161,11 +162,12 @@ export function mountWorkbench({ door, seam, plug, me, chat, runs, store, unread
   const plant = import.meta.env.DEV ? plantFromUrl() : undefined;
   const root = document.getElementById("root");
   if (!root) throw new Error("The workbench page has no root element.");
-  createRoot(root).render(
+  const page = (
     <StrictMode>
       <ShellPage>
         <Mounted door={door} app={{ id: "lines", name: "Lines", scope: project ? `${project}'s issues` : "Decision rules", mark: { image: MARK } }} me={me} seam={seam} plug={plug} agent="eve" chat={chat} surfaces={surfaces} looks={looks} defaults={defaults} plant={plant} runs={runs} shell={shell} unread={unread} {...(store ? { store } : {})} {...(people ? { people } : {})} />
       </ShellPage>
-    </StrictMode>,
+    </StrictMode>
   );
+  drawnIn([WORDS, FIGURES], () => createRoot(root).render(page));
 }

@@ -42,6 +42,21 @@ test("it tells the rules, how each has done, the races' counts, and the last Bri
   assert.doesNotMatch(JSON.stringify(state), /U0OWNER|tkt_|dec_/, "and no one's Slack id, and no ticket's");
 });
 
+test("a rule asked twice about one issue counts once, by its newest card, and another rule or another issue is its own", async () => {
+  const again = (n: number, of: number, more: Partial<Ticket> = {}) => ticket(n, { subject: `made-up/sandbox#${of}`, ...more });
+  const soFar = async (...tickets: Ticket[]) => ((await linesState({ ...from, store: async () => ({ list: () => tickets, briefs: () => [] }) })) as any).theBrief.soFar;
+  const waits = ticket(4, { band: "unsure", floor: true, probability: null, modelId: null });
+  const likely = { band: "likely" as const };
+  // Each card has a ticket for each option: two, here, of one decision.
+  const second = again(9, 4, { ...likely, decisionId: again(8, 4).decisionId, pick: "idea", rank: 1 });
+  assert.deepEqual(await soFar(waits, again(8, 4, likely), second), { "kind-of": { asked: 1, sure: 0, likely: 1, unsure: 0, onItsFloor: 0, became: { "waiting for a person": 1 } } });
+  // Where the newest was answered, none waits.
+  const yes = { ...likely, state: "applied" as const, appliedBy: "slack:T0:U0OWNER", ...did };
+  assert.deepEqual((await soFar(waits, again(8, 4, yes)))["kind-of"].became, { "picked by a person": 1 });
+  const apart = await soFar(waits, again(8, 5), again(10, 4, { rule: "size" }));
+  assert.deepEqual([apart["kind-of"].asked, apart.size.asked], [2, 1]);
+});
+
 test("what cannot be read is said to be, and the rest is still told", async () => {
   const broken = async () => {
     throw new Error("quoted words");

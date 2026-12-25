@@ -12,5 +12,5 @@ const response = await fetch(address, {
 if (response.status === 401) throw new Error("Lines refused the key. Look for it in Settings, Integrations, Applications.");
 const text = await response.text();
 const { result, error } = JSON.parse(text.split("\n").find((line) => line.startsWith("data: "))?.slice(6) ?? text);
-if (error || result.isError) throw new Error(error?.message ?? result.content[0].text);
+if (error || result.isError) throw new Error(error?.message ?? error ?? result.content[0].text);
 console.log(result.structuredContent);

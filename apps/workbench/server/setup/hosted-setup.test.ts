@@ -17,7 +17,10 @@ import { hostedRoutes, repoOf } from "../hosted.ts";
 import { madeUpAuth } from "../made-up-auth.mjs";
 import { forgetSettings, loadSettings, saveSetting, settingsEnv, settingsVersion } from "../settings.ts";
 import { type Auth, type Env, enterCode, ROUTES, sendCode, signInOptions } from "../sign-in.ts";
-import { SETUP, SETUP_ROUTES } from "./hosted-setup.ts";
+import type { Waits } from "../tries.ts";
+import { inMadeUpTime } from "../../test/made-up-time.ts";
+import { silentPool } from "../../test/silent-pool.ts";
+import { type Hurried, SETUP, SETUP_ROUTES, setupRoutes } from "./hosted-setup.ts";
 import { APP_NAME_MAX, hostedAppName } from "./manifest.ts";
 
 const ADDRESS = "https://lines.example";
@@ -82,6 +85,7 @@ after(async () => {
 beforeEach(async () => {
   for (const t of ["lines_session", "lines_account", "lines_user", "lines_verification", "lines_rate_limit", "lines_codes", "lines_settings", "lines_app"]) await made.db.query(`delete from "${t}"`);
   forgetSettings();
+  own = null;
   await loadSettings(made.pool as never, BASE);
   repoFiles = {};
   writes = [];
@@ -113,7 +117,9 @@ const rules = {
   // lines init's own change, packages/rules' ownerChange, as the command line makes it.
   ownerChange,
 };
-const routes = () => hostedRoutes(rules as never, outside);
+/** The setup page's own routes, over a database or a clock of a test's own, or null for all of them as they are. */
+let own: (() => ReturnType<typeof setupRoutes>) | null = null;
+const routes = () => own?.() ?? hostedRoutes(rules as never, outside);
 const route = (method: string, path: string) => routes().find((r) => r.method === method && r.path === path.split("?")[0])!;
 
 let places = 0;
@@ -146,7 +152,7 @@ const browser = () => {
     } catch {
       // A redirect.
     }
-    return { status: r.status, json, location: r.headers.get("location") };
+    return { status: r.status, json, text, location: r.headers.get("location") };
   };
   const b = {
     jar,
@@ -677,4 +683,285 @@ test("with no ownerChange to hand, the repo step keeps nothing, and says why", a
   const r = await hostedRoutes({ githubRepo: rules.githubRepo } as never, outside).find((x) => x.method === "POST" && x.path === SETUP)!.handler(b.ask(SETUP, { method: "POST", body: JSON.stringify({ do: "repo", rules: "dana/rules" }), headers: { "content-type": "application/json" } }));
   assert.equal(r.status, 409);
   assert.equal(env["LINES_RULES_REPO"], undefined);
+});
+
+/** Less time than a person has. */
+const QUICK: Waits = { ms: 80, every: 30, pause: 5 };
+type Pool = Parameters<typeof silentPool>[0];
+/** The setup page over this database, by this clock. */
+const over = (pool: Pool, now: () => number = Date.now, copy = setupRoutes) =>
+  void (own = () => copy(outside as never, { pool: () => pool as never, base: BASE, send, now, rules: rules as never, waits: { ask: QUICK, save: QUICK } } as Parameters<typeof setupRoutes>[1] & Hurried));
+/** A browser that gave the code and pressed Make the App, and the address GitHub sends it back to. */
+const begun = async (org?: string) => {
+  const b = browser();
+  await b.open();
+  const to = new URL(String((await b.press({ do: "manifest", ...(org ? { org } : {}) })).json["to"]));
+  return { b, back: `${SETUP_ROUTES.made}?code=good&state=${to.searchParams.get("state")}` };
+};
+const askedGitHub = () => sent.filter((s) => s.url.includes("/app-manifests/")).length;
+const isKept = async () => (await made.db.query(`select 1 from "lines_app"`)).rows.length === 1 && env["LINES_GITHUB_CLIENT_ID"] === "Iv23setup" && env["LINES_GITHUB_CLIENT_SECRET"] === "made-up-setup-secret";
+/** What a page says, without its marks. */
+const words = (html: string) => (/<body[^>]*>([\s\S]*)<\/body>/.exec(html)?.[1] ?? html).replace(/<[^>]+>/g, " ").replace(/&#39;/g, "'").replace(/\s+/g, " ").replace(/ \./g, ".").trim();
+const linksOf = (html: string) => [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+const NOTHING_LOST = "Not finished This Lines could not reach its database. Your App is made at GitHub. Its keys still wait there. They wait for one hour. Reload this page in a minute.";
+const MAY_BE = "Not finished This Lines could not reach its database. Your App's keys may not be kept. Reload this page in a minute to see. If not, delete that App at GitHub. Then make it again here.";
+const NOT_KEPT = "Not finished Lines could not keep your App's keys. Delete that App at GitHub. Then make it again here.";
+const APP_AT = "https://github.com/settings/apps/lines-lines-example-k3f9/advanced";
+/** What keeps the App's keys, and what is asked before its code is spent. */
+const KEEPS = /insert into "lines_app"/;
+const ASKS = /insert into "lines_settings" as s/;
+/** Every line in the log while `work` goes, which may hold no key, no code and no state. */
+const logOf = async (work: () => Promise<void>, secrets: string[]) => {
+  const real = console.error;
+  const lines: string[] = [];
+  console.error = (...a: unknown[]) => void lines.push(a.map(String).join(" "));
+  try {
+    await work();
+  } finally {
+    console.error = real;
+  }
+  for (const s of ["made-up-setup-secret", "Iv23setup", "code=", ...secrets]) assert.ok(!lines.join("\n").includes(s), `the log holds ${s}`);
+  assert.equal(holdsKey(lines.join("\n"), KEY), false);
+  return lines;
+};
+
+for (const done of [false, true])
+  test(`the database goes silent as the App's keys are kept, ${done ? "after" : "before"} it was done: the page says so and where to look, and looked at again it has them, with GitHub asked once`, async () => {
+    const { b, back } = await begun();
+    const db = silentPool(made.pool as never, { at: KEEPS, done });
+    over(db);
+    const log = await logOf(async () => {
+      const got = await b.call("GET", back);
+      assert.deepEqual([got.status, words(got.text), linksOf(got.text)], [503, MAY_BE, [APP_AT, "/setup.html"]]);
+      assert.ok(!/made-up-setup-secret|Iv23setup|good/.test(got.text) && !holdsKey(got.text, KEY), "no key is shown, nor the code");
+      // Still silent: the same words, and GitHub is not asked again.
+      assert.equal(words((await b.call("GET", back)).text), MAY_BE);
+    }, [back.split("state=")[1]!]);
+    assert.deepEqual([...new Set(log)], ["GET /eve/v1/lines/setup/made failed at keep-the-app, asking the database: Error"]);
+    assert.ok(db.lost > 2, "it was asked more than once each time");
+    db.back();
+    const again = await b.call("GET", back);
+    assert.deepEqual([again.status, again.location, askedGitHub(), await isKept()], [302, "/setup.html", 1, true]);
+    assert.equal(unseal(SECRET, String((await made.db.query(`select "sealed" from "lines_app"`)).rows[0]!["sealed" as never])), KEY.trim());
+  });
+
+for (const done of [false, true])
+  test(`the database is silent before the App's code is spent, ${done ? "and took the place all the same" : "and nothing was done"}: GitHub is not asked, and looked at again it goes on from there`, async () => {
+    const { b, back } = await begun();
+    const db = silentPool(made.pool as never, { at: ASKS, done });
+    over(db);
+    for (let n = 0; n < 2; n++) {
+      const got = await b.call("GET", back);
+      assert.deepEqual([got.status, words(got.text), got.location, askedGitHub()], [503, NOTHING_LOST, null, 0]);
+    }
+    db.back();
+    assert.deepEqual([(await b.call("GET", back)).location, askedGitHub(), await isKept()], ["/setup.html", 1, true]);
+  });
+
+test("a short silence at any question on the way ends as made, and no one is told of it", async (t) => {
+  for (const at of [/^select "name", "value" from "lines_settings"/, ASKS, KEEPS]) {
+    await made.db.query(`delete from "lines_app"`);
+    sent = [];
+    const { b, back } = await begun();
+    const db = silentPool(made.pool as never, { at, done: true, times: 1 });
+    over(db);
+    const got = await inMadeUpTime(t, () => b.call("GET", back));
+    assert.deepEqual([got.location, db.lost, askedGitHub(), await isKept()], ["/setup.html", 1, 1, true], String(at));
+  }
+});
+
+test("looked at again once the keys are kept, it ends on the setup page as made, whether or not this browser heard the first answer", async () => {
+  const { b, back } = await begun();
+  // The answer never came to the browser, so its cookie stands.
+  await route("GET", SETUP_ROUTES.made).handler(b.ask(back));
+  assert.equal(await isKept(), true);
+  assert.deepEqual([(await b.call("GET", back)).location, askedGitHub()], ["/setup.html", 1]);
+  // It came now, and took the cookie away.
+  assert.ok(![...b.jar.keys()].some((k) => k.includes("setup-state")));
+  assert.deepEqual([(await b.call("GET", back)).location, askedGitHub()], ["/setup.html", 1]);
+  // Two looks at the same moment, by a browser that holds the place already.
+  const twice = await begun();
+  const db = silentPool(made.pool as never, { at: ASKS, done: true });
+  over(db);
+  await twice.b.call("GET", twice.back);
+  db.back();
+  const both = await Promise.all([twice.b.call("GET", twice.back), twice.b.call("GET", twice.back)]);
+  assert.deepEqual([both.map((r) => r.status).sort(), askedGitHub()], [[302, 503], 2]);
+  own = null;
+  // Another App's address is not this one's.
+  const other = await begun();
+  other.b.jar.delete("__Secure-lines.setup-state");
+  assert.equal((await other.b.call("GET", other.back)).location, "/setup.html?trouble=state");
+});
+
+test("the keys were asked for by a look whose answer never came, and are not kept: GitHub is not asked twice, and the page says to wait, then where to delete that App", async () => {
+  for (const [org, at] of [[undefined, "https://github.com/settings/apps"], ["acme-co", "https://github.com/organizations/acme-co/settings/apps"]] as const) {
+    const { b, back } = await begun(org);
+    // Another copy of the server took the place, and ended with the keys.
+    let here = Date.now();
+    over(made.pool as never, () => here);
+    const id = createHash("sha256").update(back.split("state=")[1]!).digest("base64url");
+    await made.db.query(`insert into "lines_settings" ("name", "value") values ('app-asked', $1) on conflict ("name") do update set "value" = excluded."value"`, [JSON.stringify({ id, by: "another copy", at: here })]);
+    const soon = await b.call("GET", back);
+    assert.deepEqual([soon.status, words(soon.text)], [503, "Not finished Lines asked for your App's keys already. They may not be kept yet. Reload this page in a minute to see."]);
+    here += 61_000;
+    const later = await b.call("GET", back);
+    assert.deepEqual([later.status, words(later.text), linksOf(later.text), askedGitHub()], [500, NOT_KEPT, [at, "/setup.html"], 0]);
+  }
+});
+
+test("a database that answers with an error is not called silent: before the code nothing is lost, and after it the page says that the keys are not kept", async () => {
+  const refuses = (at: RegExp): Pool => ({ query: async (sql, values) => (at.test(sql) ? Promise.reject(Object.assign(new Error("made up"), { code: "42P01" })) : (made.pool as unknown as Pool).query(sql, values)) });
+  const { b, back } = await begun("acme-co");
+  // The table the key goes to is not there.
+  over(refuses(/"lines_app"/));
+  const before = await b.call("GET", back);
+  assert.deepEqual([before.status, words(before.text), askedGitHub()], [503, NOTHING_LOST.replace("This Lines could not reach its database.", "Lines could not do that."), 0]);
+  over(refuses(KEEPS));
+  const after = await b.call("GET", back);
+  assert.deepEqual([after.status, words(after.text), linksOf(after.text), askedGitHub()], [500, NOT_KEPT, ["https://github.com/organizations/acme-co/settings/apps/lines-lines-example-k3f9/advanced", "/setup.html"], 1]);
+});
+
+/** Another copy of the server: the same code, which knows nothing of what this one has asked for or holds. */
+let copies = 0;
+const anotherCopy = async () => ((await import(`./hosted-setup.ts?copy=${++copies}`)) as typeof import("./hosted-setup.ts")).setupRoutes;
+/** Silent at every question, on a copy that has to read its settings first, and on one that holds them. */
+const SILENCES = { "before the settings are read": () => (forgetSettings(), silentPool(made.pool as never, { done: false })), "after them": () => silentPool(made.pool as never, { done: false }) };
+const refusesTo = (at: RegExp): Pool => ({ query: async (sql, values) => (at.test(sql) ? Promise.reject(Object.assign(new Error("made up"), { code: "42P01" })) : (made.pool as unknown as Pool).query(sql, values)) });
+
+for (const [org, all] of [[undefined, "https://github.com/settings/apps"], ["acme-co", "https://github.com/organizations/acme-co/settings/apps"]] as const)
+  test(`the App's code was spent and its keys may not be kept${org ? ", for an org" : ""}: another copy of the server, while the database is silent, never says that they still wait at GitHub, and no copy asks twice`, async () => {
+    for (const [how, first] of [["silent", () => silentPool(made.pool as never, { at: KEEPS, done: false }) as Pool], ["refused", () => refusesTo(KEEPS)]] as const)
+      for (const [when, silence] of Object.entries(SILENCES)) {
+        await made.db.query(`delete from "lines_app"`);
+        await made.db.query(`delete from "lines_settings" where "name" = 'app-asked'`);
+        sent = [];
+        const about = `${how}, ${when}`;
+        let here = Date.now();
+        const { b, back } = await begun(org);
+        over(first(), () => here);
+        assert.equal(words((await b.call("GET", back)).text), how === "silent" ? MAY_BE : NOT_KEPT, about);
+        const other = await anotherCopy();
+        over(silence() as Pool, () => here, other);
+        for (let n = 0; n < 2; n++) {
+          const got = await b.call("GET", back);
+          assert.deepEqual([got.status, words(got.text), linksOf(got.text), askedGitHub()], [503, MAY_BE, [all, "/setup.html"], 1], about);
+        }
+        // The database answers again. That copy knows that they were asked for, and asks no more.
+        over(made.pool as never, () => here, other);
+        assert.match(words((await b.call("GET", back)).text), /^Not finished Lines asked for your App's keys already\. They may not be kept yet\./, about);
+        here += 61_000;
+        const later = await b.call("GET", back);
+        assert.deepEqual([later.status, words(later.text), linksOf(later.text), askedGitHub()], [500, NOT_KEPT, [all, "/setup.html"], 1], about);
+        over(silence() as Pool, () => here, other);
+        assert.equal(words((await b.call("GET", back)).text), MAY_BE, about);
+        // The first copy still has them, and keeps them.
+        over(made.pool as never, () => here);
+        assert.deepEqual([(await b.call("GET", back)).location, askedGitHub(), await isKept()], ["/setup.html", 1, true], about);
+      }
+  });
+
+test("a browser that held the place before the code was spent does not spend it again at another copy", async () => {
+  const { b, back } = await begun();
+  // Its first look took the place, and heard nothing.
+  over(silentPool(made.pool as never, { at: ASKS, done: true, times: 9 }) as Pool);
+  assert.equal(words((await b.call("GET", back)).text), NOTHING_LOST);
+  over(silentPool(made.pool as never, { at: KEEPS, done: false }) as Pool);
+  assert.equal(words((await b.call("GET", back)).text), MAY_BE);
+  over(made.pool as never, undefined, await anotherCopy());
+  assert.match(words((await b.call("GET", back)).text), /^Not finished Lines asked for your App's keys already\./);
+  assert.equal(askedGitHub(), 1);
+});
+
+test("the answer that said so was lost on the way: the copy that spent the code knows it all the same, silent or not", async () => {
+  for (const silence of Object.values(SILENCES)) {
+    await made.db.query(`delete from "lines_app"`);
+    sent = [];
+    const { b, back } = await begun();
+    // Kept, and this browser never heard: its cookie is as it was.
+    await route("GET", SETUP_ROUTES.made).handler(b.ask(back));
+    assert.deepEqual([await isKept(), askedGitHub()], [true, 1]);
+    over(silence() as Pool);
+    assert.equal(words((await b.call("GET", back)).text), MAY_BE);
+    own = null;
+    assert.deepEqual([(await b.call("GET", back)).location, askedGitHub()], ["/setup.html", 1]);
+  }
+});
+
+test("no answer said that the code was spent, and a minute later another copy says that the keys are not kept: from then on no page says that they wait", async () => {
+  let here = Date.now();
+  const { b, back } = await begun();
+  // Spent and not kept, and this browser never heard.
+  over(silentPool(made.pool as never, { at: KEEPS, done: false }) as Pool, () => here);
+  await route("GET", SETUP_ROUTES.made).handler(b.ask(back));
+  const other = await anotherCopy();
+  over(made.pool as never, () => here, other);
+  assert.match(words((await b.call("GET", back)).text), /^Not finished Lines asked for your App's keys already\./);
+  here += 61_000;
+  assert.equal(words((await b.call("GET", back)).text), NOT_KEPT);
+  for (const silence of Object.values(SILENCES)) {
+    over(silence() as Pool, () => here, other);
+    assert.equal(words((await b.call("GET", back)).text), MAY_BE);
+  }
+  // Nor is a database that answers with an error, the settings read, called silent here.
+  over(made.pool as never, () => here, other);
+  assert.equal(words((await b.call("GET", back)).text), NOT_KEPT);
+  over(refusesTo(/"lines_settings"/), () => here, other);
+  assert.equal(words((await b.call("GET", back)).text), MAY_BE.replace("This Lines could not reach its database.", "Lines could not do that."));
+  assert.equal(askedGitHub(), 1);
+});
+
+test("a cookie that someone made up puts nothing but a GitHub address in the page's links, though no one can look at its mark yet", async () => {
+  const v = browser();
+  for (const org of ["x\"><script>", "../../evil", "a".repeat(60), "https:%2F%2Fevil"]) {
+    v.jar.set("__Secure-lines.setup-state", ["abc", "1", org, "sent", "m"].join("."));
+    forgetSettings();
+    over(silentPool(made.pool as never, { done: false }) as Pool);
+    const got = await v.call("GET", `${SETUP_ROUTES.made}?code=good&state=abc`);
+    assert.equal(got.status, 503);
+    assert.ok(linksOf(got.text).every((l) => ["https://github.com/settings/apps", "/setup.html"].includes(l!)) && !/<script|evil/.test(got.text), org);
+  }
+  assert.equal(askedGitHub(), 0);
+});
+
+test("silent before the settings are read: the way back from GitHub is a page that says so, and every other route says it as before", async () => {
+  const { b, back } = await begun();
+  // Read again, as after 30 seconds, and no answer comes.
+  forgetSettings();
+  const db = silentPool(made.pool as never, { done: false });
+  over(db);
+  const got = await b.call("GET", back);
+  assert.deepEqual([got.status, words(got.text), askedGitHub()], [503, NOTHING_LOST, 0]);
+  // One this browser did not begin: nothing is said of an App.
+  assert.equal(words((await b.call("GET", back.replace(/state=.*/, "state=another"))).text), "Not finished This Lines could not reach its database. Reload this page in a minute.");
+  assert.deepEqual((await b.state()).json, { why: "This Lines could not reach its database. Look again before you press again." });
+  db.back();
+  assert.equal((await b.call("GET", back)).location, "/setup.html");
+});
+
+test("the way back holds for the hour GitHub gives, though the setup code's own half hour is over, and never for a cookie made up", async () => {
+  const start = Date.now();
+  let here = start;
+  over(made.pool as never, () => here);
+  const { b, back } = await begun();
+  // A browser keeps each cookie for its own time, so the code's is gone.
+  b.jar.delete("__Secure-lines.setup");
+  here = start + 59 * 60_000;
+  assert.deepEqual([(await b.call("GET", back)).location, askedGitHub()], ["/setup.html", 1]);
+  here = start;
+  const late = await begun();
+  late.b.jar.delete("__Secure-lines.setup");
+  here = start + 61 * 60_000;
+  assert.equal((await late.b.call("GET", late.back)).status, 401);
+  // Made up, or another's times: no one is let on by it.
+  here = start;
+  const v = browser();
+  for (const c of [`abc.${Math.floor(start / 1000) + 600}...madeup`, "abc", `abc.${Math.floor(start / 1000) + 600}`]) {
+    v.jar.set("__Secure-lines.setup-state", c);
+    assert.equal((await v.call("GET", `${SETUP_ROUTES.made}?code=good&state=abc`)).status, 401, c);
+  }
+  const held = [...late.b.jar].find(([k]) => k.includes("setup-state"))![1].split(".");
+  v.jar.set("__Secure-lines.setup-state", [held[0], Number(held[1]) + 3600, ...held.slice(2)].join("."));
+  assert.equal((await v.call("GET", late.back)).status, 401);
+  assert.equal(askedGitHub(), 1);
 });

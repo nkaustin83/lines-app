@@ -319,21 +319,17 @@ test("ask answers a person's agent alone; the Brief's own tools refuse one befor
   assert.deepEqual([byAgent(AGENT), byAgent(SLACK), byAgent(undefined)], [true, false, false]);
 });
 
-test("the channel's caller is who the workbench's check says, and a check that says no one, or throws, lets no one in", async (t) => {
+test("the channel's caller is who the workbench's check says, and one it ended is no one", async () => {
   const request = new Request("https://lines.example/eve/v1/mcp", { method: "POST" });
   const who = { userId: "u1", handle: "someone", role: "member", clientId: "https://client.example/id.json" };
   assert.deepEqual(await agentAuth(async () => who)(request), { authenticator: AGENT_AUTHENTICATOR, principalId: "u1", principalType: "user", attributes: { role: "member", way: "signed-in", id: who.clientId } });
-  assert.equal(await agentAuth(async () => null)(request), null);
-  const said: string[] = [];
-  t.mock.method(console, "error", (line: string) => void said.push(line));
-  assert.equal(await agentAuth(async () => { throw new TypeError("token abc123"); })(request), null);
-  assert.deepEqual(said, ["An agent's sign-in could not be checked: TypeError"]);
+  assert.equal(await agentAuth(async () => "ended")(request), null);
 });
 
 test("an address eve will not have never stops Lines as it loads: the check stands alone, and lets no one in", async (t) => {
   const { oauthResource } = await import("eve/channels/auth");
   const { mcpChannel } = await import("eve/channels/mcp");
-  const check = agentAuth(async () => null);
+  const check = agentAuth(async () => "ended");
   const at = (origin: string) => ({ issuer: `${origin}/eve/v1/lines/auth`, resource: `${origin}/eve/v1/mcp`, scopes: ["lines.ask"] });
   const said: string[] = [];
   t.mock.method(console, "error", (line: string) => void said.push(line));
@@ -414,7 +410,7 @@ test("eve's own MCP channel lists ask with the price that came after Lines start
   const { mcpChannel } = await import("eve/channels/mcp");
   const type = jobs.find((j) => j.id === "type")!;
   let now: Awaited<ReturnType<typeof readPrices>> = new Map();
-  const channel = mcpChannel({ auth: agentAuth(async (r) => (r.headers.get("authorization") === "Bearer good" ? { userId: "u1", handle: "someone", role: "member", clientId: "c" } : null)), agent: false, tools: true });
+  const channel = mcpChannel({ auth: agentAuth(async (r) => (r.headers.get("authorization") === "Bearer good" ? { userId: "u1", handle: "someone", role: "member", clientId: "c" } : "ended")), agent: false, tools: true });
   const routes = withFreshAsk(channel.routes, [{ job: type, model: "made-up/model-1" }], { now: async () => now });
   assert.deepEqual(routes.map((r) => `${r.method} ${r.path}`), channel.routes.map((r) => `${r.method} ${r.path}`), "the same doors");
   const post = routes.find((r) => r.method === "POST")!;

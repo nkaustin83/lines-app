@@ -8,6 +8,7 @@ import { askedOf, parseLines, parseRule, type Rule, wordsFingerprint } from "@ev
 
 import { aboutLines } from "./about-lines.ts";
 import { closedOf, closedWords, closes } from "./closed.ts";
+import { mayOf } from "./may.ts";
 import { noLabels, type RulesetItem } from "./ruleset.ts";
 import { canWorkOut, type SidedLine } from "./types.ts";
 
@@ -24,6 +25,10 @@ const { band } = await lane("band");
 const { linesOf, loadLines } = await lane("lines");
 
 const MODEL = "made-up/model-1";
+/** Who reads: the owner, an admin on a Lines that can race, and a member. */
+const OWNER = mayOf({ standing: "owner", can: { where: true } });
+const ADMIN = mayOf({ standing: "admin", can: { where: true } });
+const MEMBER = mayOf({ standing: "member", can: { where: true } });
 const example = (name: string): Rule => parseRule({ ...JSON.parse(readFileSync(new URL(`../../../../packages/shapes/examples/${name}.made-up.json`, import.meta.url), "utf8")), madeUp: undefined });
 const RULES = { sort: { ...example("rule"), id: "size" }, flag: { ...example("rule.flag"), id: "is-large" }, rate: { ...example("rule.rate"), id: "how-hard" } };
 type Form = keyof typeof RULES;
@@ -81,7 +86,7 @@ test("the page closes a line where the lane does, for the lane's own reason, and
     if (name.startsWith("a good")) assert.deepEqual(page, [], name);
     if (linesOf(said, RULES[form].id) === null) assert.ok(own.some(closes) || page.some((c) => c.why === "another-rule"), name);
     for (const c of page) met.add(c.why);
-    for (const words of closedWords(page)) assert.match(words, /^(Its|The) (signed|file) line .*is not in use: .+\.$/, name);
+    for (const words of closedWords(page, OWNER)) assert.match(words, /^(Its|The) (signed|file) line .*is not in use: .+\.$/, name);
   }
   // Every reason the lane has, read from its own file, is tried here: a new one there fails this.
   const source = readFileSync(new URL("../../../../packages/lane/src/lines.ts", import.meta.url), "utf8");
@@ -99,14 +104,14 @@ test("a line no yes of the owner's on record signs is not in use, and says so", 
 });
 
 test("the words name the side, once for both, and say what is left of a line whose file line is shut", () => {
-  assert.deepEqual(closedWords([]), []);
-  assert.deepEqual(closedWords([{ why: "question-changed" }]), ["Its signed line is not in use: the rule's words changed after it was measured. The signature is kept on record. To put a line to work again, race the rule and sign the lines the race finds."]);
-  assert.deepEqual(closedWords([{ why: "too-few-cases", answer: "no" }]), ["The signed line on its no side is not in use: fewer than 30 cases stand above it. The signature is kept on record. To put a line to work again, race the rule and sign the lines the race finds."]);
+  assert.deepEqual(closedWords([], OWNER), []);
+  assert.deepEqual(closedWords([{ why: "question-changed" }], OWNER), ["Its signed line is not in use: the rule's words changed after it was measured. The signature is kept on record. To put a line to work again, race the rule and sign the lines the race finds."]);
+  assert.deepEqual(closedWords([{ why: "too-few-cases", answer: "no" }], OWNER), ["The signed line on its no side is not in use: fewer than 30 cases stand above it. The signature is kept on record. To put a line to work again, race the rule and sign the lines the race finds."]);
   // A signature is said to be kept only where the owner gave one that stands on record.
-  for (const why of ["schema", "made-up", "another-rule", "not-the-owners", "duplicate", "no-yes", "too-few-cases-for-file-line"] as const) assert.doesNotMatch(closedWords([{ why }])[0]!, /signature/, why);
-  assert.equal(closedWords([{ why: "sides-differ", answer: "yes" }, { why: "sides-differ", answer: "no" }]).length, 1);
-  assert.deepEqual(closedWords([{ why: "too-few-cases-for-file-line" }]), ["Its file line is not in use: fewer than 100 cases stand above it. Its call line is."]);
-  assert.deepEqual(closedWords([{ why: "too-few-cases-for-file-line", answer: "yes" }]), ["The file line on its yes side is not in use: fewer than 100 cases stand above it. Its call line is."]);
+  for (const why of ["schema", "made-up", "another-rule", "not-the-owners", "duplicate", "no-yes", "too-few-cases-for-file-line"] as const) assert.doesNotMatch(closedWords([{ why }], OWNER)[0]!, /signature/, why);
+  assert.equal(closedWords([{ why: "sides-differ", answer: "yes" }, { why: "sides-differ", answer: "no" }], OWNER).length, 1);
+  assert.deepEqual(closedWords([{ why: "too-few-cases-for-file-line" }], OWNER), ["Its file line is not in use: fewer than 100 cases stand above it. Its call line is."]);
+  assert.deepEqual(closedWords([{ why: "too-few-cases-for-file-line", answer: "yes" }], OWNER), ["The file line on its yes side is not in use: fewer than 100 cases stand above it. Its call line is."]);
 });
 
 // What an application can work out, counted: every score from one half up, for each side, through the lane's own band().
@@ -158,7 +163,7 @@ test("planning's three sentences, and the orchestrator's fourth, word for word",
 const BRIEF = { project: "shop", workflow: "orders" } as never;
 const item = (over: Partial<RulesetItem> = {}): RulesetItem => ({ key: "rule:is-large", rule: RULES.flag, labels: { ...noLabels(), project: "shop", workflow: "orders", runs: "asked" }, state: "accepted", uncommitted: false, off: false, converted: true, noDelete: false, waiting: false, madeUp: false, needs: null, ...over }) as RulesetItem;
 test("a rule that is on says it has no line in use and what opens one; a draft, one that is off, and one nothing here runs say nothing", () => {
-  const says = (over: Partial<RulesetItem>, at = {}) => aboutLines(item(over), { brief: BRIEF, ...at }).map((l) => l.says);
+  const says = (over: Partial<RulesetItem>, at = {}) => aboutLines(item(over), OWNER, { brief: BRIEF, ...at }).map((l) => l.says);
   assert.deepEqual(says({}), ["is-large has no signed line, so an application cannot ask it. To give it one, race it and sign the lines the race finds."]);
   const inBrief = { ...noLabels(), project: "shop", workflow: "orders" };
   assert.match(says({ labels: inBrief, rule: { ...RULES.flag, floor: "ask" } })[0]!, /^is-large has no signed line, so the Brief asks about every case, and an application cannot ask it\. To give it one/);

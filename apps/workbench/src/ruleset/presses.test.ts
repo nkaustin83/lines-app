@@ -25,7 +25,7 @@ const pause = (ms = 520) => new Promise((r) => setTimeout(r, ms));
 
 /** A made-up lines file, measured on the rule's own words, as any line the lane opens is. */
 const onItsWords = (file: unknown, words: string): unknown => ({ ...(file as object), lines: (file as { lines: { evidence: object }[] }).lines.map((l) => ({ ...l, evidence: { ...l.evidence, questionFingerprint: words } })) });
-const setUp = async (how: { refuses?: (p: string) => boolean; me?: { kind: "person"; id: string; name: string }; folder?: boolean; line?: object | null; reopens?: boolean } = {}) => {
+const setUp = async (how: { refuses?: (p: string) => boolean; me?: { kind: "person"; id: string; name: string }; folder?: boolean; line?: object | null; reopens?: boolean; /** Sends drafts to the owner, as one who is not them does. */ sends?: boolean } = {}) => {
   const at = madeUpFolder(
     {
       "rules/kept/rule.json": JSON.stringify(OLD),
@@ -38,7 +38,7 @@ const setUp = async (how: { refuses?: (p: string) => boolean; me?: { kind: "pers
   );
   const folder: FolderDoor = { can: true, kept: async () => null, open: async () => true, ask: async () => true, pick: async () => (how.folder === false ? null : at.dir), keep: async () => {} };
   const m = new Map<string, string>();
-  const door = rulesDoor({ built: await readRuleset({}, null, "nate"), me: how.me ?? NATE, owner: "nate", store: { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v) }, folder, placeOf: (d) => placeOf(d, () => assert.fail("not an admin's own")), drafter: "Nate, by hand", ...(how.reopens === false ? {} : { reopens: true }) });
+  const door = rulesDoor({ built: await readRuleset({}, null, "nate"), me: how.me ?? NATE, owner: "nate", store: { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v) }, folder, placeOf: (d) => placeOf(d, () => assert.fail("not an admin's own")), drafter: "Nate, by hand", ...(how.reopens === false ? {} : { reopens: true }), ...(how.sends ? { outbox: async () => null } : {}) });
   await door.openFolder();
   const row = (id: string) => door.now().items.filter((i) => i.rule.id === id);
   const shows = (id: string) => row(id).map((i) => [i.state, i.uncommitted || i.waiting ? "not committed yet" : "", i.off ? "off" : ""].filter(Boolean).join(", "));
@@ -198,6 +198,36 @@ test("a draft on this device is deleted with no answer saved, and its words are 
   assert.deepEqual(shows("stale"), []);
   assert.deepEqual(at.writes, []);
   assert.deepEqual(JSON.parse(m.get("wx.lines.deleted-drafts.nate") ?? "")[0].rule, rule);
+});
+
+test("a person who is not the owner deletes their own draft: it asks first, its words are kept here, and a copy sent to the owner stays", async () => {
+  const me = { kind: "person", id: "bo", name: "Bo" } as const;
+  const { door, answers, press, m, shows } = await setUp({ me, sends: true });
+  const gone = () => (JSON.parse(m.get("wx.lines.deleted-drafts.bo") ?? "[]") as { rule: { id: string } }[]).map((d) => d.rule.id);
+  const key = door.start(rule, labels);
+  assert.deepEqual(await door.change(key, "delete", false), { outcome: "asks", says: "Delete stale? It leaves Rules. A copy of its words stays on this device, on record." });
+  assert.deepEqual([shows("stale"), gone()], [["draft"], []], "a press that asks deletes nothing");
+  await pause();
+  assert.deepEqual(await door.change(key, "delete", true), { outcome: "done", says: "stale is deleted. A copy of its words stays on this device." });
+  assert.deepEqual([shows("stale"), gone()], [[], ["stale"]]);
+  // One that was sent: the owner has a copy, and this Delete is not of that.
+  const sent = door.start({ ...rule, id: "sent-one" }, labels);
+  assert.equal((await door.send!(sent)).outcome, "done");
+  const ask = await door.change(sent, "delete", false);
+  assert.equal(ask.outcome === "asks" && ask.says, "Delete sent-one? It leaves Rules. A copy of its words stays on this device, on record. The owner keeps the copy you sent.");
+  assert.deepEqual(await press(sent, "delete"), { outcome: "done", says: "sent-one is deleted. A copy of its words stays on this device. The owner keeps the copy you sent." });
+  assert.deepEqual([gone(), answers()], [["stale", "sent-one"], []]);
+});
+
+test("what is in the repo stays the owner's to delete, a draft there too, and it is refused before anything is read", async () => {
+  const me = { kind: "person", id: "bo", name: "Bo" } as const;
+  const { door, at, shows } = await setUp({ me, sends: true });
+  at.files["rules/half/rule.json"] = JSON.stringify({ ...rule, id: "half" });
+  at.files["rules/half/labels.json"] = LABELS;
+  await door.refresh();
+  assert.deepEqual(shows("half"), ["draft"]);
+  for (const id of ["half", "kept"]) for (const yes of [false, true]) assert.deepEqual(await door.change(`rule:${id}`, "delete", yes), { outcome: "refused", why: "Only Lines' owner can accept. Nothing changed." });
+  assert.ok(at.files["rules/half/rule.json"]);
 });
 
 test("two presses at the same second read in the order they were saved", async () => {

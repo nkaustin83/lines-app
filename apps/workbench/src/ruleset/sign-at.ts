@@ -27,7 +27,8 @@ export const signAt = (store: Store) => ({
 });
 
 export const NO_SUCH = (rule: string): string => (rule ? `There is no rule named ${rule} here.` : "That address names no rule.");
-export const STILL_DRAFT = (rule: string): string => `${rule} is a draft, so it has no lines to sign. Accept it first, then race it.`;
+/** `mine`: the owner reads it, who alone accepts. An address may be opened by anyone who is let in. */
+export const STILL_DRAFT = (rule: string, mine: boolean): string => `${rule} is a draft, so it has no lines to sign. ${mine ? "Accept it first, then race it." : "The owner accepts it first, and then it can be raced."}`;
 export const ONLY_OWNER = "Only this Lines' owner signs a rule's lines.";
 export const NO_RACE = (rule: string): string => `No race of ${rule} has run here, so there is nothing to sign yet. Race it first.`;
 export const NO_LINES = "This race proposes no lines, so there is nothing to sign.";

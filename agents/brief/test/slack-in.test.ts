@@ -2,10 +2,11 @@
 // the owner's claim by a code.
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import "./agent-imports.ts";
-const { answerClaim, claimOf, codeHash, keepClaim, SAY_ENDED, SAY_LAST, SAY_NONE, SAY_OWNER, SAY_OWNER_HERE, SAY_WRONG, SKEW_SECONDS, typingOnceKept, verifySlack } = await import("../agent/lib/slack-in.ts");
+const { answerClaim, cameAt, claimOf, codeHash, keepClaim, noteCame, SAY_ENDED, SAY_LAST, SAY_NONE, SAY_OWNER, SAY_OWNER_HERE, SAY_WRONG, SKEW_SECONDS, typingOnceKept, verifySlack } = await import("../agent/lib/slack-in.ts");
 
 const SECRET = ["made", "up", "signing", "secret"].join("-");
 const NOW = Date.parse("2026-12-16T22:00:00.000Z");
@@ -19,6 +20,24 @@ test("a request Slack signed is let in, and its body given to eve whole", () => 
   const slack = "token=xyzz0WbapA4vBCDEFasx0q6G&team_id=T1DC2JH3J&team_domain=testteamnow&channel_id=G8PSS9T3V&channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner&command=%2Fwebhook-collect&text=&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN&trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c";
   const headers = new Headers({ "x-slack-request-timestamp": "1531420618", "x-slack-signature": "v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503" });
   assert.equal(verifySlack(headers, slack, "8f742231b10e8888abcd99yyyzzz85a5", 1531420618_000), slack);
+});
+
+test("when a press reached Lines is known by the id Slack gives it, for the last hundred, and anything else came now", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const body = (id: string) => new URLSearchParams({ payload: JSON.stringify({ type: "block_actions", trigger_id: id, actions: [{ value: 'said "trigger_id":"another"' }] }) }).toString();
+  noteCame(body("1.2.first"), NOW - 10_000);
+  assert.deepEqual([cameAt("1.2.first"), cameAt("another"), cameAt(undefined)], [NOW - 10_000, NOW, NOW]);
+  // A mention, which holds no press.
+  for (const other of [JSON.stringify({ type: "event_callback", trigger_id: "1.2.mention" }), "", "payload=%7B"]) noteCame(other, NOW - 10_000);
+  assert.deepEqual([cameAt("1.2.mention"), cameAt("")], [NOW, NOW]);
+  for (let n = 0; n < 100; n += 1) noteCame(body(`later.${n}`), NOW - n);
+  assert.deepEqual([cameAt("1.2.first"), cameAt("later.0"), cameAt("later.99")], [NOW, NOW, NOW - 99]);
+  noteCame(body("one.more"), NOW - 5);
+  assert.deepEqual([cameAt("later.0"), cameAt("later.1"), cameAt("one.more")], [NOW, NOW - 1, NOW - 5]);
+  // eve hands both on by itself, so the channel is read for it, as below. The time is taken before the settings are read.
+  const channel = readFileSync(new URL("../agent/channels/slack.ts", import.meta.url), "utf8");
+  assert.match(channel, /const came = Date\.now\(\);\s+const read = verifySlack\([\s\S]+?if \(read !== false\) noteCame\(body, came\);/);
+  assert.match(channel, /came: cameAt\(action\.triggerId\)/);
 });
 
 test("anything else is refused: a wrong secret, a changed body, an old or future time, no secret, and a made-up header", () => {
@@ -139,6 +158,5 @@ test("eve's Thinking... shows only once a channel is kept, so no refusal is logg
   assert.equal(shown, 0, "no channel: no call");
   await typingOnceKept(() => "C0BRIEFLINES")({}, {}, next);
   assert.equal(shown, 1, "a channel: eve's own, once");
-  const { readFileSync } = await import("node:fs");
   assert.match(readFileSync(new URL("../agent/channels/slack.ts", import.meta.url), "utf8"), /renderers: \[\{ received: typingOnceKept\(\(\) => briefChannel\(\)\) \}\]/);
 });

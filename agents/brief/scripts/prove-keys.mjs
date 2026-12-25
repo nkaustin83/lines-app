@@ -296,8 +296,11 @@ export async function proveKeys(asProduction, signIn) {
     const rule = /The rules signed and on: ([^,.]+)/.exec((await whole(base, "POST", MCP, { bearer: token, body: LIST })).text)?.[1] ?? "";
     const got = await whole(base, "POST", MCP, { bearer: token, body: ask(rule) });
     check("and a signed-in agent is still answered", got.told?.result?.structuredContent?.status !== undefined && got.told.result.isError !== true, got.text.replace(/\s+/g, " ").slice(0, 160));
-    const refused = [(await whole(base, "POST", KEYED, { bearer: `lines_${"a".repeat(64)}`, body: LIST })).status, (await press(base, "made-up-a", { do: "make-key", name: "x" })).status];
-    check("A key is refused, plainly, and none can be made", refused.join() === "401,503", refused.join(" "));
+    // Lines has not looked, so it may not say that the key is no good.
+    const unread = await whole(base, "POST", KEYED, { bearer: `lines_${"a".repeat(64)}`, body: LIST });
+    const made = await press(base, "made-up-a", { do: "make-key", name: "x" });
+    const plainly = unread.status === 503 && /"code":"unread"/.test(unread.text) && unread.lines.some((line) => /^retry-after: 60$/i.test(line)) && !unread.lines.some((line) => /^www-authenticate:/i.test(line));
+    check("A key cannot be checked, which is said plainly, and none can be made", plainly && made.status === 503, `${unread.status} ${made.status} ${unread.text.slice(0, 120)}`);
     check("and a person is signed in as before", (await (await fetch(`${base}/eve/v1/lines/who`, { headers: { cookie: cookieOf("made-up-a") } })).json()).handle === "made-up-admin");
   });
   await old.close();

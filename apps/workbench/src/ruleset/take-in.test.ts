@@ -9,7 +9,7 @@ import { NOT_THERE } from "./asks.ts";
 import type { Host } from "./place.ts";
 import { readRuleset } from "./read.ts";
 import { rulesDoor } from "./rules-door.ts";
-import { CANNOT_TELL, CANNOT_TELL_DELETED, NO_ANSWER, NO_ROOM, SENT_AGAIN } from "./take-in.ts";
+import { CANNOT_TELL, CANNOT_TELL_DELETED, NO_ANSWER, NO_ROOM, SENT_AGAIN, SENT_AGAIN_UNREAD } from "./take-in.ts";
 
 const NATE = { kind: "person", id: "nate", name: "Nate" } as const;
 const ID = "0b7e1c52-94d3-4f0a-8c61-5d2f7a90e3b4";
@@ -23,25 +23,27 @@ const storeOf = () => {
 const beat = () => new Promise((r) => setTimeout(r, 5));
 
 /** How the made-up server meets a take, and how it meets a read. `lost` does the take, and its answer never comes. */
-type Take = "good" | "no words" | "refuses" | "silent" | "lost" | "not ours" | "no rights";
+type Take = "good" | "refuses" | "silent" | "lost" | "not ours" | "no rights";
 const ROW = { id: ID, by: "bo", rule, labels, sentAt: "2026-12-21T19:30:00.000Z" };
-/** The same draft, sent again: the server keeps its id, and changes its words in place. */
-const AGAIN = { ...ROW, rule: { ...rule, question: "Pick whether it is stale, a year with nothing new." }, labels: { ...labels, tags: ["old"] } };
+/** The same draft, sent again: the server keeps its id, and changes its words and its time in place. */
+const AGAIN = { ...ROW, sentAt: "2026-12-21T19:45:00.000Z", rule: { ...rule, question: "Pick whether it is stale, a year with nothing new." }, labels: { ...labels, tags: ["old"] } };
 const serverOf = () => {
   const s = { held: [ROW] as (typeof ROW | typeof AGAIN)[], take: "good" as Take, reads: true, takes: 0, before: null as (() => void) | null };
   const get = (async (_: string, init?: RequestInit) => {
     if (init?.method !== "POST") return s.reads ? Response.json({ drafts: s.held }) : Response.json({ why: "made up: no database" }, { status: 503 });
     s.takes++;
     s.before?.();
-    const { id } = JSON.parse(String(init.body)) as { id: string };
+    const { id, sentAt } = JSON.parse(String(init.body)) as { id: string; sentAt?: string };
     if (s.take === "refuses") return Response.json({ why: "made up: no database" }, { status: 503 });
     if (s.take === "no rights") return Response.json({ why: "made up: not yours" }, { status: 403 });
     if (s.take === "not ours") return new Response("<html>Sign in to this network</html>", { headers: { "content-type": "text/html" } });
     if (s.take === "silent") throw new TypeError("made up: offline");
     const row = s.held.find((d) => d.id === id);
-    s.held = s.held.filter((d) => d.id !== id);
+    // As server/drafts.ts does it: a page that says no time takes it as it is.
+    const newer = row !== undefined && sentAt !== undefined && row.sentAt !== sentAt;
+    if (!newer) s.held = s.held.filter((d) => d.id !== id);
     if (s.take === "lost") throw new TypeError("made up: the answer was lost");
-    return Response.json({ id, taken: row !== undefined, ...(row && s.take !== "no words" ? { rule: row.rule, labels: row.labels } : {}) });
+    return Response.json({ id, taken: row !== undefined && !newer, ...(newer ? { newer } : row ? { rule: row.rule, labels: row.labels } : {}) });
   }) as unknown as typeof fetch;
   return { s, get };
 };
@@ -80,30 +82,38 @@ test("taken: Convert converts it, once", async () => {
   assert.deepEqual([wrote, rows(), server.s.held], [["stale"], [], []]);
 });
 
-test("sent again with other words since the page read it: Keep writing opens the words the server let go, and the page's own where it sent none", async () => {
-  for (const [take, question, tags] of [["good", AGAIN.rule.question, ["old"]], ["no words", rule.question, []]] as const) {
-    const server = serverOf();
-    const { door, rows } = await pageOf(server);
-    [server.s.held, server.s.take] = [[AGAIN], take];
-    assert.deepEqual(rows(), SENT_ROW, "the page still shows the words it read");
-    const got = await door.takeIn!(KEY);
-    assert.ok("key" in got);
-    assert.deepEqual([rows(), server.s.held], [[["own", "stale", question]], []]);
-    assert.deepEqual(door.now().items.find((i) => i.key === got.key)!.labels.tags, tags);
-  }
+test("sent again since the page read it: no press takes or deletes it, answered or not; the page shows the newer words, and the next press takes those", async () => {
+  for (const take of ["good", "lost", "refuses"] as const)
+    for (const press of ["Keep writing", "Convert", "Delete"] as const) {
+      const server = serverOf();
+      const { door, rows, wrote, store } = await pageOf(server);
+      [server.s.held, server.s.take] = [[AGAIN], take];
+      const pressed = async () => (press === "Keep writing" ? await door.takeIn!(KEY) : press === "Convert" ? await door.convert(KEY) : await door.change(KEY, "delete", true));
+      assert.deepEqual(rows(), SENT_ROW, "the page still shows the words it read");
+      assert.deepEqual(await pressed(), { ...(press === "Keep writing" ? {} : { outcome: "refused" }), why: SENT_AGAIN }, `${press}, ${take}`);
+      assert.deepEqual([rows(), server.s.held, wrote], [[["sent", "stale", AGAIN.rule.question]], [AGAIN], []]);
+      // The words it had read are not given back as a draft of the owner's own, though another browser takes it now: the sender changed them.
+      server.s.held = [];
+      assert.deepEqual((await pageOf(server, store)).rows(), []);
+      server.s.held = [AGAIN];
+      assert.deepEqual((await pageOf(server, store)).rows(), [["sent", "stale", AGAIN.rule.question]]);
+      server.s.take = "good";
+      const got = await pressed();
+      if (press === "Keep writing") assert.deepEqual(["key" in got, door.now().items.find((i) => i.state === "draft")!.labels.tags], [true, ["old"]]);
+      else assert.equal("outcome" in got && got.outcome, "done");
+      assert.deepEqual([rows(), server.s.held, wrote], [press === "Keep writing" ? [["own", "stale", AGAIN.rule.question]] : [], [], press === "Convert" ? ["stale"] : []]);
+    }
+  assert.match(SENT_AGAIN, /^It was sent again .* left as it is\. Read it as it is now, and press again\.$/);
 });
 
-test("sent again with other words since the page read it: Convert converts nothing, says so, and leaves the newer words as the owner's draft, which the next press converts", async () => {
-  for (const changed of [AGAIN, { ...ROW, labels: AGAIN.labels }]) {
-    const server = serverOf();
-    const { door, rows, wrote } = await pageOf(server);
-    server.s.held = [changed];
-    assert.deepEqual(await door.convert(KEY), { outcome: "refused", why: SENT_AGAIN("stale") });
-    assert.deepEqual([wrote, rows(), server.s.held], [[], [["own", "stale", changed.rule.question]], []]);
-    assert.equal((await door.convert(door.now().items.find((i) => i.state === "draft")!.key)).outcome, "done");
-    assert.deepEqual([wrote, rows()], [["stale"], []]);
-  }
-  assert.match(SENT_AGAIN("stale"), /^stale was sent again with other words.*not converted.*press Convert again\.$/);
+test("sent again since the page read it, and the drafts cannot be read again: it is left, and the page says to reload, not to read what it does not show", async () => {
+  const server = serverOf();
+  const { door, rows } = await pageOf(server);
+  [server.s.held, server.s.reads] = [[AGAIN], false];
+  assert.deepEqual(await door.takeIn!(KEY), { why: SENT_AGAIN_UNREAD });
+  assert.deepEqual(await door.change(KEY, "delete", true), { outcome: "refused", why: SENT_AGAIN_UNREAD });
+  assert.deepEqual([rows(), server.s.held], [SENT_ROW, [AGAIN]]);
+  assert.match(SENT_AGAIN_UNREAD, /left as it is\. Reload this page to read it\.$/);
 });
 
 test("a browser with no room to keep the words takes nothing, and says so", async () => {
@@ -126,7 +136,7 @@ for (const take of ["refuses", "silent", "not ours", "no rights"] as const)
     assert.deepEqual(await door.takeIn!(KEY), { why: NO_ANSWER });
     assert.deepEqual(await door.convert(KEY), { outcome: "refused", why: NO_ANSWER });
     assert.deepEqual(await door.change(KEY, "delete", true), { outcome: "refused", why: NO_ANSWER });
-    assert.equal(NO_ANSWER, "This Lines did not answer, so nothing changed. Try again.");
+    assert.equal(NO_ANSWER, "This Lines did not answer. The draft is still here, so try again.");
     assert.deepEqual([rows(), wrote, server.s.held.length], [SENT_ROW, [], 1]);
     server.s.take = "good";
     assert.ok("key" in (await door.takeIn!(KEY)));
@@ -200,6 +210,21 @@ test("a take that no one heard, and that went through late: the next press opens
   [server.s.held, server.s.take] = [[], "good"];
   assert.ok("key" in (await door.takeIn!(KEY)));
   assert.deepEqual(rows(), OWN_ROW);
+});
+
+test("two tabs, and the answer to the one that took it is lost: it opens there, and the other says it is not there, so there is one copy", async () => {
+  const shared = storeOf();
+  for (const stores of [[shared, shared], [storeOf(), storeOf()]] as const) {
+    const server = serverOf();
+    const [first, second] = [await pageOf(server, stores[0]), await pageOf(server, stores[1])];
+    server.s.take = "lost";
+    assert.ok("key" in (await first.door.takeIn!(KEY)));
+    server.s.take = "good";
+    assert.deepEqual(await second.door.takeIn!(KEY), { why: NOT_THERE });
+    // Each tab, opened again: one browser holds it for both, and of two browsers only the first does.
+    const [a, b] = [(await pageOf(server, stores[0])).rows(), (await pageOf(server, stores[1])).rows()];
+    assert.deepEqual([a, b, server.s.takes], [OWN_ROW, stores[1] === shared ? OWN_ROW : [], 2]);
+  }
 });
 
 test("two presses at once are one take: one draft, and both get it", async () => {

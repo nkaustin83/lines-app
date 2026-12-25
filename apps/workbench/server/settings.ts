@@ -16,6 +16,7 @@ import { randomBytes } from "node:crypto";
 import { ownerGitHub } from "./owner-file.ts";
 import { seal, unseal } from "./app-token.ts";
 import type { Env } from "./sign-in.ts";
+import { gaveNoAnswer, inItsTime, NO_ANSWER, noteSettings } from "./no-answer.ts";
 import { NUMBERS, settingOf } from "./setting-of.ts";
 
 export { settingOf };
@@ -81,7 +82,11 @@ async function keepNumbers(pool: SettingsPool, base: Env, claimed: string | unde
   if (typeof now === "string") return now;
   await pool.query(`update "lines_comments" c set "by" = c."by" || jsonb_build_object('of', h."id") from (
       select lower("login") as "login", min("githubId") as "id", min("createdAt") as "since" from "lines_user" where "login" is not null and "githubId" is not null group by 1 having count(distinct "githubId") = 1) h
-    where not (c."by" ? 'of') and lower(c."by" ->> 'id') = h."login" and c."at" >= h."since" - interval '1 minute'`).catch(() => undefined);
+    where not (c."by" ? 'of') and lower(c."by" ->> 'id') = h."login" and c."at" >= h."since" - interval '1 minute'`).catch((e: unknown) => {
+    // With no answer, no one can tell whether they have their numbers, and the row under this marks it done for good. So it stops here, and the
+    // next read asks again: those that have a number are left as they are.
+    if (gaveNoAnswer(e)) throw e;
+  });
   const onVercel = settingOf(base, "LINES_OWNER_ACCOUNT") !== undefined;
   await pool.query(
     `insert into "lines_settings" ("name", "value") select $1, coalesce(jsonb_object_agg(h."login", h."id"), '{}'::jsonb)::text from (
@@ -101,6 +106,17 @@ async function keepNumbers(pool: SettingsPool, base: Env, claimed: string | unde
  */
 export async function loadSettings(pool: SettingsPool, base: Env, { fresh = false, now = Date.now } = {}): Promise<void> {
   if (!fresh && held.at && now() - held.at < TTL_MS) return;
+  try {
+    await readSettings(pool, base, now);
+    noteSettings(false);
+  } catch (e) {
+    // What was read before is kept, and goes on being true. A copy that never read any says so, where it would have claimed what they are.
+    noteSettings(held.at === 0 && gaveNoAnswer(e));
+    throw e;
+  }
+}
+
+async function readSettings(pool: SettingsPool, base: Env, now: () => number): Promise<void> {
   let made = held.secret;
   if (!settingOf(base, "BETTER_AUTH_SECRET")) {
     await pool.query(`insert into "lines_settings" ("name", "value") values ($1, $2) on conflict ("name") do nothing`, [MADE_SECRET, randomBytes(32).toString("base64url")]);
@@ -117,8 +133,12 @@ export async function loadSettings(pool: SettingsPool, base: Env, { fresh = fals
       if (value !== null && isSaved(name)) values.set(name, value);
     }
   }
-  // With no answer here there are no numbers, so no one is anyone by a handle until the next read, and the other settings are as read.
-  const numbers = await keepNumbers(pool, base, values.get("LINES_OWNER_ACCOUNT")).catch(() => undefined);
+  // With an error here there are no numbers, so no one is anyone by a handle until the next read, and the other settings are as read. With no
+  // answer at all, nothing was read, or the owner would be told that they wait for their own yes.
+  const numbers = await keepNumbers(pool, base, values.get("LINES_OWNER_ACCOUNT")).catch((e: unknown) => {
+    if (gaveNoAnswer(e)) throw e;
+    return undefined;
+  });
   const changed = numbers !== held.numbers || made !== held.secret || values.size !== held.values.size || [...values].some(([k, v]) => held.values.get(k) !== v);
   held = { at: now(), secret: made, values, numbers, version: held.version + (changed ? 1 : 0) };
 }
@@ -176,6 +196,44 @@ export async function forgetSetting(pool: SettingsPool, base: Env, name: Saved):
   await loadSettings(pool, base, { fresh: true });
 }
 
+/** Which App's keys were asked of GitHub last, and by which request. Plain, since it holds no key, and it is no setting's name. */
+const APP_ASKED = "app-asked";
+/**
+ * Takes the one place to ask GitHub for an App's keys. GitHub does not say that its code works twice, so it is sent once. The first request to
+ * ask for `id` has the place, and has it still when it asks again. It writes, and it looks at the other table the keys go to, so a database
+ * that could not keep them is met before the code is spent.
+ */
+export async function placeToAsk(pool: SettingsPool, id: string, by: string, at: number): Promise<{ readonly by: string; readonly at: number }> {
+  const [row] = (await pool.query(
+    `insert into "lines_settings" as s ("name", "value") values ($1, $2)
+     on conflict ("name") do update set "value" = case when s."value"::jsonb ->> 'id' = excluded."value"::jsonb ->> 'id' then s."value" else excluded."value" end
+     returning "value", (select count(*) from "lines_app") as "apps"`,
+    [APP_ASKED, JSON.stringify({ id, by, at })],
+  )).rows;
+  return JSON.parse(String(row?.["value"])) as { by: string; at: number };
+}
+
+/** An App's private key and its settings, each sealed, so whoever holds them until the database takes them holds no key in the open. */
+export type SealedApp = { readonly key: string; readonly settings: readonly (readonly [Saved, string])[] };
+export function sealApp(base: Env, pem: string, settings: readonly (readonly [Saved, string])[]): SealedApp {
+  const secret = secretOf(base);
+  if (!secret) throw new Error("There is no secret to seal it with.");
+  return { key: seal(secret, pem), settings: settings.map(([name, value]) => [name, seal(secret, value, PURPOSE)] as const) };
+}
+/** Keeps all of it by one statement, so no copy ever holds one App's key beside another's name. Each is by its name, so it is safe to make twice. */
+export async function saveApp(pool: SettingsPool, base: Env, app: SealedApp): Promise<void> {
+  await pool.query(
+    `with "key" as (insert into "lines_app" ("id", "sealed", "kept_at") values ('app', $1, now()) on conflict ("id") do update set "sealed" = excluded."sealed", "kept_at" = excluded."kept_at")
+     insert into "lines_settings" ("name", "value", "at") values ${app.settings.map((_, k) => `($${2 * k + 2}, $${2 * k + 3}, now())`).join(", ")}
+     on conflict ("name") do update set "value" = excluded."value", "at" = excluded."at"`,
+    [app.key, ...app.settings.flat()],
+  );
+  // This copy knows at once, with no question more that could go unanswered, and it reads them all again at the next request.
+  const values = new Map(held.values);
+  for (const [name, sealed] of app.settings) values.set(name, unseal(secretOf(base) ?? "", sealed, PURPOSE) ?? "");
+  held = { ...held, at: Math.min(held.at, 1), values, version: held.version + 1 };
+}
+
 /** Changes when a setting does, so what was made from the settings, Better Auth among them, is made again. */
 export const settingsVersion = (): number => held.version;
 
@@ -207,20 +265,25 @@ export async function settingsFresh(pool: SettingsPool, base: Env = process.env)
   return settingsEnv(base);
 }
 
-/** A route whose settings are read first. With no database, it goes on with Vercel's variables alone. */
+/**
+ * A route whose settings are read first. With no database, it goes on with Vercel's variables alone, and one that asks who is here, or sends a
+ * person to sign in, says that itself: settingsUnread, no-answer.ts. So a route that asks neither answers as it always did.
+ */
 export function withSettings<R extends { handler: (request: Request) => Promise<Response> }>(route: R, pool: () => SettingsPool, base: Env): R {
   return {
     ...route,
     handler: async (request: Request) => {
-      try {
-        await loadSettings(pool(), base);
-      } catch {
-        // No database: Vercel's variables alone, as before Phase D.
-      }
+      // No database: Vercel's variables alone, as before Phase D.
+      const got = await inItsTime(request, () => loadSettings(pool(), base)).catch(() => null);
+      // A read that is late goes on by itself. Until it ends, a copy that never read any says so, as where there was no answer.
+      if (got === NO_ANSWER && held.at === 0) noteSettings(true);
       return route.handler(request);
     },
   };
 }
 
 /** For the tests: as at first boot. */
-export const forgetSettings = () => void (held = { at: 0, secret: null, values: new Map(), version: 0 });
+export const forgetSettings = (): void => {
+  held = { at: 0, secret: null, values: new Map(), version: 0 };
+  noteSettings(false);
+};

@@ -2,6 +2,7 @@
 // 33 in docs/handoff/door-missing.md. When it does, this goes.
 import { Fragment, type ReactNode } from "react";
 
+import { wholeWhen } from "../whole.ts";
 import { linked } from "./linked.tsx";
 
 /** A sentence ends at its stop, with a space and a capital or a number after it. */
@@ -13,9 +14,9 @@ export const sentencesOf = (words: string): string[] => words.trim().split(/(?<=
  */
 export const Whole = ({ children }: { children: ReactNode }) => <span className="inline-block max-w-full align-top text-balance">{children}</span>;
 
-/** A name with a hyphen in it stays whole where it fits. A browser would end a line at the hyphen. */
+/** A name with a hyphen in it stays whole where it fits: a browser would end a line at the hyphen. So does a day or a time, at its spaces. */
 export const named = (words: string) =>
-  words.split(/(\S*\w-\w\S*)/).map((w, i) =>
+  wholeWhen(words).split(/(\S*\w-\w\S*)/).map((w, i) =>
     i % 2 ? (
       <span key={i} className="inline-block max-w-full">
         {w}

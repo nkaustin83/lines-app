@@ -7,12 +7,12 @@ import { createServer } from "node:net";
 import { readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
 
-import { neonConfig } from "@neondatabase/serverless";
-import { PostgresStore, type CallLogEntry, type Sql, type Ticket } from "@eve-lines/lane";
+import { PostgresStore, type CallLogEntry, type LabeledCase, type Sql, type Ticket } from "@eve-lines/lane";
 
 import "./agent-imports.ts";
+import { neonHere } from "./neon-here.ts";
 // @ts-expect-error A script, with no types of its own.
-const { PGlite, postgresHere, WHO } = await import("../scripts/postgres-here.mjs");
+const { postgresHere, WHO } = await import("../scripts/postgres-here.mjs");
 const { connectTo, isNeon, openKeep, StoreError, thePool, withPlainTls } = await import("../agent/lib/store.ts");
 
 /** A Postgres on a port of its own, gone when the test is. */
@@ -20,40 +20,6 @@ async function postgres(t: TestContext): Promise<{ url: string; drop: () => void
   const here = await postgresHere();
   t.after(() => here.close());
   return here;
-}
-
-/** Neon's own driver, its HTTP call answered from a Postgres here. */
-async function neon(t: TestContext): Promise<{ url: string; asked: string[]; transactions: () => number }> {
-  const db = new PGlite();
-  await db.waitReady;
-  const asked: string[] = [];
-  let transactions = 0;
-  const as = (v: string) => v;
-  type Asked = { query: string; params: unknown[] };
-  const one = async (on: { query: typeof db.query }, { query, params }: Asked) => {
-    const got = await on.query(query, params, { rowMode: "array", parsers: Object.fromEntries([16, 20, 23, 25, 114, 1043, 3802].map((oid) => [oid, as])) });
-    return { fields: got.fields, rows: got.rows, rowCount: got.rows.length, command: "SELECT", rowAsArray: true };
-  };
-  const before = neonConfig.fetchFunction;
-  neonConfig.fetchFunction = async (url: string, init: { body: string }) => {
-    asked.push(String(url));
-    const sent = JSON.parse(init.body) as Asked | { queries: Asked[] };
-    try {
-      // A transaction, as Neon's driver sends one: every statement in one call, all or none.
-      if ("queries" in sent) {
-        transactions += 1;
-        return Response.json({ results: await db.transaction(async (tx: { query: typeof db.query }) => { const out = []; for (const q of sent.queries) out.push(await one(tx, q)); return out; }) });
-      }
-      return Response.json(await one(db, sent));
-    } catch (error) {
-      return Response.json({ message: (error as Error).message }, { status: 400 });
-    }
-  };
-  t.after(async () => {
-    neonConfig.fetchFunction = before;
-    await db.close();
-  });
-  return { url: `postgres://${WHO}@ep-made-up.us-east-2.aws.neon.tech/neondb?sslmode=require`, asked, transactions: () => transactions };
 }
 
 /** The page a person runs, one statement at a time. */
@@ -93,6 +59,12 @@ async function holds(url: string): Promise<void> {
   assert.deepEqual(await store.get(id(2)), ticket(2));
   assert.ok(!(await store.get(id(9))));
 
+  // A person's answer on a card is one case, by its first press. Another answer, and the same on another card, are cases of their own.
+  const said: LabeledCase = { at: "2026-12-11T01:00:00.000Z", how: "not-this", rule: "type", subject: "made-up/sandbox#1", label: null, not: words, decisionId: ticket(1).decisionId, modelId: "made-up/model-1", by: "slack:T0LINES:U0NATE" };
+  const others: LabeledCase[] = [{ ...said, label: "bug" }, { ...said, not: null }, { ...said, how: "undo" }, { ...said, decisionId: `dec_${"1".repeat(24)}` }];
+  for (const one of [said, { ...said, at: "2026-12-11T02:00:00.000Z" }, ...others, ...others]) await store.saveCase(one);
+  assert.deepEqual(await store.labeledCases(), [said, ...others]);
+
   // Twenty at once, over more questions than there are connections, and each is counted.
   const counted = await Promise.all(Array.from({ length: 20 }, () => tries.count("a-visitor", "2026-12-11T01")));
   assert.deepEqual(counted.toSorted((a, b) => a - b), Array.from({ length: 20 }, (_, i) => i + 1));
@@ -107,7 +79,7 @@ test("a Postgres that is not at Neon is reached by the standard driver, and keep
 });
 
 test("a Postgres at Neon is reached by Neon's own driver, over HTTP, and keeps the same", async (t) => {
-  const { url, asked, transactions } = await neon(t);
+  const { url, asked, transactions } = await neonHere(t);
   await holds(url);
   assert.ok(asked.length > 10);
   assert.equal(transactions(), 1, "its tables were made by one transaction, once");

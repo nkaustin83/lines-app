@@ -170,6 +170,10 @@ test("Convert stops, and writes nothing, when the rules cannot be read just befo
   const key = door.start(rule, labels);
   for (const [fails, why] of [
     [new Error("GitHub answered 502"), "GitHub could not be read just now. Nothing changed. Press Convert again."],
+    [new Error("GitHub could not be reached: the branch main"), "GitHub could not be read just now. Nothing changed. Press Convert again."],
+    // GitHub is named only where the server names it.
+    [new Error("This Lines could not reach its database. Read again in a minute"), "Your rules could not be read just now. Nothing changed. Press Convert again."],
+    [new Error("Lines could not do that. Read again in a minute"), "Your rules could not be read just now. Nothing changed. Press Convert again."],
     [new Error("This Lines did not answer. Check that you are online, and try again."), "This Lines did not answer just now. Nothing changed. Press Convert again."],
     [new Refused("Your GitHub sign-in has ended. Sign in again."), "Your GitHub sign-in has ended. Sign in again. Nothing changed."],
   ] as const) {
@@ -228,7 +232,7 @@ test("rules kept on a server are not known before the first read that works: Rul
   void door.everRead!().then(() => (read = true));
   assert.deepEqual([door.now().waits, door.now().items, door.rulesNow()], ["reading", [], null], "not even what it was built with");
   assert.equal(await door.settled!(), false);
-  assert.deepEqual([door.now().waits, door.now().folder?.says, door.rulesNow(), read], ["unread", "GitHub answered 502. Lines could not read your rules, so none of them shows here yet.", null, false]);
+  assert.deepEqual([door.now().waits, door.now().folder?.says, door.rulesNow(), read], ["unread", "GitHub answered 502. Lines could not read your rules. None of them shows here yet.", null, false]);
   // Read again, and it fails with no words of its own.
   at.fails = new Error("");
   const seen: unknown[] = [];
@@ -236,7 +240,7 @@ test("rules kept on a server are not known before the first read that works: Rul
   await door.refresh();
   stop();
   assert.deepEqual(seen, ["reading", "unread"]);
-  assert.deepEqual([door.now().waits, door.now().folder?.says], ["unread", "Lines could not read your rules, so none of them shows here yet."]);
+  assert.deepEqual([door.now().waits, door.now().folder?.says], ["unread", "Lines could not read your rules. None of them shows here yet."]);
   at.fails = null;
   await door.refresh();
   const readAt = door.rulesNow()?.readAt;

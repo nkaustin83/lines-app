@@ -3,13 +3,14 @@
 import { Button, Notice, Tag } from "@wxbase/ui";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 
+import { Sentences } from "../ruleset/sentences.tsx";
 import { added, type MyWays, removed, removing, rowsOf, saidOf, WAY, type WayName, type WayRow, type WaysDoor } from "./ways-door.ts";
 
 const FIELD = "w-full rounded-sm border border-border-2 bg-bg px-2 py-[6px] text-sm text-text";
 type Said = { readonly kind: "done" | "no"; readonly words: string };
 
 /** An address, a code sent to it, and the code given back. */
-function AddAddress({ door, done, leave }: { door: WaysDoor; done: () => void; leave: () => void }) {
+function AddAddress({ door, done, look, leave }: { door: WaysDoor; done: () => void; /** After a press that failed: it may have been done. */ look: () => void; leave: () => void }) {
   const id = useId();
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
@@ -38,6 +39,7 @@ function AddAddress({ door, done, leave }: { door: WaysDoor; done: () => void; l
     if (!no) return done();
     setWhy(no.why);
     if (no.spent) setCode("");
+    look();
   };
   return (
     <div data-add-address={at} data-busy={busy ? "" : undefined} className="grid gap-3 pt-1">
@@ -84,7 +86,9 @@ function AddAddress({ door, done, leave }: { door: WaysDoor; done: () => void; l
       )}
       {why ? (
         <div role="alert">
-          <Notice kind="warning">{why}</Notice>
+          <Notice kind="warning">
+            <Sentences words={why} />
+          </Notice>
         </div>
       ) : null}
     </div>
@@ -109,6 +113,13 @@ export function WaysIn({ door, go, came = null }: { door: WaysDoor; go: (to: str
     setSaid({ kind: "done", words });
     head.current?.focus();
   };
+  /** A press that failed may have been done all the same. So the list is read again, and where it is done, that is what is said. */
+  const lookAfter = async (way: WayName, isDone: (there: boolean) => boolean, words: string) => {
+    const got = await door.read();
+    if (!("ways" in got)) return;
+    setMine(got);
+    if (isDone(got.ways.some((w) => w.way === way))) await finish(words);
+  };
   const begin = async (way: WayName) => {
     setSaid(null);
     if (way === "email") return setOpen("email");
@@ -123,8 +134,9 @@ export function WaysIn({ door, go, came = null }: { door: WaysDoor; go: (to: str
     setSaid(null);
     const no = await door.remove(way);
     setBusy(false);
-    if (no) return setSaid({ kind: "no", words: no.why });
-    await finish(removed(way));
+    if (!no) return finish(removed(way));
+    setSaid({ kind: "no", words: no.why });
+    await lookAfter(way, (there) => !there, removed(way));
   };
   const row = ({ way, is }: WayRow) => {
     const sure = open === way && is !== null;
@@ -157,7 +169,7 @@ export function WaysIn({ door, go, came = null }: { door: WaysDoor; go: (to: str
             ) : null}
           </span>
         </div>
-        {typing ? <AddAddress door={door} done={() => void finish(added("email"))} leave={() => setOpen(null)} /> : <p className="m-0 text-sm text-text-2">{sure ? removing(way) : saidOf(way, is)}</p>}
+        {typing ? <AddAddress door={door} done={() => void finish(added("email"))} look={() => void lookAfter("email", (there) => there, added("email"))} leave={() => setOpen(null)} /> : <p className="m-0 text-sm text-text-2">{sure ? removing(way) : saidOf(way, is)}</p>}
       </li>
     );
   };
@@ -174,7 +186,9 @@ export function WaysIn({ door, go, came = null }: { door: WaysDoor; go: (to: str
           </p>
         ) : (
           <div role="alert">
-            <Notice kind="warning">{said.words}</Notice>
+            <Notice kind="warning">
+              <Sentences words={said.words} />
+            </Notice>
           </div>
         )
       ) : null}

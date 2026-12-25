@@ -11,6 +11,7 @@ import { DRAFTS } from "./drafts.ts";
 import { hostedRoutes } from "./hosted.ts";
 import { madeUpAuth, madeUpGitHub, CLIENT_SECRET } from "./made-up-auth.mjs";
 import type { PeoplePool } from "./people.ts";
+import { silentPool } from "../test/silent-pool.ts";
 import { callback, type Env, ROUTES, signIn, signInOptions } from "./sign-in.ts";
 
 const ADDRESS = "https://lines.example";
@@ -33,8 +34,12 @@ beforeEach(async () => {
   gitHub = madeUpGitHub();
   globalThis.fetch = (...a) => gitHub.fetch(...a);
 });
+/** The database, silent at some questions, while one is set. */
+let silent: ReturnType<typeof silentPool> | null = null;
+/** Until the clock reads another millisecond, so what is sent next is sent later. */
+const sentLater = () => new Promise((r) => setTimeout(r, 5));
 const outside = { env: ENV, auth: () => made.auth, owner: "ana" };
-const routes = hostedRoutes({} as never, { ...outside, pool: () => made.pool as PeoplePool });
+const routes = hostedRoutes({} as never, { ...outside, pool: () => (silent ?? made.pool) as PeoplePool });
 const route = (method: string) => routes.find((r) => r.method === method && r.path === DRAFTS)!.handler;
 
 const someone = async (login: string | null, id: number, role?: "member" | "admin") => {
@@ -54,7 +59,7 @@ const someone = async (login: string | null, id: number, role?: "member" | "admi
   }
   const call = async (method: "GET" | "POST", body?: unknown, origin = ADDRESS) => {
     const r = await route(method)(ask(DRAFTS, { method, ...(method === "POST" ? { headers: { origin, "content-type": "application/json" }, body: JSON.stringify(body) } : {}) }));
-    return { status: r.status, body: (await r.json()) as { id?: string; why?: string; taken?: boolean; rule?: Record<string, unknown>; labels?: Record<string, unknown>; drafts?: { id: string; by: string; rule: Record<string, unknown>; labels: Record<string, unknown> }[] } };
+    return { status: r.status, body: (await r.json()) as { id?: string; why?: string; taken?: boolean; newer?: boolean; rule?: Record<string, unknown>; labels?: Record<string, unknown>; drafts?: { sentAt: string; id: string; by: string; rule: Record<string, unknown>; labels: Record<string, unknown> }[] } };
   };
   return { call };
 };
@@ -94,13 +99,53 @@ test("a draft sent again keeps its id, and a take gives back the words it let go
   const ana = await someone("ana", 7);
   await m.call("POST", { do: "send", key: "draft-a", rule: RULE, labels: LABELS });
   const [read] = (await ana.call("GET")).body.drafts!;
+  await sentLater();
   await m.call("POST", { do: "send", key: "draft-a", rule: { ...RULE, question: "Pick, again." }, labels: { ...LABELS, project: "other" } });
   // As one was kept before names were written as they are now.
   await made.db.query(`update "lines_drafts" set "rule" = jsonb_set("rule"::jsonb, '{draftedBy}', '"mal@at-google.example, by hand"')`);
-  const { status, body } = await ana.call("POST", { do: "take", id: read!.id });
+  // The page read the older words, and no answer is needed for the newer ones to be there still.
+  assert.deepEqual(await ana.call("POST", { do: "take", id: read!.id, sentAt: read!.sentAt }), { status: 200, body: { id: read!.id, taken: false, newer: true } });
+  const [now] = (await ana.call("GET")).body.drafts!;
+  assert.deepEqual([now!.id, now!.rule["question"], now!.sentAt === read!.sentAt], [read!.id, "Pick, again.", false]);
+  const { status, body } = await ana.call("POST", { do: "take", id: read!.id, sentAt: now!.sentAt });
   assert.deepEqual([status, body.id, body.taken], [200, read!.id, true]);
   assert.deepEqual([read!.rule["question"], body.rule!["question"], body.labels!["project"], body.rule!["draftedBy"], body.rule!["acceptedBy"]], [RULE.question, "Pick, again.", "other", "Lines account, by hand", null]);
   assert.deepEqual((await ana.call("GET")).body.drafts, []);
+});
+
+test("a draft goes as the page read it, to the millisecond; one with no time, from a page opened before, goes as it is; one that is no time is no press", async () => {
+  const m = await someone("mallory", 99, "member");
+  const ana = await someone("ana", 7);
+  for (const at of ["2026-12-24 10:00:00.123456+00", "2026-12-24 10:00:00.999999+00", "2026-12-24 10:00:00+00", "2026-07-01 05:00:00.0005-05"]) {
+    await m.call("POST", { do: "send", key: "draft-a", rule: RULE, labels: LABELS });
+    await made.db.query(`update "lines_drafts" set "sent_at" = $1::timestamptz`, [at]);
+    const [d] = (await ana.call("GET")).body.drafts!;
+    for (const sentAt of ["yesterday", 5, {}]) assert.equal((await ana.call("POST", { do: "take", id: d!.id, sentAt })).status, 400);
+    assert.equal((await ana.call("POST", { do: "take", id: d!.id, sentAt: new Date(Date.parse(d!.sentAt) - 1).toISOString() })).body.newer, true);
+    assert.equal((await ana.call("POST", { do: "take", id: d!.id, sentAt: d!.sentAt })).body.taken, true, at);
+  }
+  await m.call("POST", { do: "send", key: "draft-a", rule: RULE, labels: LABELS });
+  const [d] = (await ana.call("GET")).body.drafts!;
+  assert.equal((await ana.call("POST", { do: "take", id: d!.id })).body.taken, true);
+});
+
+test("the database goes silent as the owner takes a draft, before it went or after: no words say that nothing changed, and a press again takes it once", async (t) => {
+  const said = t.mock.method(console, "error", () => {});
+  const m = await someone("mallory", 99, "member");
+  const ana = await someone("ana", 7);
+  for (const done of [true, false]) {
+    await m.call("POST", { do: "send", key: "draft-a", rule: RULE, labels: LABELS });
+    const [d] = (await ana.call("GET")).body.drafts!;
+    silent = silentPool(made.pool as never, { at: /^delete from "lines_drafts"/, done, times: 1 });
+    const take = { do: "take", id: d!.id, sentAt: d!.sentAt };
+    assert.deepEqual(await ana.call("POST", take), { status: 503, body: { why: "This Lines could not reach its database. Look again before you press again." } });
+    // Where it went, it is there no more, and the page has the words it read.
+    assert.deepEqual((await ana.call("GET")).body.drafts!.length, done ? 0 : 1);
+    assert.equal((await ana.call("POST", take)).body.taken, !done);
+    assert.equal((await ana.call("POST", take)).body.taken, false);
+    silent = null;
+  }
+  assert.deepEqual(said.mock.calls.map((c) => c.arguments), [1, 2].map(() => ["POST /eve/v1/lines/drafts failed at take, asking the database: Error"]));
 });
 
 test("no draft shows a name that may be an address: not who sent it, nor who drafted it, as kept before or as sent now", async () => {

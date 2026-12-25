@@ -172,6 +172,18 @@ test("the race's cost is a figure of its own only where that fills a phone's row
   const twelve = Array.from({ length: 12 }, (_, i) => ({ ...NOW.sent![0]!, key: `d${i}` }));
   const some = (brief: ShellNow["brief"]) => glanceOf({ ...NOW, waiting: null, sent: twelve, races: race, brief }).map((f) => f.value);
   assert.deepEqual([some(NOW.brief), some(none)], [["12 or more", 1, "93% right", "$0.02", "3 filed, 2 asked"], ["12 or more", 1, "93% right", "None yet"]]);
+  // What it cost is not said as sure where a call failed or came with no bill, and the figure still takes one column.
+  for (const [run, value, reading, line] of [
+    [{ unbilled: 1 }, "$0.02", "or more; Dec 22 at 8:00 AM", "cost $0.02 or more"],
+    [{ models: RACE.run.models.map((m) => ({ ...m, failed: 2 })) }, "$0.02", "or more; Dec 22 at 8:00 AM", "cost $0.02 or more"],
+    [{ spentUsd: 0, unbilled: 9 }, "Not known", "Dec 22 at 8:00 AM", "cost not known"],
+  ] as const) {
+    const races = [{ ...race[0]!, run: { ...race[0]!.run, ...run } }];
+    const cost = glanceOf({ ...NOW, races }).find((f) => f.label === COST)!;
+    assert.deepEqual([cost.value, cost.reading, value.length <= 10], [value, reading, true]);
+    assert.equal(glanceOf({ ...NOW, brief: none, races })[2]!.reading, `on has-proof; ${line}; Dec 22 at 8:00 AM`);
+    assert.match(JSON.stringify(needViews({ ...NOW, races })(REFS.race("has-proof"))), value === "Not known" ? /, not known"/ : /, \$0\.02 or more"/);
+  }
   // Nothing made up where the race's end was not kept.
   assert.equal(glanceOf({ ...NOW, brief: none, races: [{ ...race[0]!, endedAt: null }] })[2]!.reading, "on has-proof; cost $0.02");
 });

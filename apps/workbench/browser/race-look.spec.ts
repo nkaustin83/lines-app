@@ -9,6 +9,7 @@ import { extname, join, normalize } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 
 import { build } from "./build.ts";
+import { silentPool } from "../test/silent-pool.ts";
 import { dropFolder, tempFolder } from "../test/temp-folder.ts";
 import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
@@ -57,6 +58,8 @@ const issuesOf = (n: number) =>
     return { id: `public-org/history#${i + 1}`, title: i % 5 === 4 ? `Issue ${i + 1}` : `A ${label.replace("-", " ")}, ${i + 1}`, body: "Words.", labels: [label] };
   });
 const ISSUES = issuesOf(40);
+/** The database, silent at some questions, while one is set. */
+let silent: ReturnType<typeof silentPool> | null = null;
 let issues = ISSUES;
 /**
  * A race that runs on a clock of its own, as Nate's race of Dec 16 did: `calls` back, evenly, over `ms`, from the first ask.
@@ -99,11 +102,12 @@ test.beforeAll(async () => {
       if (gate.refuse) return race["mockAsk"]!(...a).then((r: object) => ({ ...r, costUsd: null, error: ["Gateway", "InternalServerError"].join("") + " 403" }));
       return race["mockAsk"]!(...a).then((r: object) => ({ ...r, costUsd: 0.00003 }));
     },
-    pool: () => made.pool,
+    pool: () => silent ?? made.pool,
+    waits: { begin: { ms: 300, every: 100, pause: 50 }, save: { ms: 300, every: 100, pause: 50 } },
   } as unknown as RaceKit;
   const rules = { giveYes, convert, githubRepo: (at: Parameters<typeof githubRepo>[0]) => githubRepo({ ...at, send: gitHub.send }) };
   globalThis.fetch = signsIn.fetch;
-  const routes = hostedRoutes(rules, { env, auth: () => auth, pool: () => made.pool as PeoplePool, race: kit });
+  const routes = hostedRoutes(rules, { env, auth: () => auth, pool: () => made.pool as PeoplePool, race: kit, briefToday: async () => ({ at: null, filed: 0, asked: 0, items: [] }) });
   const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".ico": "image/x-icon" };
   server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", address);
@@ -144,6 +148,7 @@ test.beforeEach(async () => {
   gate.allowed = 0;
   gate.readMs = 0;
   gate.refuse = false;
+  silent = null;
   leftOut = [];
   issues = ISSUES;
   paced = null;
@@ -284,6 +289,26 @@ test("2A: a page left and come back to shows where the race is, and its result w
   await expect(status(page)).toHaveText("Finished: 40 of 40 calls came back.", { timeout: 15_000 });
 });
 
+test("the database goes silent as a race ends: the page shows what it found, and once the database answers the race is kept and can be signed", async ({ page }) => {
+  await openRace(page);
+  await pickAndCost(page);
+  silent = silentPool(made.pool as never, { at: / run = \$3/, done: false });
+  gate.allowed = 40;
+  await go(page);
+  await expect(panel(page).locator("[data-not-kept]")).toContainText("This race may not be kept.", { timeout: 15_000 });
+  await expect(status(page)).toHaveText("Finished: 40 of 40 calls came back.");
+  await expect(panel(page).locator("[data-raced]")).toHaveCount(1);
+  await expect(panel(page)).not.toContainText("Nothing was called");
+  const signs = panel(page).getByRole("button", { name: "Sign these lines", exact: true });
+  await expect(signs).toHaveCount(0);
+  silent.back();
+  await page.reload();
+  await typeRow(page).getByRole("button", { name: "Race", exact: true }).click();
+  await expect(panel(page).locator("[data-raced]")).toHaveCount(1);
+  await expect(panel(page).locator("[data-not-kept]")).toHaveCount(0);
+  expect((await made.db.query(`select 1 from "lines_races" where "run" is not null`)).rows).toHaveLength(1);
+});
+
 test("a model call the Gateway refuses is said in words a stranger can act on, never by the error's name; light and dark", async ({ page }) => {
   test.setTimeout(90_000);
   gate.refuse = true;
@@ -298,6 +323,9 @@ test("a model call the Gateway refuses is said in words a stranger can act on, n
     gate.allowed = 40;
     await expect(panel(page)).toContainText(ZDR_REFUSED, { timeout: 15_000 });
     await expect(panel(page)).not.toContainText(/[A-Za-z]+Error \d{3}/);
+    // The Gateway said no before any model was asked.
+    await expect(panel(page)).toContainText(/Raced [^.]*, for nothing\./);
+    await expect(panel(page)).not.toContainText("not known");
     await shot(page, `race-refused-${scheme}`);
   }
 });

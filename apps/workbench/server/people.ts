@@ -5,6 +5,7 @@
 import { answer, bodyOf, no, type Route } from "./hosted.ts";
 import { everyone, type Person, personOf } from "./person.ts";
 import { AT, isNamed, idOf, type Outside, owner, roleOf, signerOf } from "./sign-in.ts";
+import { asking, LOOK_AGAIN, stepOf, trouble } from "./trouble.ts";
 import { waysIn } from "./ways.ts";
 
 export const PEOPLE = `${AT}/people`;
@@ -12,12 +13,12 @@ export const PEOPLE = `${AT}/people`;
 export type PeoplePool = { query(sql: string, values?: unknown[]): Promise<{ rows: Record<string, unknown>[] }> };
 /** Better Auth's own ids for a row. */
 const ID = /^[A-Za-z0-9_-]{8,64}$/;
-const NO_DATABASE = "This Lines could not reach its database. Look again before you press again.";
 
 export function peopleRoutes(pool: () => PeoplePool, outside: Outside): Route[] {
-  const query = async (sql: string, values: unknown[] = []) => (await pool().query(sql, values)).rows;
+  const query = (sql: string, values: unknown[] = []) => asking("the database", async () => (await pool().query(sql, values)).rows);
+  const db: PeoplePool = { query: async (sql, values) => ({ rows: await query(sql, values) }) };
   const all = async () => ({
-    people: (await everyone(pool())).map((r) => ({
+    people: (await everyone(db)).map((r) => ({
       id: r["id"],
       login: r["login"],
       name: r["name"],
@@ -33,11 +34,13 @@ export function peopleRoutes(pool: () => PeoplePool, outside: Outside): Route[] 
     })),
   });
 
-  const look = owner(async () => {
+  const look = owner(async (request) => {
+    const step = stepOf(request, LOOK_AGAIN);
+    step.doing = "people";
     try {
       return answer(200, await all());
-    } catch {
-      return no(503, NO_DATABASE);
+    } catch (e) {
+      return trouble(e, step);
     }
   }, outside);
 
@@ -48,8 +51,10 @@ export function peopleRoutes(pool: () => PeoplePool, outside: Outside): Route[] 
     const b = await bodyOf(request);
     const { do: what, id } = b ?? {};
     if (typeof id !== "string" || !ID.test(id) || (what !== "admin" && what !== "member" && what !== "remove")) return no(400, "That is not a press Lines knows. Nothing changed.");
+    const step = stepOf(request, LOOK_AGAIN);
+    step.doing = what;
     try {
-      const row = await personOf(pool(), id);
+      const row = await personOf(db, id);
       if (!row) return no(404, "They have no account here now. Nothing changed.");
       if (stays(row, who.id)) return no(409, "That is the owner's own account. It is not removed or changed here. Nothing changed.");
       if (what !== "remove" && isNamed(outside, row)) return no(409, `${String(row["login"] || row["name"] || "They")} is in by LINES_ADMINS, which is changed on Vercel. Nothing changed.`);
@@ -57,8 +62,8 @@ export function peopleRoutes(pool: () => PeoplePool, outside: Outside): Route[] 
       if (what === "remove") await query(`delete from "lines_user" where "id" = $1`, [id]);
       else await query(`update "lines_user" set "role" = $2, "updatedAt" = now() where "id" = $1`, [id, what]);
       return answer(200, await all());
-    } catch {
-      return no(503, NO_DATABASE);
+    } catch (e) {
+      return trouble(e, step);
     }
   }, outside);
 

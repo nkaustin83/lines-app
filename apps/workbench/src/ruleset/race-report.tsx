@@ -5,7 +5,9 @@ import { Button, cx, Notice } from "@wxbase/ui";
 import { useState } from "react";
 
 import { inWords } from "../refused.ts";
+import { Does } from "./does.tsx";
 import { issueHref } from "./issue-text.ts";
+import type { May } from "./may.ts";
 import { linesOfModel, percent, type Race, type RaceDoor, type RacedModel, type RacedSide, type SameAs, type Side, SIDES } from "./race.ts";
 import type { SignedLine } from "./ruleset.ts";
 import { Sentences, Whole } from "./sentences.tsx";
@@ -27,7 +29,7 @@ function Evidence({ line }: { line: RacedSide["line"] }) {
 }
 
 /** One side of a Flag: how often it was right when it answered this way, and its lines, or about how many more cases they want. */
-function SideOf({ side, of, asked }: { side: Side; of: RacedSide; asked: boolean }) {
+function SideOf({ side, of, mine, asked }: { side: Side; of: RacedSide; /** The owner reads it. */ mine: boolean; asked: boolean }) {
   const { line } = of;
   // A call line with no file line yet says about how many more cases one wants. The engine's own guess, and said as one.
   const more = line && line.file === null && of.fileWants ? `To be sure of a ${side}, it needs about ${of.fileWants} more ${of.fileWants === 1 ? "case" : "cases"} like these.` : null;
@@ -48,18 +50,18 @@ function SideOf({ side, of, asked }: { side: Side; of: RacedSide; asked: boolean
           <Sentences words={`It never said ${side}.`} />
         )}
       </p>
-      <p className="m-0 text-sm text-text-2"><Sentences words={line ? lineInWords({ ...line, answer: side }, asked) : (inWords(of.why) ?? "It proposes no line.")} /></p>
+      <p className="m-0 text-sm text-text-2"><Sentences words={line ? lineInWords({ ...line, answer: side }, { mine, asked }) : (inWords(of.why) ?? "It proposes no line.")} /></p>
       {more ? <p className="m-0 text-sm text-text-2"><Sentences words={more} /></p> : null}
     </section>
   );
 }
 
 /** How many real yeses a sure no would let past. The owner may open which issues they are. */
-function LetPast({ n, race, model, door }: { n: number; race: string; model: string; door: RaceDoor | null }) {
+function LetPast({ n, race, model, door, may }: { n: number; race: string; model: string; door: RaceDoor; may: May }) {
   const [issues, setIssues] = useState<readonly string[] | null>(null);
   const [told, setTold] = useState<string | null>(null);
   const open = async () => {
-    const got = await door?.missed?.(race, model);
+    const got = await door.missed?.(race, model);
     if (!got) return;
     if ("why" in got) return setTold(got.why);
     setTold(null);
@@ -71,7 +73,7 @@ function LetPast({ n, race, model, door }: { n: number; race: string; model: str
         <p className="m-0">
           <Sentences words={n === 0 ? "In this race, a sure no would have let no real yes past." : `In this race, a sure no would have let ${n} real ${n === 1 ? "yes" : "yeses"} past.`} />
         </p>
-        {n > 0 && door?.missed && issues === null ? <Button onClick={() => void open()}>Show me which</Button> : null}
+        {n > 0 && door.missed && issues === null ? <Does may={may} press="missed" onClick={() => void open()}>Show me which</Does> : null}
       </div>
       {told ? <Notice kind="warning"><Sentences words={told} /></Notice> : null}
       {issues ? (
@@ -149,9 +151,9 @@ export function Beside({ rule, of, read }: { rule: string; of: SameAs; /** How t
   );
 }
 
-type Signing = { /** The rule runs only when asked. */ asked: boolean; model: RacedModel; race: Race; door: RaceDoor; signed: readonly SignedLine[] | undefined; onCancel: () => void; onSaid: (words: string) => void };
+type Signing = { /** The rule runs only when asked. */ asked: boolean; may: May; model: RacedModel; race: Race; door: RaceDoor; signed: readonly SignedLine[] | undefined; onCancel: () => void; onSaid: (words: string) => void };
 /** Signing: the rule's name, typed once. For a Flag, a tick for each side that has lines, each with what it rests on. */
-function Sign({ asked, model, race, door, signed, onCancel, onSaid }: Signing) {
+function Sign({ asked, may, model, race, door, signed, onCancel, onSaid }: Signing) {
   const has = SIDES.filter((s) => model.sides?.[s].line);
   const [sides, setSides] = useState<readonly Side[]>(has);
   const [typed, setTyped] = useState("");
@@ -178,7 +180,7 @@ function Sign({ asked, model, race, door, signed, onCancel, onSaid }: Signing) {
                 <input type="checkbox" className="mt-0.5 accent-text" checked={sides.includes(s)} disabled={!line} onChange={(e) => setSides(SIDES.filter((x) => (x === s ? e.target.checked : sides.includes(x))))} />
                 <span className="font-label">The {s} side</span>
                 <span className="col-start-2 grid gap-1 text-text-2">
-                  <span><Sentences words={line ? lineInWords({ ...line, answer: s }, asked) : "This race has no lines for it, so there is nothing to sign."} /></span>
+                  <span><Sentences words={line ? lineInWords({ ...line, answer: s }, { mine: may("sign"), asked }) : "This race has no lines for it, so there is nothing to sign."} /></span>
                   <Evidence line={line ? { ...line, answer: s } : null} />
                 </span>
               </label>
@@ -186,7 +188,7 @@ function Sign({ asked, model, race, door, signed, onCancel, onSaid }: Signing) {
           })}
           {out.map((s) => (
             <p key={s} data-left-out={s} className="m-0 text-sm">
-              <Sentences words={`This signature leaves the ${s} side out, so ${unsignedSide(s, asked)}.${signed?.some((l) => l.answer === s) ? " It is signed today, and this signature ends that." : ""}`} />
+              <Sentences words={`This signature leaves the ${s} side out, so ${unsignedSide(s, { mine: may("sign"), asked })}.${signed?.some((l) => l.answer === s) ? " It is signed today, and this signature ends that." : ""}`} />
             </p>
           ))}
         </fieldset>
@@ -198,9 +200,9 @@ function Sign({ asked, model, race, door, signed, onCancel, onSaid }: Signing) {
         <input type="text" className={FIELD} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
       </label>
       <div className="flex flex-wrap gap-2">
-        <Button tone="primary" disabled={busy || typed.trim().toLowerCase() !== race.rule || (model.sides !== undefined && !sides.length)} onClick={() => void sign()}>
+        <Does may={may} press="sign" tone="primary" disabled={busy || typed.trim().toLowerCase() !== race.rule || (model.sides !== undefined && !sides.length)} onClick={() => void sign()}>
           Sign
-        </Button>
+        </Does>
         <Button tone="quiet" onClick={onCancel}>
           Cancel
         </Button>
@@ -209,7 +211,7 @@ function Sign({ asked, model, race, door, signed, onCancel, onSaid }: Signing) {
   );
 }
 
-export function FoundModel({ never, asked, may, owner, model, race, door, signed, signing, onSign, onSaid }: { /** The answers it is never sure of, in words, or null. */ never: string | null; asked: boolean; may: boolean; owner: boolean; model: RacedModel; race: Race; door: RaceDoor; signed: readonly SignedLine[] | undefined; signing: boolean; onSign: (on: boolean) => void; onSaid: (words: string) => void }) {
+export function FoundModel({ never, asked, may, model, race, door, signed, signing, onSign, onSaid }: { /** The answers it is never sure of, in words, or null. */ never: string | null; asked: boolean; may: May; model: RacedModel; race: Race; door: RaceDoor; signed: readonly SignedLine[] | undefined; signing: boolean; onSign: (on: boolean) => void; onSaid: (words: string) => void }) {
   const lines = linesOfModel(model);
   const [line] = lines;
   return (
@@ -226,26 +228,26 @@ export function FoundModel({ never, asked, may, owner, model, race, door, signed
         signing ? null : (
           <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-2">
             {SIDES.map((s) => (
-              <SideOf key={s} asked={asked} side={s} of={model.sides![s]} />
+              <SideOf key={s} mine={may("sign")} asked={asked} side={s} of={model.sides![s]} />
             ))}
           </div>
         )
       ) : (
         <>
-          <p className="m-0 text-sm text-text-2"><Sentences words={line ? lineInWords(line, asked) : (inWords(model.why) ?? "It proposes no lines.")} /></p>
+          <p className="m-0 text-sm text-text-2"><Sentences words={line ? lineInWords(line, { mine: may("sign"), asked }) : (inWords(model.why) ?? "It proposes no lines.")} /></p>
           {line && never ? <p data-never-sure="" className="m-0 text-sm text-text-2"><Sentences words={never} /></p> : null}
         </>
       )}
       {model.misses ? <MissesOf of={model.misses} /> : null}
-      {typeof model.letPast === "number" ? <LetPast n={model.letPast} race={race.id} model={model.id} door={owner ? door : null} /> : null}
-      {line && may && !signing ? (
+      {typeof model.letPast === "number" ? <LetPast n={model.letPast} race={race.id} model={model.id} door={door} may={may} /> : null}
+      {line && may("sign") && !race.notKept && !signing ? (
         <div>
-          <Button tone="primary" onClick={() => onSign(true)}>
+          <Does may={may} press="sign" tone="primary" onClick={() => onSign(true)}>
             Sign these lines
-          </Button>
+          </Does>
         </div>
       ) : null}
-      {line && signing ? <Sign asked={asked} model={model} race={race} door={door} signed={signed} onCancel={() => onSign(false)} onSaid={onSaid} /> : null}
+      {line && signing ? <Sign asked={asked} may={may} model={model} race={race} door={door} signed={signed} onCancel={() => onSign(false)} onSaid={onSaid} /> : null}
     </li>
   );
 }

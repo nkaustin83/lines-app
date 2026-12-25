@@ -154,13 +154,26 @@ test("rules that could not be read are not counted from what the page was built 
   assert.deepEqual([figure.value, figure.reading], ["Not read", "Reload to look again."]);
   const float = needViews(bad)(REFS.rules)!;
   assert.deepEqual([float.title, float.sections[0]!.rows], ["Lines could not read its rules just now", []]);
+  // It names no row there, since there may be none. Rules says why, and has the press that reads them again where they never were.
+  const where = (view: typeof float) => view.sections.find((s) => s.label === "Where to act")!.rows.map((r) => r.value);
+  assert.deepEqual(where(float), ["Rules: it says why they could not be read."]);
+  assert.deepEqual(where(needViews({ ...bad, rulesRead: true })(REFS.rules)!), ["Rules: each row."]);
   assert.equal(glanceOf({ ...bad, rulesRead: true }).find((f) => f.label === "Rule signed")!.value, 1);
   assert.equal(needViews({ ...GOOD, brief: null })(REFS.brief)!.title, "Lines could not read the last Brief just now");
   assert.equal(needViews({ ...GOOD, brief: { at: null, filed: 0, asked: 0, items: [] } })(REFS.brief)!.title, "No Brief has run here yet");
 });
 
+test("a float says where to act by what is there: a row only where there is one, and else where to look, or what comes next", () => {
+  const where = (now: typeof GOOD, of: Parameters<ReturnType<typeof needViews>>[0]) => needViews(now)(of)!.sections.find((s) => s.label === "Where to act")!.rows.map((r) => r.value);
+  const none = { ...GOOD, waiting: [], sent: [], races: [], rules: [] };
+  assert.ok(GOOD.waiting?.length && GOOD.rules.length);
+  assert.deepEqual([where(GOOD, REFS.people), where({ ...GOOD, waiting: null }, REFS.people), where(none, REFS.people)], [["Settings, People: Member, Admin, or No on each row."], ["Settings, People: it says why they could not be read."], ["Settings, People: anyone who asks to join shows there."]]);
+  assert.deepEqual([where(GOOD, REFS.rules), where({ ...GOOD, rulesRead: false }, REFS.rules), where(none, REFS.rules)], [["Rules: each row."], ["Rules: it says why they could not be read."], ["Rules: New rule writes one."]]);
+  assert.deepEqual([where(GOOD, REFS.waitingAll), where({ ...none, waiting: null }, REFS.waitingAll), where(none, REFS.waitingAll)], [["Each row opens what waits."], ["Each row opens what waits."], ["Needs you: what waits shows there."]]);
+});
+
 const door = (over: Partial<ShellParts> = {}): ShellParts => ({ owner: true, ownerId: "99", people: null, inbox: null, race: { look: async () => ({ races: [] }) } as never, rules: () => [], get: (async () => Response.json({}, { status: 503 })) as typeof fetch, ...over });
-const box = (reads: boolean) => ({ list: () => [], listen: () => () => {}, refresh: async () => reads, take: async () => ({ took: "still" as const }) });
+const box = (reads: boolean) => ({ list: () => [], listen: () => () => {}, refresh: async () => reads, take: async () => "still" as const });
 
 test("drafts that could not be read are not read as none, and the cards wait for Rules, though never for good", async () => {
   assert.equal((await shellReader(door({ inbox: box(false) }))()).sent, null);

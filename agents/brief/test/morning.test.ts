@@ -117,7 +117,7 @@ test("what is sure is filed on the issue, and Undo takes it back", async () => {
   const brief = await morningBrief();
   assert.ok(labels(made).includes("bug"));
   const filed = (await draw(brief)).find((b) => b.accessory?.action_id === "lines:undo");
-  await answerTap({ actionId: "lines:undo", value: filed.accessory.value, messageTs: "1.2", userId: "U0NATE", principalId: "slack:T0LINES:U0NATE" }, { channelId: "C0", request: async () => ({ ok: true }) });
+  await answerTap({ actionId: "lines:undo", value: filed.accessory.value, messageTs: "1.2", userId: "U0NATE", principalId: "slack:T0LINES:U0NATE", came: Date.now() }, { channelId: "C0", request: async () => ({ ok: true }) });
   assert.ok(!labels(made).includes("bug"));
   assert.equal(asked.at(-1)?.startsWith("GET"), true);
   assert.ok(asked.includes(`DELETE /repos/${SANDBOX}/issues/${made.number}/labels/bug`));
@@ -129,7 +129,7 @@ test("a GitHub that does not answer changes nothing, and the one who tapped is t
   const add = buttons(blocks).flatMap((b) => b.elements).find((e: any) => e.text.text.startsWith("Put enhancement on #"));
   broken = true;
   const said: any[] = [];
-  await answerTap({ actionId: "lines:apply:0", value: add.value, messageTs: "1.2", userId: "U0NATE", principalId: "slack:T0LINES:U0NATE" }, { channelId: "C0", request: async (op, body) => (said.push([op, body]), { ok: true }) });
+  await answerTap({ actionId: "lines:apply:0", value: add.value, messageTs: "1.2", userId: "U0NATE", principalId: "slack:T0LINES:U0NATE", came: Date.now() }, { channelId: "C0", request: async (op, body) => (said.push([op, body]), { ok: true }) });
   assert.equal(ticketStore().get(add.value)?.state, "open", "the ticket still waits");
   assert.match(said.find(([op]) => op === "chat.postEphemeral")[1].text, /^That did not finish\. Tap again to finish it\.$/);
   // The card is still there to tap, though its title could not be read.
@@ -146,7 +146,7 @@ test("a rule that is not a label never puts one on an issue", async () => {
 });
 
 test("at the third undo a rule's file line shuts by itself, the Brief says so, and the next sure one asks", async () => {
-  const undo = (value: string, said: any[]) => answerTap({ actionId: "lines:undo", value, messageTs: "1.2", userId: "U0NATE", principalId: "slack:T0LINES:U0NATE" }, { channelId: "C0", request: async (op, body) => (said.push([op, body]), { ok: true }) });
+  const undo = (value: string, said: any[]) => answerTap({ actionId: "lines:undo", value, messageTs: "1.2", userId: "U0NATE", principalId: "slack:T0LINES:U0NATE", came: Date.now() }, { channelId: "C0", request: async (op, body) => (said.push([op, body]), { ok: true }) });
   const last = (said: any[]) => JSON.stringify(said.findLast(([op]) => op === "chat.update")[1].blocks);
   // One was undone in a test above, so two more make three.
   const undone = ticketStore().list().filter((t) => t.state === "undone" && t.appliedBy?.startsWith("lines:")).length;
@@ -226,7 +226,10 @@ test("the cap reads the day's calls, and never every call ever made", () => {
 test("the morning Brief is off until LINES_MORNING is 1, and runs at 8 in the admin's own zone", async () => {
   const schedule = readFileSync(new URL("../agent/schedules/morning-brief.ts", import.meta.url), "utf8");
   // It reads the settings first, as the setup page may have kept LINES_MORNING, Phase D; a Vercel variable that is set still wins.
-  assert.match(schedule, /async run\(\) \{\s*(\/\/[^\n]*\n\s*)*const env = await linesEnvFresh\(\);\s*(\/\/[^\n]*\n\s*)*if \(env\.LINES_SPIKE !== "1" && env\.LINES_MORNING !== "1"\) \{\s*console\.log\([^)]*\);\s*return;/);
+  assert.match(schedule, /async run\(\) \{\s*(\/\/[^\n]*\n\s*)*const now = await settingsNow\(\);\s*const \{ env, read \} = now;\s*(\/\/[^\n]*\n\s*)*const why = whyNoMorning\(now\);\s*if \(why !== null\) \{\s*console\.log\(why\);\s*return;/);
+  const { whyNoMorning } = await import("../agent/lib/outside.ts");
+  const on = (env: Record<string, string>) => whyNoMorning({ env, read: true }, {}) === null;
+  assert.deepEqual([{}, { LINES_MORNING: "" }, { LINES_MORNING: "0" }, { LINES_MORNING: "true" }, { LINES_MORNING: "1" }, { LINES_SPIKE: "1" }].map((env) => on(env as Record<string, string>)), [false, false, false, false, true, true]);
   assert.match(schedule, /cron: "0 8 \* \* 1-5",\s*timezone: zone\(\),/);
   const { zone } = await import("../agent/lib/where.ts");
   assert.deepEqual([zone({}), zone({ LINES_ZONE: "" }), zone({ LINES_ZONE: "Asia/Tokyo" })], ["UTC", "UTC", "Asia/Tokyo"]);

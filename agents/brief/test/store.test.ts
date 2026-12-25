@@ -76,7 +76,7 @@ test("the whole Brief runs on Postgres: it posts, takes a tap, undoes one, and a
   assert.equal((await store.briefs()).length, 1);
 
   let now: any[] = before;
-  const tap = (actionId: string, value: string) => answerTap({ actionId, value, messageTs: "1.2", userId: "U0NATE", principalId: OWNER }, { channelId: "C0", request: async (op, body: any) => (op === "chat.update" && (now = body.blocks), { ok: true }) });
+  const tap = (actionId: string, value: string) => answerTap({ actionId, value, messageTs: "1.2", userId: "U0NATE", principalId: OWNER, came: Date.now() }, { channelId: "C0", request: async (op, body: any) => (op === "chat.update" && (now = body.blocks), { ok: true }) });
   const add = before.filter((b: any) => b.type === "actions").flatMap((b: any) => b.elements).find((e: any) => e.text.text.startsWith("Put enhancement on #"));
   await tap(add.action_id, add.value);
   assert.equal(cards(now), cards(before) - 1);

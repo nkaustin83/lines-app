@@ -9,6 +9,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncEx
 import { askedName, ofRules } from "../rules/rule-views.ts";
 import { READ_AGAIN, READING_RULES, type Ruleset, type RulesetDoor } from "../ruleset/ruleset-view.tsx";
 import { Sentences } from "../ruleset/sentences.tsx";
+import { READING_RUNS, type RunBook } from "../seam/runs.ts";
 import { type Here, RailFoot } from "./rail-foot.tsx";
 import { recordHere } from "./record-here.ts";
 import { PAGE, type SettingsPage, type SettingsPages, WHERE } from "./settings-pages.ts";
@@ -75,7 +76,7 @@ function VisitorNeeds({ signIn, stage }: { signIn: () => void; stage: ReactNode 
   return (
     <div className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)] gap-3">
       <div data-visitor-needs="" className="flex flex-wrap items-center gap-3 rounded-sm border border-border-2 px-3 py-2">
-        <p className="m-0 min-w-0 flex-1 basis-[16rem] text-sm text-text-2">What waits for you shows here once you sign in.</p>
+        <p className="m-0 min-w-0 flex-[1_1_auto] text-sm text-text-2">What waits for you shows here once you sign in.</p>
         <Button onClick={signIn}>Sign in</Button>
       </div>
       <div className="min-h-0">{stage}</div>
@@ -84,22 +85,26 @@ function VisitorNeeds({ signIn, stage }: { signIn: () => void; stage: ReactNode 
 }
 
 /**
- * A rule's own page before the rules have been read: that Lines reads them, or why it could not and the way to try again. It says nothing of
- * the rule. The base's own stage stays under it, unseen, since a phone's strip keeps its room by it.
+ * A page before what it shows has been read: that Lines reads it, or why it could not and the way to try again. It says nothing of what is
+ * not read. The base's own stage stays under it, unseen, since a phone's strip keeps its room by it.
  */
-function RulesWait({ now, door, under }: { now: Ruleset; door: Pick<RulesetDoor, "openFolder" | "refresh">; under: ReactNode }) {
-  const { folder, waits } = now;
+function Waits({ of, waits, says, press, under }: { of: "rules" | "runs"; waits: "reading" | "unread"; says: string; press: { label: string; go: () => unknown }; under: ReactNode }) {
   return (
     <>
-      <div data-rules-wait={waits ?? ""} className="flex max-w-[46rem] flex-wrap items-center gap-3 self-start">
-        <p role="status" className="m-0 min-w-0 flex-1 basis-[16rem] text-text-2">
-          <Sentences words={waits === "unread" ? (folder?.says ?? "Your rules could not be read.") : READING_RULES} />
+      <div {...{ [`data-${of}-wait`]: waits }} className="flex max-w-[46rem] flex-wrap items-center gap-3 self-start">
+        <p role="status" className="m-0 min-w-0 flex-[1_1_auto] text-text-2">
+          <Sentences words={says} />
         </p>
-        {waits === "unread" ? <Button onClick={() => void (folder?.press ? door.openFolder() : door.refresh?.())}>{folder?.press ?? READ_AGAIN}</Button> : null}
+        {waits === "unread" ? <Button onClick={() => void press.go()}>{press.label}</Button> : null}
       </div>
       <div hidden>{under}</div>
     </>
   );
+}
+/** A rule's own page before the rules have been read. */
+function RulesWait({ now, waits, door, under }: { now: Ruleset; waits: "reading" | "unread"; door: Pick<RulesetDoor, "openFolder" | "refresh">; under: ReactNode }) {
+  const { folder } = now;
+  return <Waits of="rules" waits={waits} says={waits === "unread" ? (folder?.says ?? "Your rules could not be read.") : READING_RULES} press={{ label: folder?.press ?? READ_AGAIN, go: () => (folder?.press ? door.openFolder() : door.refresh?.()) }} under={under} />;
 }
 
 /**
@@ -137,13 +142,15 @@ function DockRoom({ page, waits, children }: { /** The page's address. */ page: 
   );
 }
 
-export function LinesFrame({ parts, rules, here, pages, bodies, asksToJoin, mode, onMode }: { parts: MountParts; rules: Pick<RulesetDoor, "now" | "listen" | "openFolder" | "refresh">; /** Whether a card is for someone who asks to join, by its id: mount.tsx. */ asksToJoin?: ((card: string) => boolean) | undefined; here: Here; pages: SettingsPages | null; bodies: Bodies; mode: ModeSetting; onMode: (mode: ModeSetting) => void }) {
+export function LinesFrame({ parts, rules, runs, here, pages, bodies, asksToJoin, mode, onMode }: { parts: MountParts; rules: Pick<RulesetDoor, "now" | "listen" | "openFolder" | "refresh">; runs?: Pick<RunBook, "waits" | "why" | "watch" | "refresh"> | undefined; /** Whether a card is for someone who asks to join, by its id: mount.tsx. */ asksToJoin?: ((card: string) => boolean) | undefined; here: Here; pages: SettingsPages | null; bodies: Bodies; mode: ModeSetting; onMode: (mode: ModeSetting) => void }) {
   const { regions } = parts;
   const at = useSyncExternalStore(pages?.listen ?? noPages, pages?.now ?? noPage);
   const phone = usePhone();
   const ruleset = useSyncExternalStore(rules.listen, rules.now);
   const record = regions.layout === "record" ? recordHere(location) : null;
   const waiting = ruleset.waits && record && ofRules(record) ? record : null;
+  // Runs, before the server has said them: the base would say that there are none.
+  const runsWait = useSyncExternalStore(runs?.watch ?? noPages, runs?.waits ?? noPage);
   const view = useRailView();
   // A place that was gone to, from the rail, Find, a tab or a link, closes the page. Before the paint, so the page never covers it.
   useLayoutEffect(() => pages?.moved());
@@ -198,7 +205,8 @@ export function LinesFrame({ parts, rules, here, pages, bodies, asksToJoin, mode
       <Shell
         {...regions}
         {...(here.signIn && regions.layout === "brief" ? { stage: <VisitorNeeds signIn={here.signIn} stage={regions.stage} /> } : {})}
-        {...(waiting ? { stage: <RulesWait now={ruleset} door={rules} under={regions.stage} />, heading: askedName(waiting), headed: false } : {})}
+        {...(runs && runsWait && regions.layout === "run" ? { stage: <Waits of="runs" waits={runsWait} says={runsWait === "unread" ? runs.why() : READING_RUNS} press={{ label: READ_AGAIN, go: runs.refresh }} under={regions.stage} /> } : {})}
+        {...(waiting && ruleset.waits ? { stage: <RulesWait now={ruleset} waits={ruleset.waits} door={rules} under={regions.stage} />, heading: askedName(waiting), headed: false } : {})}
         dock={
           <DockRoom page={location.search} waits={waiting !== null}>
             {regions.dock}

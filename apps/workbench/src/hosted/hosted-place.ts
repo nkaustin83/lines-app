@@ -4,6 +4,7 @@ import type { LabelDoor, LabelLook, Race, RaceDoor, RaceLook, RacePlan, Refusal 
 import { splitsOf } from "../ruleset/convert-lap.ts";
 import type { Elsewhere } from "../ruleset/elsewhere.ts";
 import { when } from "../when.ts";
+import { Late, READ_MS, within } from "./in-time.ts";
 import { asLabels, askOf, type BarTag, type DeployAt, DID, type Host, type OpenPull, type Place, Refused, type Went } from "../ruleset/place.ts";
 
 /** server/hosted.ts and server/sign-in.ts hold the same two. hosted-place.test.ts holds them together. */
@@ -12,6 +13,8 @@ export const AT = { rules: "/eve/v1/lines/rules", race: "/eve/v1/lines/race", mi
 type Got = { files: Record<string, string>; /** Set where the rules are kept in a repo that is not this Lines' own. */ elsewhere?: Elsewhere; /** Each rule the running build does not hold yet, where the server knows. */ behind?: readonly string[] | null; pulls?: readonly OpenPull[]; at?: string; repo: string; branch: string; via: "commit" | "pr" };
 type Saved = { at: string; url: string | null; via: "commit" | "pr" };
 type Given = {
+  /** The owner reads it, who alone changes a rule, and merges one that goes by a pull request. */
+  mine: boolean;
   fetch: typeof fetch;
   /** Leaves this page for another of this Lines' own. */
   go(to: string): void;
@@ -33,27 +36,6 @@ type Given = {
 
 const NO_ANSWER = "This Lines did not answer. Check that you are online, and try again.";
 const NOT_SAID = "This Lines could not say who is signed in.";
-/** No answer came in the time there is for one. It says nothing of what the answer would have been. */
-class Late extends Error {}
-/**
- * The most one read of the rules may take, and the most the page waits to hear who is signed in. A server may take the call and never answer, and every place that waits on the rules would wait
- * with it, and so would the next read. A read is about ten calls to GitHub one after another for thirty files, and one more for each six files
- * past that.
- */
-const READ_MS = 15_000;
-/** What is asked, or a failure once `ms` have passed. The clock is kept here, so an answer that began and never ended is late too. */
-async function within<T>(ms: number, of: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const stop = new AbortController();
-  let clock: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, no) => {
-    clock = setTimeout(() => (no(new Late(`This Lines did not answer within ${ms / 1000} seconds.`)), stop.abort()), ms);
-  });
-  try {
-    return await Promise.race([of(stop.signal), late]);
-  } finally {
-    clearTimeout(clock);
-  }
-}
 /** How often the deploy is looked for: every 3 seconds for two minutes, since most come in half of one, then every 15, for ten in all. */
 const SOON = { every: 3_000, until: 2 * 60_000 };
 const LATER = { every: 15_000, until: 10 * 60_000 };
@@ -109,7 +91,7 @@ const BY = { github: "GitHub", google: "Google", email: "a code by email" } as c
  */
 export const madeBy = (by: CameBy | undefined): string => (by ? `Account made with ${BY[by.way]}${by.as ? `: ${by.as}` : ""}` : "Signed in");
 
-export function hostedPlace({ fetch: get, go, running = null, races = false, built, more, ran, most = READ_MS, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }: Given): Host {
+export function hostedPlace({ mine: ofOwner, fetch: get, go, running = null, races = false, built, more, ran, most = READ_MS, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }: Given): Host {
   let now: Got | null = null;
   let ended = false;
   let deploy: "waits" | "live" | "slow" | null = null;
@@ -178,7 +160,10 @@ export function hostedPlace({ fetch: get, go, running = null, races = false, bui
 
   const press = async (id: string, what: keyof typeof DID, body: unknown, path = AT.rules, went?: (w: Went) => void): Promise<string> => {
     let splits: Went["splits"];
-    const { at, url, via } = await ask<Saved>(body, path, (h) => (splits = splitsOf(h.get("server-timing"))));
+    // Whoever shows a press that failed says where to look themselves, so the server's own word for that is left off here.
+    const { at, url, via } = await ask<Saved>(body, path, (h) => (splits = splitsOf(h.get("server-timing")))).catch((e: unknown) => {
+      throw e instanceof Refused || !(e instanceof Error) ? e : new Error(e.message.replace(/\. Look again before you press again$/, ""));
+    });
     went?.({ at, url: url ?? null, via, splits });
     const link = url ? `: ${url}` : "";
     if (via === "pr") {
@@ -211,7 +196,7 @@ export function hostedPlace({ fetch: get, go, running = null, races = false, bui
   /** A refusal, or any failure, as words to show. */
   const orWhy = <T>(of: Promise<T>): Promise<T | Refusal> => of.catch((e: unknown) => ({ why: e instanceof Error ? e.message : NO_ANSWER }));
   const race: RaceDoor = {
-    look: (rule) => orWhy(ask<RaceLook>(undefined, rule ? `${AT.race}?rule=${encodeURIComponent(rule)}` : AT.race)),
+    look: (rule, signal) => orWhy(ask<RaceLook>(undefined, rule ? `${AT.race}?rule=${encodeURIComponent(rule)}` : AT.race, undefined, signal)),
     missed: (id, model) => orWhy(ask<{ issues: readonly string[] }>(undefined, `${AT.missed}?race=${encodeURIComponent(id)}&model=${encodeURIComponent(model)}`)),
     plan: (want) => orWhy(ask<RacePlan>({ do: "plan", ...want }, AT.race)),
     run: (want, how) => orWhy(ask<Race>({ do: "run", ...want, ...how }, AT.race)),
@@ -239,9 +224,9 @@ export function hostedPlace({ fetch: get, go, running = null, races = false, bui
     line(trouble) {
       // Who is signed in, and Sign out, are at the rail's foot: Nate's word of Dec 19, that sign out is the app's and not Rules'.
       const bar: BarTag[] = [...(more?.() ?? [])];
-      if (ended) return { says: "Your GitHub sign-in has ended. Sign in again to read and change your rules.", press: "Sign in", bar };
+      if (ended) return { says: `Your GitHub sign-in has ended. Sign in again to read ${ofOwner ? "and change " : ""}your rules.`, press: "Sign in", bar };
       if (now) bar.push({ about: "A change is saved in", words: now.repo }, { about: "On the branch", words: now.branch });
-      if (now?.via === "pr") bar.push({ about: "A change waits for you to merge it", words: "by pull request" });
+      if (now?.via === "pr") bar.push({ about: `A change waits for ${ofOwner ? "you" : "the owner"} to merge it`, words: "by pull request" });
       else if (deploy) bar.push(DEPLOY[deploy]);
       // A member is told how old the rules they read may be.
       return { says: trouble ?? (built ? `These are the rules as this page was built, ${when(built.at)}.` : ""), press: null, bar };
@@ -267,17 +252,18 @@ export function hostedPlace({ fetch: get, go, running = null, races = false, bui
 /** A draft a member sent the owner, as the server keeps it. */
 export type SentDraft = { id: string; by: string; rule: unknown; labels: unknown; sentAt: string };
 /** The owner's drafts sent by others: server/drafts.ts. */
-export type Inbox = { list(): readonly SentDraft[]; /** `read` is whether it was just read, and not only changed here or as last read. */ listen(heard: (read: boolean) => void): () => void; /** Whether they could be read. When not, the list is as last read. */ refresh(): Promise<boolean>; take(id: string): Promise<{ took: Took; /** Its words as the server let them go, where it said them. One sent again keeps its id, so they may be newer than the list's. */ words?: { rule: unknown; labels: unknown } }> };
+export type Inbox = { list(): readonly SentDraft[]; /** `read` is whether it was just read, and not only changed here or as last read. */ listen(heard: (read: boolean) => void): () => void; /** Whether they could be read. When not, the list is as last read. */ refresh(): Promise<boolean>; /** `sentAt` is when it was sent, as the list says it: only that one goes. */ take(draft: Pick<SentDraft, "id" | "sentAt">): Promise<Took> };
 /**
- * What became of a draft on a press that takes it. Taken: by this press, the server says. Gone: before this press, by another. Still: not
- * taken, and there on reading again. Lost: no answer came, and it is not there on reading again, so this press took it, or another did.
- * Unknown: no answer came, and the drafts could not be read again either.
+ * What became of a draft on a press that takes it. Taken: by this press, the server says. Gone: before this press, by another. Newer: not
+ * taken, since it was sent again after the list was read, and the list has been read again. Unread: the same, and it could not be. Still: not taken, and there on reading again.
+ * Lost: no answer came, and it is not there on reading again, so this press took it, or another did. Unknown: no answer came, and the
+ * drafts could not be read again either.
  */
-export type Took = "taken" | "gone" | "still" | "lost" | "unknown";
+export type Took = "taken" | "gone" | "newer" | "unread" | "still" | "lost" | "unknown";
 /** Sends a draft of one's own to the owner. Null when it was sent, or why not, in words. */
 export type Outbox = (draft: { key: string; rule: unknown; labels: unknown }) => Promise<string | null>;
 
-const NOT_SENT = "This Lines did not answer, so it was not sent. Check that you are online, and try again.";
+const NOT_SENT = "This Lines did not answer, so the draft may not have reached the owner. Check that you are online, and send it again. They get it once.";
 
 export function inbox(get: typeof fetch): Inbox {
   let all: readonly SentDraft[] = [];
@@ -304,20 +290,22 @@ export function inbox(get: typeof fetch): Inbox {
       return () => void ears.delete(h);
     },
     refresh,
-    async take(id) {
-      const res = await get(AT.drafts, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ do: "take", id }) }).catch(() => null);
-      const b = (await res?.json().catch(() => null)) as { id?: unknown; taken?: unknown; rule?: unknown; labels?: unknown } | null | undefined;
+    async take({ id, sentAt }) {
+      const res = await get(AT.drafts, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ do: "take", id, sentAt }) }).catch(() => null);
+      const b = (await res?.json().catch(() => null)) as { id?: unknown; taken?: unknown; newer?: unknown } | null | undefined;
       // This Lines' own answer names the draft. Any other page's, as a network's own sign-in, is no answer.
-      if (res?.ok && b?.id === id) {
+      if (res?.ok && b?.id === id && b.newer !== true) {
         all = all.filter((d) => d.id !== id);
         tell(false);
-        if (b.taken === false) return { took: "gone" };
-        return { took: "taken", ...(b.rule && b.labels ? { words: { rule: b.rule, labels: b.labels } } : {}) };
+        return b.taken === false ? "gone" : "taken";
       }
-      if (!(await refresh())) return { took: "unknown" };
-      if (all.some((d) => d.id === id)) return { took: "still" };
+      const read = await refresh();
+      if (res?.ok && b?.id === id) return read ? "newer" : "unread";
+      if (!read) return "unknown";
+      const there = all.find((d) => d.id === id);
+      if (there) return there.sentAt === sentAt ? "still" : "newer";
       // Refused, so this press took nothing. Any other answer may have come after the server let it go.
-      return { took: res && res.status >= 400 && res.status < 500 ? "gone" : "lost" };
+      return res && res.status >= 400 && res.status < 500 ? "gone" : "lost";
     },
   };
 }

@@ -9,6 +9,7 @@ import { getMigrations } from "better-auth/db/migration";
 import { hostedRoutes } from "./hosted.ts";
 import { madeUpAuth, madeUpGitHub, CLIENT_SECRET } from "./made-up-auth.mjs";
 import { PEOPLE, type PeoplePool } from "./people.ts";
+import { NO_ANSWER } from "./no-answer.ts";
 import { account, callback, type Env, ROUTES, signIn, signInOptions } from "./sign-in.ts";
 
 const ADDRESS = "https://lines.example";
@@ -32,7 +33,7 @@ beforeEach(async () => {
 });
 const outside = { env: ENV, auth: () => made.auth, owner: "ana" };
 const pool = (): PeoplePool => {
-  if (down) throw new Error("no database");
+  if (down) throw Object.assign(new Error("no database"), { code: "ECONNREFUSED" });
   return made.pool as PeoplePool;
 };
 const routes = hostedRoutes({} as never, { ...outside, pool });
@@ -55,7 +56,7 @@ const someone = async (login: string | null, id = 1, how: "create" | "in" = "cre
     const r = await routes.find((x) => x.method === method && x.path === PEOPLE)!.handler(ask(PEOPLE, { method, ...(method === "POST" ? { headers: { origin }, body: JSON.stringify(body) } : {}) }));
     return { status: r.status, body: (await r.json()) as { people?: { id: string; login: string; name: string; email?: string | null; role: string; named: boolean }[]; why?: string } };
   };
-  return { call, role: async () => (await account(ask("/"), outside))?.role ?? null };
+  return { call, role: async () => { const a = await account(ask("/"), outside); return a === NO_ANSWER ? a : (a?.role ?? null); } };
 };
 const idOf = async (login: string) => String((await made.rows("lines_user")).find((u) => u.login === login)?.id);
 
@@ -140,5 +141,5 @@ test("a press from another site, or one that is none, changes nothing", async ()
 test("with no database, it says so and does nothing", async () => {
   const ana = await someone("ana", 7);
   down = true;
-  for (const got of [await ana.call("GET"), await ana.call("POST", { do: "admin", id: "12345678" })]) assert.equal(got.status, 503);
+  for (const got of [await ana.call("GET"), await ana.call("POST", { do: "admin", id: "12345678" })]) assert.deepEqual([got.status, got.body.why], [503, "This Lines could not reach its database. Look again before you press again."]);
 });

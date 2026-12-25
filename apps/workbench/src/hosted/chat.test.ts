@@ -122,7 +122,9 @@ test("an ask to accept is answered by code: nothing is sent, and no model is ask
 test("a refusal is said as the server says it, a failure says so, and neither is kept as talk", async () => {
   const { ask, sent, did } = setUp();
   await assert.rejects(ask("hello", Response.json({ why: "This Lines may not call a model here." }, { status: 409 })), /^Error: This Lines may not call a model here\.$/);
-  for (const bad of [new TypeError("offline"), new Response("<html>", { status: 502 }), Response.json({}, { status: 500 })]) await assert.rejects(ask("hello", bad), /did not answer/);
+  for (const bad of [new TypeError("offline"), new Response("<html>", { status: 502 }), Response.json({}, { status: 500 })])
+    // No answer changed a draft, and none says that nothing was spent: a model may have been asked, and only its answer lost.
+    await assert.rejects(ask("hello", bad), (e: Error) => (assert.equal(e.message.replaceAll("\u00a0", " "), "The chat did not answer. Your drafts are as they were. The ask may have cost all the same. Check that you are online, and ask again."), true));
   await ask("hello", { says: "Hi." });
   assert.deepEqual([sent.at(-1)!.turns.length, did], [1, []]);
 });

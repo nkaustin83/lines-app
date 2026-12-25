@@ -11,6 +11,7 @@ import { createCipheriv, createDecipheriv, createPrivateKey, hkdfSync, randomByt
 
 import { answer, bodyOf, no, type Route } from "./hosted.ts";
 import { AT, type Env, type Outside, owner } from "./sign-in.ts";
+import { asking, LOOK_AGAIN, stepOf, trouble } from "./trouble.ts";
 
 export const APP_KEY = `${AT}/app-key`;
 export type AppPool = { query(sql: string, values?: unknown[]): Promise<{ rows: Record<string, unknown>[] }> };
@@ -74,7 +75,8 @@ const made = new Map<string, { token: string; until: number }>();
 
 /**
  * The App's installation token for the rules repo, or null: no key kept, the owner set "own tokens only", the App is not installed
- * there, or GitHub said no. It is made for that one repo alone, with what the App itself may do there.
+ * there, or GitHub said no. It is made for that one repo alone, with what the App itself may do there. It throws where GitHub gave no
+ * answer, which says nothing of the owner's key.
  */
 export async function appToken(env: Env, pool: () => AppPool, repo: { owner: string; repo: string }, how: { send?: typeof fetch; now?: () => number } = {}): Promise<string | null> {
   return tokenFor(env, pool, repo, { ...how, forPeople: true });
@@ -104,53 +106,63 @@ async function tokenFor(env: Env, pool: () => AppPool, repo: { owner: string; re
   if (!key) return null;
   try {
     const headers = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", authorization: `Bearer ${appJwt(clientId, key, now())}` };
-    const found = await send(`${GITHUB_API}/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}/installation`, { headers });
-    if (!found.ok) return null;
-    const { id } = (await found.json()) as { id?: unknown };
-    if (typeof id !== "number") return null;
-    const got = await send(`${GITHUB_API}/app/installations/${id}/access_tokens`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify({ repositories: [repo.repo] }) });
-    if (!got.ok) return null;
-    const { token, expires_at } = (await got.json()) as { token?: unknown; expires_at?: unknown };
-    if (typeof token !== "string" || !token) return null;
-    const ends = typeof expires_at === "string" ? Date.parse(expires_at) : now() + 60 * 60_000;
-    made.set(at, { token, until: ends - 5 * 60_000 });
-    return token;
-  } catch {
+    return await asking("GitHub", async () => {
+      const said = async (r: Response): Promise<Record<string, unknown> | null> => {
+        // A fault of GitHub's own is no answer, and no word on the key.
+        if (r.status >= 500) throw new Error("GitHub had a fault of its own.");
+        return r.ok ? ((await r.json()) as Record<string, unknown>) : null;
+      };
+      const found = await said(await send(`${GITHUB_API}/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}/installation`, { headers }));
+      if (typeof found?.["id"] !== "number") return null;
+      const got = await said(await send(`${GITHUB_API}/app/installations/${found["id"]}/access_tokens`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify({ repositories: [repo.repo] }) }));
+      const { token, expires_at } = got ?? {};
+      if (typeof token !== "string" || !token) return null;
+      const ends = typeof expires_at === "string" ? Date.parse(expires_at) : now() + 60 * 60_000;
+      made.set(at, { token, until: ends - 5 * 60_000 });
+      return token;
+    });
+  } catch (e) {
+    // The Brief, and the setup page, are told that there is none, as they were.
+    if (forPeople) throw e;
     return null;
   }
 }
 /** For the tests: forget every token made. */
 export const forgetAppTokens = () => made.clear();
 
-const NO_DATABASE = "This Lines could not reach its database. Look again before you press again.";
 const NOT_A_KEY = "That is not a GitHub App's private key. On GitHub, in your App's settings, Generate a private key gives a .pem file: paste all of it, from -----BEGIN to the end. Nothing changed.";
 
 /** The owner's own: whether a key is kept, a press that keeps one, and "own tokens only". Nothing here ever gives a key back. */
 export function appKeyRoutes(pool: () => AppPool, outside: Outside): Route[] {
-  const look = owner(async () => {
+  const db: AppPool = { query: (sql, values) => asking("the database", () => pool().query(sql, values)) };
+  const look = owner(async (request) => {
+    const step = stepOf(request, LOOK_AGAIN);
+    step.doing = "app key";
     try {
-      const { sealed: _sealed, ...set } = await settingsOf(pool);
+      const { sealed: _sealed, ...set } = await settingsOf(() => db);
       return answer(200, set);
-    } catch {
-      return no(503, NO_DATABASE);
+    } catch (e) {
+      return trouble(e, step);
     }
   }, outside);
   const press = owner(async (request) => {
     const b = await bodyOf(request);
     const secret = outside.env["BETTER_AUTH_SECRET"] ?? "";
+    const step = stepOf(request, LOOK_AGAIN);
+    step.doing = b?.["do"] === "keep" ? "keep the app key" : "own tokens only";
     try {
       if (b?.["do"] === "keep") {
         const key = appKeyOf(b["key"]);
         if (!key) return no(400, NOT_A_KEY);
-        await pool().query(`insert into "lines_app" ("id", "sealed", "kept_at") values ('app', $1, now()) on conflict ("id") do update set "sealed" = excluded."sealed", "kept_at" = excluded."kept_at"`, [seal(secret, key)]);
+        await db.query(`insert into "lines_app" ("id", "sealed", "kept_at") values ('app', $1, now()) on conflict ("id") do update set "sealed" = excluded."sealed", "kept_at" = excluded."kept_at"`, [seal(secret, key)]);
         forgetAppTokens();
       } else if (b?.["do"] === "own-tokens-only" && typeof b["on"] === "boolean") {
-        await pool().query(`insert into "lines_app" ("id", "own_tokens_only") values ('app', $1) on conflict ("id") do update set "own_tokens_only" = excluded."own_tokens_only"`, [b["on"]]);
+        await db.query(`insert into "lines_app" ("id", "own_tokens_only") values ('app', $1) on conflict ("id") do update set "own_tokens_only" = excluded."own_tokens_only"`, [b["on"]]);
       } else return no(400, "That is not a press Lines knows. Nothing changed.");
-      const { sealed: _sealed, ...set } = await settingsOf(pool);
+      const { sealed: _sealed, ...set } = await settingsOf(() => db);
       return answer(200, set);
-    } catch {
-      return no(503, NO_DATABASE);
+    } catch (e) {
+      return trouble(e, step);
     }
   }, outside);
   return [

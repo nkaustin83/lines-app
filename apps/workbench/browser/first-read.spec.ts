@@ -4,11 +4,11 @@
 // the build's, so every frame that is drawn tells which of the two it came from.
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
-import { type Answers, answers, at, broken, type Kept, kept, PHONES, shot, SPACINGS } from "./lines-at.ts";
+import { type Answers, answers, at, broken, type Kept, kept, PHONES, pressAfter, shot, SPACINGS, watchStands, wholeAt } from "./lines-at.ts";
 
 const READING = "Lines is reading your rules.";
-const NOT_READ = "Made up: no database. Lines could not read your rules, so none of them shows here yet.";
-const NO_ANSWER = "This Lines did not answer. Check that you are online, and try again. Lines could not read your rules, so none of them shows here yet.";
+const NOT_READ = "Made up: no database. Lines could not read your rules. None of them shows here yet.";
+const NO_ANSWER = "This Lines did not answer. Check that you are online, and try again. Lines could not read your rules. None of them shows here yet.";
 const FLOAT_NOT_READ = "Lines could not read your rules just now. Reload the page to look again.";
 
 const [ID, BUILT, LABELS] = kept("type");
@@ -33,8 +33,9 @@ const pin = (page: Page) => page.getByRole("region", { name: "Pinned" }).locator
 const facts = (of: Locator) => of.locator("section").filter({ hasText: /^About the rule/ }).locator("li");
 const LAST_READ = /^Last read\s*When this page was built, [A-Z][a-z]{2}\s\d{1,2}\sat\s\d{1,2}:\d{2}\s[AP]M/;
 const pane = (page: Page) => page.locator("[data-work-pane]");
+const eveSaid = (page: Page) => page.locator("[data-chat-line]").last();
 
-/** Looks at every frame that is drawn, in Rules' own root too, and keeps each place the build's words stood in. */
+/** Looks at every frame that is drawn, in Rules' own root too, and keeps the build's words where they stood, with the part of the page that held them. */
 const watched = (page: Page) =>
   page.addInitScript((old) => {
     const seen = ((window as unknown as { seenOld: string[] }).seenOld = [] as string[]);
@@ -44,7 +45,12 @@ const watched = (page: Page) =>
       for (const root of roots) {
         const words = root instanceof Document ? (root.body?.innerText ?? "") : [...root.children].map((e) => (e as HTMLElement).innerText ?? "").join(" ");
         const i = words.indexOf(old);
-        if (i >= 0 && seen.length < 5) seen.push(words.slice(Math.max(0, i - 60), i + old.length));
+        if (i < 0 || seen.length >= 5) continue;
+        const parts = ["data-history-line", "data-chat-line", "data-wx-preview", "data-float", "data-ruleset", "data-find-row", "data-region"];
+        const by = [...root.querySelectorAll<HTMLElement>("*")].filter((e) => e.innerText?.includes(old)).pop();
+        const part = by?.closest(parts.map((a) => `[${a}]`).join());
+        const named = parts.find((a) => part?.hasAttribute(a));
+        seen.push(`in ${part && named ? `${named}="${part.getAttribute(named)}"` : "no part known here"}: ${words.slice(Math.max(0, i - 60), i + old.length)}`);
       }
       requestAnimationFrame(look);
     };
@@ -65,6 +71,7 @@ type Served = { says: Answers["says"]; /** What it does from now on. A call that
 async function served(page: Page, first: Server): Promise<Served> {
   const { says, posts } = await answers(page, [ON_SERVER]);
   says["race"] = () => ({ models: [], capUsd: 1, mostUsd: 1, repo: null, taps: false, can: false, races: [RACE] });
+  says["brief-today"] = () => ({ at: null, filed: 0, asked: 0, items: [] });
   // What a person keeps here, a pin among it, is the server's to keep, and a reload takes it from there.
   const keeps: Record<string, unknown> = {};
   says["kept"] = () => ({ kept: keeps });
@@ -97,10 +104,12 @@ async function served(page: Page, first: Server): Promise<Served> {
 const aWhile = (page: Page) => page.waitForTimeout(1_200);
 
 /**
- * Every place that says something of a rule: how it is come to, where it says it, and its words while the server is held, where the rules could
- * not be read, and once they are. A place that is new is added here, and the last check below fails until it is.
+ * Every place that says something of a rule: where it says it, and its words while the server is held, where the rules could not be read, and
+ * once they are. A place that is new is added here, and the last check below fails until it is.
  */
-type Place = { name: string; go: (page: Page, load: () => Promise<void>) => Promise<void>; where: (page: Page) => Locator; /** Null where a person cannot come to it before the server has answered. */ held: string | RegExp | null; failed: string | RegExp; read: string | RegExp };
+type Place = { name: string; where: (page: Page) => Locator; /** What of it is this place's alone, where another place stands in the same part of the page. */ own?: (page: Page) => Locator; /** Null where a person cannot come to it before the server has answered. */ held: string | RegExp | null; failed: string | RegExp; read: string | RegExp };
+/** How a person comes to a place, or to those that stand on the page together: each of these is looked at, on the one page and over the same while. */
+type Visit = { go: (page: Page, load: () => Promise<void>) => Promise<void>; places: [Place, ...Place[]] };
 const to = (address: string) => async (page: Page, load: () => Promise<void>) => {
   await page.goto(address);
   await load();
@@ -112,68 +121,49 @@ const pins = async (page: Page) => {
   await expect(page.getByRole("region", { name: "Pinned" })).toContainText(ID);
   await page.waitForFunction(() => !Object.keys(localStorage).some((k) => k.startsWith("lines.kept-dirty.")));
 };
-const PLACES: Place[] = [
-  { name: "a rule's own page", go: to(PAGE), where: stage, held: READING, failed: NOT_READ, read: NOW },
-  { name: "its history", go: to(PAGE), where: stage, held: READING, failed: NOT_READ, read: `Accepted ${ID}.` },
-  { name: "an option's own page", go: to(pageOf(`rule-option/${ID}/${OPTION}`)), where: stage, held: READING, failed: NOT_READ, read: NOW },
-  { name: "the page of every rule", go: to(pageOf("rules/all")), where: stage, held: READING, failed: NOT_READ, read: "Accepted by" },
-  { name: "Rules", go: to("/admin.html?layout=canvas"), where: (page) => page.locator("[data-ruleset]"), held: READING, failed: NOT_READ, read: NOW },
+const VISITS: Visit[] = [
   {
-    name: "a float that comes back with the page",
+    go: to(PAGE),
+    places: [
+      { name: "a rule's own page", where: stage, held: READING, failed: NOT_READ, read: NOW },
+      { name: "its history", where: stage, own: (page) => stage(page).locator("[data-history-line]"), held: READING, failed: NOT_READ, read: `Accepted ${ID}.` },
+    ],
+  },
+  { go: to(pageOf(`rule-option/${ID}/${OPTION}`)), places: [{ name: "an option's own page", where: stage, held: READING, failed: NOT_READ, read: NOW }] },
+  { go: to(pageOf("rules/all")), places: [{ name: "the page of every rule", where: stage, held: READING, failed: NOT_READ, read: "Accepted by" }] },
+  {
     async go(page, load) {
       await page.goto("/admin.html?layout=canvas");
       await page.locator(`[data-rule-row="${ID}"] [data-mention]`).click({ timeout: 15_000 });
       await expect(float(page)).toContainText(NOW);
       await load();
     },
-    where: float,
-    held: "Opening.",
-    failed: FLOAT_NOT_READ,
-    read: NOW,
+    places: [
+      { name: "a float that comes back with the page", where: float, held: "Opening.", failed: FLOAT_NOT_READ, read: NOW },
+      { name: "Rules, under it", where: (page) => page.locator("[data-ruleset]"), held: READING, failed: NOT_READ, read: NOW },
+    ],
   },
   {
-    name: "a pinned rule, and the page it opens",
     async go(page, load) {
       await pins(page);
       await page.goto("/admin.html?layout=brief");
       await load();
       await pin(page).first().click({ timeout: 15_000 });
     },
-    where: stage,
-    held: READING,
-    failed: NOT_READ,
-    read: NOW,
+    places: [{ name: "a pinned rule, and the page it opens", where: stage, held: READING, failed: NOT_READ, read: NOW }],
   },
   {
-    name: "a right click's preview",
     async go(page, load) {
       await page.goto("/admin.html?layout=brief");
       await load();
       await figure(page).click({ button: "right", timeout: 15_000 });
       await page.getByRole("menuitem", { name: "Preview", exact: true }).click();
     },
-    where: (page) => page.locator("[data-wx-preview]"),
     // A menu offers it on what names a rule, and while the server is held nothing does.
-    held: null,
-    failed: "Lines could not read its rules just now",
-    read: NOW,
+    places: [{ name: "a right click's preview", where: (page) => page.locator("[data-wx-preview]"), held: null, /* It names no row of Rules, since there may be none. */ failed: /Lines could not read its rules just now[\s\S]*Where to act\s*In Lines\s*Rules: it says why they could not be read\./, read: NOW }],
   },
   {
-    name: "Find",
-    async go(page, load) {
-      await page.goto("/admin.html?layout=brief");
-      await load();
-      await page.locator("[data-find-open]").first().click({ timeout: 15_000 });
-      await page.locator("[data-find-box]").fill(ID);
-    },
-    where: find,
-    held: /[Ll]ooking in Lines/,
-    failed: "Lines could not be searched just now.",
-    read: NOW,
-  },
-  { name: "the glance", go: to("/admin.html?layout=brief"), where: glance, held: /^(?![\s\S]*\d\s+rules? signed)/, failed: "Not read rules signed", read: "0 rules signed" },
-  {
-    name: "eve's count of drafts",
+    // Eve is asked beside the glance, and Find is then opened over both.
     async go(page, load) {
       await page.goto("/admin.html?layout=brief");
       await load();
@@ -181,15 +171,17 @@ const PLACES: Place[] = [
       const box = page.locator("[data-ask-box]").filter({ visible: true });
       await box.locator("input, textarea").fill("accept all drafts");
       await box.getByRole("button", { name: "Ask", exact: true }).click();
+      await page.locator("[data-find-open]").first().click({ timeout: 15_000 });
+      await page.locator("[data-find-box]").fill(ID);
     },
-    where: (page) => page.locator("[data-chat-line]").last(),
-    held: /so I cannot\.\s*$/,
-    failed: /so I cannot\.\s*$/,
-    // What was said is not said over: the next ask counts them.
-    read: /so I cannot\.\s*$/,
+    places: [
+      { name: "the glance", where: glance, held: /^(?![\s\S]*\d\s+rules? signed)/, failed: "Not read rules signed", read: "0 rules signed" },
+      // What was said is not said over: the next ask counts them.
+      { name: "eve's count of drafts", where: eveSaid, held: /so I cannot\.\s*$/, failed: /so I cannot\.\s*$/, read: /so I cannot\.\s*$/ },
+      { name: "Find", where: find, held: /[Ll]ooking in Lines/, failed: "Lines could not be searched just now.", read: NOW },
+    ],
   },
   {
-    name: "what a race's lines do, in Runs",
     async go(page, load) {
       await page.goto("/admin.html?layout=brief");
       await load();
@@ -199,49 +191,58 @@ const PLACES: Place[] = [
       await page.locator("[data-run]").filter({ hasText: `Racing models on ${ID}.` }).getByRole("button", { name: "Show it in the pane" }).click({ timeout: 15_000 });
       await pane(page).getByRole("region", { name: "Outputs" }).getByRole("button").first().click();
     },
-    where: (page) => page.locator("[data-output-float]").or(pane(page)).last(),
-    held: "What they would do shows here once your rules have been read.",
-    failed: "What they would do shows here once your rules have been read.",
-    read: /.*/,
+    places: [{ name: "what a race's lines do, in Runs", where: (page) => page.locator("[data-output-float]").or(pane(page)).last(), held: "What they would do shows here once your rules have been read.", failed: "What they would do shows here once your rules have been read.", read: /.*/ }],
   },
 ];
 /** What no place says of rules it has not read. */
-const NEVER = /not yet signed|\b\d+\s+rules? signed|No rules yet|\b0 rules|Nothing found|record is gone|cannot open it|Nothing has happened to it yet|as the page was built|Accepted\b|Signed by|files by itself|it asks you|Rules holds/;
+const NEVER = /not yet signed|\b\d+\s+rules? signed|No rules yet|\b0 rules|Nothing found|record is gone|cannot open it|Nothing has happened to it yet|as the page was built|Accepted\b|Signed by|files by itself|it asks (?:you|the owner)|Rules holds/;
 
 for (const [how, named] of [["holds", "the server held back"], ["fails", "a server that fails"], ["is gone", "no server at all"]] as const)
   test(`every place that says something of a rule, with ${named}: it says nothing the page was built with, and then what the server says`, async ({ browser }) => {
     test.setTimeout(240_000);
     const wrong: string[] = [];
-    for (const place of PLACES)
-      await test.step(place.name, async () => {
-        const says = how === "holds" ? place.held : how === "is gone" && place.failed === NOT_READ ? NO_ANSWER : place.failed;
-        if (says === null) return;
-        // A browser of its own, so nothing that one place opened or pinned stands in the way of the next.
+    for (const { go, places } of VISITS) {
+      const here = places.map((p) => p.name).join(", with ");
+      await test.step(here, async () => {
+        const saysOf = (p: Place) => (how === "holds" ? p.held : how === "is gone" && p.failed === NOT_READ ? NO_ANSWER : p.failed);
+        const looked = places.flatMap((p) => { const says = saysOf(p); return says === null ? [] : [{ ...p, says }]; });
+        if (!looked.length) return;
+        // A browser of its own, so nothing that one visit opened or pinned stands in the way of the next.
         const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
         const page = await context.newPage();
         page.setDefaultTimeout(15_000);
         const server = await served(page, "answers");
-        const there = await place
-          .go(page, async () => {
-            server.now(how);
-            await page.reload();
-          })
-          .then(() => true, (e: Error) => (wrong.push(`${place.name}, ${how}, could not be come to: ${e.message.split("\n").slice(0, 4).join(" ")}`), false));
+        const there = await go(page, async () => {
+          server.now(how);
+          await page.reload();
+        }).then(() => true, (e: Error) => (wrong.push(`${here}, ${how}, could not be come to: ${e.message.split("\n").slice(0, 4).join(" ")}`), false));
         if (!there) return context.close();
-        const soft = async (what: string, check: () => Promise<void>) => check().catch((e: Error) => void wrong.push(`${place.name}, ${what}: ${e.message.split("\n").slice(0, 6).join(" ").slice(0, 400)}`));
-        await soft(how, () => expect(place.where(page)).toContainText(says, { useInnerText: true, timeout: 10_000 }));
+        /** Looks at each place in turn, and goes on past one that is wrong. */
+        const each = async (when: string, of: "says" | "read", timeout: number) => {
+          for (const p of looked) await expect(p.where(page)).toContainText(p[of], { useInnerText: true, timeout }).catch((e: Error) => void wrong.push(`${p.name}, ${when}: ${e.message.split("\n").slice(0, 6).join(" ").slice(0, 400)}`));
+        };
+        await each(how, "says", 10_000);
         await aWhile(page);
-        await soft(`${how}, a while on`, () => expect(place.where(page)).toContainText(says, { useInnerText: true, timeout: 1_000 }));
+        await each(`${how}, a while on`, "says", 1_000);
         const said = NEVER.exec(await allWords(page));
-        if (said) wrong.push(`${place.name}, ${how}: the page says "${said[0]}"`);
-        await shot(page, `first-read-${how.replace(" ", "-")}-${place.name.replace(/\W+/g, "-")}`);
+        if (said) {
+          const saying = async (of: (p: Place) => Locator | undefined) => {
+            const names: string[] = [];
+            for (const p of looked) if ((await of(p)?.allInnerTexts() ?? []).some((words) => NEVER.test(words))) names.push(p.name);
+            return names.join(", and ");
+          };
+          const at = (await saying((p) => p.own?.(page))) || (await saying((p) => p.where(page))) || `beside ${here}`;
+          wrong.push(`${at}, ${how}: the page says "${said[0]}"`);
+        }
+        await shot(page, `first-read-${how.replace(" ", "-")}-${here.replace(/\W+/g, "-")}`);
         if (how === "holds") {
           server.now("answers");
-          await soft("once the server answers", () => expect(place.where(page)).toContainText(place.read, { useInnerText: true, timeout: 10_000 }));
+          await each("once the server answers", "read", 10_000);
         }
-        for (const old of await oldSeen(page)) wrong.push(`${place.name}, ${how}: a frame had the build's words: ${old.replace(/\s+/g, " ")}`);
+        for (const old of await oldSeen(page)) wrong.push(`${here}, ${how}: a frame had the build's words, ${old.replace(/\s+/g, " ")}`);
         await context.close();
       });
+    }
     expect(wrong).toEqual([]);
   });
 
@@ -255,14 +256,7 @@ test("the places in the rail are the ones the checks above go over, so one that 
   expect(named).toEqual(["Needs you", "Rules", "Runs"]);
 });
 
-const whole = async (page: Page, name: string) => {
-  for (const spacing of SPACINGS)
-    for (const width of [...PHONES, 1280]) {
-      await at(page, width, spacing);
-      expect(await broken(waits(page).first()), `${name}, ${spacing} at ${width}`).toEqual([]);
-    }
-  await at(page, 1280, "comfortable");
-};
+const whole = (page: Page, name: string) => wholeAt(page, waits(page).first(), name);
 
 test("a rule's own page, opened by its address and then reloaded, is one sentence until the server has said the rules", async ({ page }) => {
   test.setTimeout(90_000);
@@ -297,7 +291,7 @@ for (const [how, says] of [["fails", NOT_READ], ["is gone", NO_ANSWER]] as const
     const again = () => waits(page).getByRole("button", { name: "Read them again" }).click();
     await page.goto(PAGE);
     await expect(waits(page).locator("p")).toHaveText(says, { timeout: 15_000 });
-    await whole(page, says);
+    expect(await pressAfter(page, waits(page).first()), says).toEqual([]);
     // Pressed too soon, it says so again.
     await again();
     await expect(waits(page).locator("p")).toHaveText(says);
@@ -316,6 +310,7 @@ test("Rules takes up again once the server answers, and keeps what it has read w
   await expect(folder.locator("p")).toHaveText(NOT_READ, { timeout: 15_000 });
   await expect(page.locator("[data-rule-row], [data-rules-count]")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "New rule" })).toBeDisabled();
+  expect(await pressAfter(page, folder), NOT_READ).toEqual([]);
   server.now("answers");
   await folder.getByRole("button", { name: "Read them again" }).click();
   await expect(page.locator(`[data-rule-row="${ID}"]`)).toContainText(NOW);
@@ -329,7 +324,7 @@ test("Rules takes up again once the server answers, and keeps what it has read w
 
 test("a server that takes the call and never answers: after 15 seconds each place says that the rules could not be read, and one press reads them", async ({ page, context }) => {
   test.setTimeout(90_000);
-  const late = "This Lines did not answer within 15 seconds. Lines could not read your rules, so none of them shows here yet.";
+  const late = "This Lines did not answer within 15 seconds. Lines could not read your rules. None of them shows here yet.";
   const rules = await context.newPage();
   const [one, two] = [await served(page, "holds"), await served(rules, "answers")];
   // Rules, with a float that comes back with it.
@@ -343,7 +338,8 @@ test("a server that takes the call and never answers: after 15 seconds each plac
   await expect(waits(page).locator("p")).toHaveText(late, { timeout: 20_000 });
   await expect(rules.locator("[data-rules-folder] p")).toHaveText(late, { timeout: 20_000 });
   await expect(float(rules)).toContainText(FLOAT_NOT_READ);
-  await whole(page, late);
+  expect(await pressAfter(page, waits(page).first()), late).toEqual([]);
+  expect(await pressAfter(rules, rules.locator("[data-rules-folder]")), `on Rules, ${late}`).toEqual([]);
   // The call that hung hangs still, and the next one does not wait behind it.
   for (const [p, server] of [[page, one], [rules, two]] as const) {
     server.now("answers", true);
@@ -367,7 +363,7 @@ test("a member's page shows the rules it was built with, and says so on a rule's
   await expect(float(page)).toContainText(from);
   await expect(facts(float(page)).first()).toHaveText(LAST_READ);
   const told = page.locator("[data-rules-folder] p");
-  await expect(told).toHaveText(/^These are the rules as this page was built, [A-Z][a-z]{2} \d{1,2} at \d{1,2}:\d{2}\s[AP]M\.$/);
+  await expect(told).toHaveText(/^These are the rules as this page was built, [A-Z][a-z]{2}\u00a0\d{1,2}\u00a0at\u00a0\d{1,2}:\d{2}\u00a0[AP]M\.$/);
   for (const spacing of SPACINGS)
     for (const width of [...PHONES, 1280]) {
       await at(page, width, spacing);
@@ -415,42 +411,6 @@ test("an admin who is not the owner: the glance waits for the rules too, and cou
   await page.reload();
   await expect(figure(page)).toHaveAccessibleName(/^Rules signed, Not read, Reload to look again\./, { timeout: 15_000 });
 });
-
-/**
- * Looks at every frame from now on, and keeps each part that is not where it stood in the first, in whole pixels. What is under the glance is
- * counted from the glance's lower edge: on a phone its sentence takes a second line once its figures are read, and that room is the base's.
- */
-const watchStands = (page: Page) =>
-  page.evaluate(() => {
-    const stands = () => {
-      const out: Record<string, [number, number]> = {};
-      const under = document.querySelector('[data-region="glance"]')?.getBoundingClientRect();
-      const mark = (name: string, e: Element | null | undefined) => {
-        const r = e?.getBoundingClientRect();
-        if (r?.width) out[name] = [Math.round(r.left), Math.round(r.top - (under && r.top >= under.bottom - 1 && !e?.closest('[data-region="dock"]') ? under.bottom : 0))];
-      };
-      for (const e of document.querySelectorAll("[data-region]")) mark(`the ${e.getAttribute("data-region")}`, e);
-      for (const e of document.querySelectorAll("[data-find-open], [data-ask-open], [data-ask-box], [data-strip-room], [data-strip-sections]")) mark(e.hasAttribute("data-strip-sections") || e.hasAttribute("data-strip-room") ? "the strip" : [...e.getAttributeNames()].find((n) => n.startsWith("data-"))!, e);
-      const rules = [...document.querySelectorAll("*")].find((e) => e.shadowRoot?.querySelector("[data-ruleset]"))?.shadowRoot;
-      mark("Rules' title", rules?.querySelector("header h2"));
-      mark("the line under it", rules?.querySelector("[data-rules-wait], [data-rules-count]"));
-      for (const b of rules?.querySelectorAll("header button") ?? []) mark(`the button ${b.textContent}`, b);
-      return out;
-    };
-    const first = stands();
-    const moved: Record<string, string> = {};
-    (window as unknown as { moved: typeof moved }).moved = moved;
-    const look = () => {
-      const now = stands();
-      for (const [part, [x, y]] of Object.entries(first)) {
-        const at = now[part];
-        if (at && (at[0] !== x || at[1] !== y)) moved[part] = `from ${x}, ${y} to ${at[0]}, ${at[1]}`;
-      }
-      requestAnimationFrame(look);
-    };
-    requestAnimationFrame(look);
-    return Object.keys(first);
-  });
 
 for (const [name, address] of [["a rule's own page", PAGE], ["Rules", "/admin.html?layout=canvas"]] as const)
   test(`${name} does not jump when the server's answer comes, in any frame, on a phone and a desktop, in both spacings`, async ({ page }) => {

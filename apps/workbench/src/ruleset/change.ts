@@ -5,7 +5,8 @@
 // Reopen is for a file line the undo guard shut: at 3 undos in its last 20 filings a rule stops filing by itself, and by
 // Nate's ruling, Dec 7, only he reopens it. The page cannot see the guard's count, so its ask says what the press does.
 //
-// Each asks first, and only Nate's press does one: the same guards as Convert. Where it is written is given to it.
+// Each asks first, and only Nate's press does one: the same guards as Convert. Where it is written is given to it. A draft on a person's own
+// device is no rule yet and no one else's, so its Delete is theirs: the orchestrator's word, Dec 23. It asks first all the same.
 import type { Actor } from "@wxbase/contracts";
 
 import { mayAccept } from "../seam/only-owner.ts";
@@ -33,7 +34,7 @@ export const ASKS: Record<Change, (i: RulesetItem) => string> = {
     i.state === "gone"
       ? `Delete ${named(i)}? Its folder is already gone. This closes your yes, and both stay on record.`
       : i.state === "draft"
-        ? `Delete ${named(i)}? It leaves Rules. A copy of its words stays on this device, on record.`
+        ? `Delete ${named(i)}? It leaves Rules. A copy of its words stays on this device, on record.${i.sentAt ? " The owner keeps the copy you sent." : ""}`
         : `Delete ${named(i)}? It leaves Rules, words and all, and is never taken in. Your yes and this delete both stay on record.`,
 };
 
@@ -58,19 +59,22 @@ type Given = {
   owner: string | undefined;
   /** The rule as Rules shows it now, or none. */
   find: (key: string) => RulesetItem | undefined;
+  /** Whether a key is a draft on this device alone, which whoever writes here may delete. With none given, nothing is. */
+  own?: (key: string) => boolean;
   /** Does it, at this time. Says what it did, once it is done. */
   write: (item: RulesetItem, change: Change, at: string) => Promise<string>;
   now?: () => string;
   clock?: () => number;
 };
 
-export function changer({ owner, find, write, now = () => new Date().toISOString(), clock = () => Date.now() }: Given): MakeChange {
+export function changer({ owner, find, own = () => false, write, now = () => new Date().toISOString(), clock = () => Date.now() }: Given): MakeChange {
   // What the last press asked about, the rule as it read, and when the question was given. Only the very next press may answer it.
   let asked: { key: string; change: Change; over: string; at: number } | null = null;
   return oneAtATime(async (key, change, yes, who, pressed = clock()) => {
     const answers = asked;
     asked = null;
-    const may = mayAccept(who, owner);
+    // First, before the rule is even looked for. Anything that is not a person's own draft here is the owner's to change.
+    const may = change === "delete" && who.kind === "person" && own(key) ? { ok: true as const } : mayAccept(who, owner);
     if (!may.ok) return { outcome: "refused", why: may.why };
     const item = find(key);
     if (!item) return { outcome: "refused", why: "That rule is not in Rules any more. Nothing changed." };

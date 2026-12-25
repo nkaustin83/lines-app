@@ -11,6 +11,7 @@ import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } fr
 import type { Application } from "../../server/agent-routes.ts";
 import { askedElsewhere } from "../ruleset/elsewhere.ts";
 import { askBeforeLeaving } from "../ruleset/leave.ts";
+import { Sentences } from "../ruleset/sentences.tsx";
 import { ABOUT, type App, APPS, calledFor, connected, endsWith, factsOf, LEAVING, leftWith, NONE, NOT_COPIED, nothingOn, OTHER, sayThis, STILL, WAITS, type Way } from "./application-words.ts";
 import type { ApplicationsDoor, FirstAsk, Listing, Made, Waits } from "./applications-door.ts";
 
@@ -145,7 +146,11 @@ function Name({ app, taken, door, onBack, onMade, onSignIn }: { app: App; taken:
       </label>
       <input id={id} data-key-name="" className={FIELD} value={name} maxLength={64} autoComplete="off" onChange={(e) => setName(e.target.value)} />
       {name.trim() ? null : <p className="m-0 text-sm text-text-2">It needs a name, up to 64 characters.</p>}
-      {why ? <Notice kind="warning">{why}</Notice> : null}
+      {why ? (
+        <Notice kind="warning">
+          <Sentences words={why} />
+        </Notice>
+      ) : null}
       <div>
         <Button type="submit" tone="primary" disabled={busy || !name.trim()}>
           {busy ? "Creating its key…" : "Create its key"}

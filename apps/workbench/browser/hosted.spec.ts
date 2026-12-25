@@ -72,7 +72,8 @@ const file = (path: string) => gitHub.files()[path] ?? "null";
 /** The rules the ask tool answers now, as the runs lane's channel says them, and a database that does not answer. */
 let rulesOn: readonly string[] = ["is-bug", "urgency"];
 let down = false;
-const noDatabase = { query: async () => Promise.reject(new Error("no database")) } as unknown as PeoplePool;
+/** What the driver says of a database that gives no answer. Any other error is not told as its silence. */
+const noDatabase = { query: async () => Promise.reject(new Error("Query read timeout")) } as unknown as PeoplePool;
 const thePool = () => (down ? noDatabase : (made.pool as PeoplePool));
 const env: Record<string, string> = {};
 
@@ -664,6 +665,28 @@ test("the owner labels a rule's cases one issue at a time, and the labels are Li
   await expect(panel.locator("[data-label-count]")).toContainText("1 labeled");
   expect((await made.db.query(`select "subject", "label" from "lines_labels"`)).rows).toEqual([{ subject: "public-org/history#1", label: options[0] }]);
   expect(gitHub.messages()).toHaveLength(writes);
+  // One more by someone else. A race takes everyone's, so it names whose repo they are on, and never says they are the reader's own.
+  await made.db.query(`insert into "lines_labels" ("rule", "subject", "label", "by") values ('has-proof', 'public-org/history#2', $1, 'mallory')`, [options[1]]);
+  // The server's own answer, with a model to pick, and the cost held back until its words have been read.
+  let go = () => {};
+  const held = new Promise<void>((done) => (go = done));
+  await page.route("**/eve/v1/lines/race*", async (r) => {
+    if (r.request().method() !== "POST") return r.fulfill({ json: { ...(await (await r.fetch()).json()), models: [{ id: "made-up/swift-1", usdPerInputToken: 1e-7, usdPerCall: 0, zeroDataRetention: "all" }] } });
+    await held;
+    return r.fulfill({ status: 503, json: { why: "Made up: no answer." } });
+  });
+  await panel.getByRole("button", { name: "Close", exact: true }).click();
+  await row(page, "has-proof").getByRole("button", { name: "Race", exact: true }).click();
+  const race = row(page, "has-proof").locator("[data-race-panel]");
+  const cases = race.getByRole("combobox", { name: "Cases" });
+  await expect(cases.locator("option").first()).toHaveText("Labels on public-org/history, 2 cases");
+  await expect(cases).toHaveValue("labels");
+  await race.getByRole("checkbox").first().check();
+  await race.getByRole("button", { name: "See the cost" }).click();
+  await expect(race.locator("[data-cost-wait]").getByRole("status")).toContainText("Reading the labels on public-org/history, to count the cases.");
+  await shot(page, "race-from-labels");
+  go();
+  await expect(race).toContainText("Made up: no answer");
 });
 
 // Nate's look, Dec 16: "When i hit label cases, the bug was the output." An issue that is itself a bug report, with an error and a
@@ -1326,7 +1349,8 @@ test("Applications, every state as a person meets it; nothing past the side, and
   await panel.getByLabel("Name it, so you know it later.").fill("Claude Code, laptop");
   down = true;
   await button(page, "Create its key").click();
-  await expect(panel).toContainText("This Lines could not reach its database");
+  // Silent before any key is made. Where one may have been: lost-answer.spec.ts.
+  await expect(panel).toContainText("This Lines could not reach its database. Look again before you press again.");
   await look(21, "no-key-made");
   down = false;
   let go = () => {};
@@ -2528,7 +2552,7 @@ test("a draft sent to the owner that the server does not let go: Keep writing an
     await r.fetch();
     await r.abort();
   });
-  const NO_ANSWER = "This Lines did not answer, so nothing changed. Try again.";
+  const NO_ANSWER = "This Lines did not answer. The draft is still here, so try again.";
   for (const press of ["Keep writing", "Convert"]) {
     const asked = page.waitForResponse((r) => r.url().endsWith("/eve/v1/lines/drafts") && r.request().method() === "POST");
     await own.getByRole("button", { name: press, exact: true }).click();
@@ -2627,7 +2651,7 @@ const seenWhole = async (page: Page, said: Locator, name: string) => {
   }
 };
 
-test("a draft sent again with other words since the page read it: Convert converts nothing, says so at the top, and leaves the newer words to read; the next press converts those", async ({ browser }) => {
+test("a draft sent again since the page read it, and the answer lost: no press takes it, the row says so and shows the newer words, and the next press converts those", async ({ browser }) => {
   test.setTimeout(90_000);
   const words = (question: string) => JSON.stringify({ id: "stale", question, options: [{ id: "stale", sentence: "Nothing new in a year." }, { id: "not-stale", sentence: "Something new." }] });
   await made.db.query(`insert into "lines_drafts" ("id", "by", "key", "rule", "labels") values ($1, 'bo', 'k1', $2, $3)`, [SENT, words("Is it stale?"), JSON.stringify({ project: "eve", workflow: "new-issues", type: "mark", tags: [] })]);
@@ -2639,18 +2663,31 @@ test("a draft sent again with other words since the page read it: Convert conver
   const before = commits();
   await expect(row(page, "stale")).toContainText("Is it stale?");
   // Bo sends it again: the same draft, with other words, in place.
-  await made.db.query(`update "lines_drafts" set "rule" = $2 where "id" = $1`, [SENT, words("Has it had nothing new in a year?")]);
-  await row(page, "stale").getByRole("button", { name: "Convert", exact: true }).click();
-  const said = page.locator("[data-said]");
-  await expect(said).toHaveText("stale was sent again with other words since this page read it, so it was not converted. It is a draft of your own now. Read it, and press Convert again.");
-  await expect(row(page, "stale")).toHaveCount(1);
-  await expect(row(page, "stale")).toContainText("Has it had nothing new in a year?");
-  await expect(row(page, "stale")).not.toContainText("Sent by bo");
-  expect([commits(), file("rules/stale/rule.json")]).toEqual([before, "null"]);
-  await seenWhole(page, said, "30-sent-again-phone");
+  let lost = 0;
+  await page.route("**/eve/v1/lines/drafts", async (r) => {
+    if (r.request().method() !== "POST" || lost) return r.continue();
+    // The server hears the first press, and its answer never comes.
+    lost++;
+    await r.fetch();
+    await r.abort();
+  });
+  for (const [n, press] of ["Keep writing", "Convert"].entries()) {
+    const now = ["Has it had nothing new in a year?", "Has it had nothing new in two years?"][n]!;
+    await made.db.query(`update "lines_drafts" set "rule" = $2, "sent_at" = now() where "id" = $1`, [SENT, words(now)]);
+    await row(page, "stale").getByRole("button", { name: press, exact: true }).click();
+    const said = row(page, "stale").getByText("It was sent again since this page read it. So it was left as it is. Read it as it is now, and press again.");
+    await expect(said).toBeVisible();
+    await expect(row(page, "stale")).toHaveCount(1);
+    await expect(row(page, "stale")).toContainText(now);
+    await expect(row(page, "stale")).toContainText("Sent by bo");
+    await expect(page.locator("[data-write]")).toHaveCount(0);
+    expect([lost, commits(), file("rules/stale/rule.json"), (await made.db.query(`select 1 from "lines_drafts"`)).rows.length]).toEqual([1, before, "null", 1]);
+    // On a phone the words come under the row's buttons, and are brought into view.
+    await expect(said).toBeInViewport({ ratio: 1 });
+  }
   await row(page, "stale").getByRole("button", { name: "Convert", exact: true }).click();
   await expect(row(page, "stale")).toContainText("Accepted");
-  expect(JSON.parse(file("rules/stale/rule.json")).question).toBe("Has it had nothing new in a year?");
+  expect(JSON.parse(file("rules/stale/rule.json")).question).toBe("Has it had nothing new in two years?");
   await page.context().close();
 });
 

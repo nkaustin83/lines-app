@@ -9,6 +9,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 
+import { silentPool } from "../test/silent-pool.ts";
 import { hostedRoutes } from "./hosted.ts";
 import { madeUpAuth, madeUpGitHub, CLIENT_SECRET } from "./made-up-auth.mjs";
 import type { PeoplePool } from "./people.ts";
@@ -226,4 +227,35 @@ test("whoever took a handle changes and removes none of the older person's comme
   assert.equal((await bo.call("POST", AT, { do: "change", id: "old", words: "Mended.", names: [] })).status, 200);
   // The number is kept and never sent.
   assert.ok(!JSON.stringify((await bo.call("GET", `${AT}?rule=stale`)).body).includes('"of"'));
+});
+
+test("the database goes silent as a copy from before gives its comments their numbers: it is not marked done, and the next read finishes it", async () => {
+  const of = async () => ((await made.db.query(`select "id", "by" ->> 'of' as "of" from "lines_comments" order by "id"`)).rows as { id: string; of: string | null }[]).map((r) => [r.id, r.of]);
+  for (const done of [true, false]) {
+    for (const t of ["lines_comments", "lines_settings", "lines_session", "lines_account", "lines_user"]) await made.db.query(`delete from "${t}"`);
+    await browser("ana").enters("ana", 7, true);
+    VERCEL["LINES_ADMINS"] = "ana";
+    for (const id of ["c1", "c2"]) await made.db.query(`insert into "lines_comments" ("id", "rule", "by", "words", "names", "was") values ($1, 'stale', '{"kind":"person","id":"ana","name":"ana"}', '"Made up."', '[]', '[]')`, [id]);
+    await asBefore();
+    const silent = silentPool(made.pool as never, { at: /^update "lines_comments"/, done, times: 1 });
+    await assert.rejects(loadSettings(silent as never, VERCEL as Env), /Query read timeout/);
+    assert.deepEqual([await numbers(), await of()], [null, done ? [["c1", "7"], ["c2", "7"]] : [["c1", null], ["c2", null]]]);
+    // The next read is the next request's, and does not wait for the 30 seconds a good read lasts.
+    await loadSettings(silent as never, VERCEL as Env);
+    assert.deepEqual([await numbers(), await of(), silent.lost], [{ ana: "7" }, [["c1", "7"], ["c2", "7"]], 1]);
+    // Once: it asks for no comment again.
+    forgetSettings();
+    silent.asked.length = 0;
+    await loadSettings(silent as never, VERCEL as Env);
+    assert.equal(silent.asked.filter((sql) => sql.includes("lines_comments")).length, 0);
+  }
+});
+
+test("a copy from before comments has no such table, and its numbers are kept all the same", async () => {
+  await browser("ana").enters("ana", 7, true);
+  VERCEL["LINES_ADMINS"] = "ana";
+  await asBefore();
+  const none = { query: async (sql: string, values: unknown[] = []) => (sql.startsWith(`update "lines_comments"`) ? Promise.reject(Object.assign(new Error('relation "lines_comments" does not exist'), { code: "42P01" })) : (made.pool as unknown as PeoplePool).query(sql, values)) };
+  await loadSettings(none as never, VERCEL as Env);
+  assert.deepEqual(await numbers(), { ana: "7" });
 });

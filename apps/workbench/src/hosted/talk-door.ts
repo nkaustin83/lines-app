@@ -3,11 +3,15 @@
 // seconds while it is looked at, and not while it is hidden.
 import type { Channel, Heard, Landed, Line, Person, Post, Posted } from "@wxbase/contracts";
 
+import { whole } from "../whole.ts";
 import { AT } from "./hosted-place.ts";
 
 /** How often the page asks what changed, while it is looked at. */
 export const EVERY_MS = 4000;
-const NO_ANSWER = "This Lines did not answer, so nothing was said. Try again.";
+const NOT_READ = "This Lines did not answer, so the comments could not be read.";
+const NO_ANSWER = "This Lines did not answer. Look again before you press again.";
+/** How long the same words, said again after a press that Lines could not tell the end of, are that same comment. */
+export const SAME_MS = 10 * 60_000;
 
 export type TalkDoor = {
   channel(rule: string, me: string): Promise<Channel>;
@@ -37,21 +41,24 @@ export function bodyOf(post: Post): Record<string, unknown> | string {
   return "Lines keeps comments on a rule's own channel, and no threads yet. Nothing was said.";
 }
 
-export function talkDoor(get: typeof fetch, { everyMs = EVERY_MS, looked = () => document.visibilityState === "visible" }: { everyMs?: number; looked?: () => boolean } = {}): TalkDoor {
+export function talkDoor(get: typeof fetch, { everyMs = EVERY_MS, looked = () => document.visibilityState === "visible", now = Date.now }: { everyMs?: number; looked?: () => boolean; now?: () => number } = {}): TalkDoor {
   const read = async (query: string) => {
     const res = await get(`${AT.comments}?${query}`, { headers: { accept: "application/json" } });
     const b = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    if (!res.ok) throw new Error(typeof b["why"] === "string" ? b["why"] : NO_ANSWER);
+    if (!res.ok) throw new Error(typeof b["why"] === "string" ? b["why"] : NOT_READ);
     return b;
   };
   const send = async (body: Record<string, unknown>) => {
     try {
       const res = await get(AT.comments, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) });
-      return { ok: res.ok, b: ((await res.json().catch(() => ({}))) ?? {}) as Record<string, unknown> };
+      return { ok: res.ok, status: res.status, b: ((await res.json().catch(() => ({}))) ?? {}) as Record<string, unknown> };
     } catch {
       return null;
     }
   };
+  // The base gives a comment a new id at each press. So one that may have been said keeps its own here, and the same words said again are
+  // sent under it: the server says a comment once for each id.
+  let unsure: { said: string; id: unknown; at: number } | null = null;
   return {
     async channel(rule, me) {
       const b = (await read(`rule=${encodeURIComponent(rule)}`)) as unknown as Channel & { lines: Served[] };
@@ -59,10 +66,14 @@ export function talkDoor(get: typeof fetch, { everyMs = EVERY_MS, looked = () =>
     },
     async post(post, me) {
       const body = bodyOf(post);
-      if (typeof body === "string") return { posted: false, why: body };
-      const got = await send(body);
+      if (typeof body === "string") return { posted: false, why: whole(body) };
+      const { id, ...rest } = body;
+      const said = JSON.stringify(rest);
+      const again = body["do"] === "say" && unsure?.said === said && now() - unsure.at < SAME_MS ? unsure.id : id;
+      const got = await send({ ...body, id: again });
+      if (body["do"] === "say") unsure = !got || got.status >= 500 || (got.ok && got.b["posted"] !== true) ? { said, id: again, at: now() } : null;
       if (got?.ok && got.b["posted"] === true) return { posted: true, line: asSeen(got.b["line"] as Served, me) };
-      return { posted: false, why: typeof got?.b["why"] === "string" ? got.b["why"] : NO_ANSWER };
+      return { posted: false, why: whole(typeof got?.b["why"] === "string" ? got.b["why"] : NO_ANSWER) };
     },
     async seen(rule, at) {
       await send({ do: "seen", rule, at });

@@ -9,6 +9,8 @@ import type { Inbox } from "./hosted-place.ts";
 import type { PeopleDoor } from "./people-door.ts";
 
 export const BRIEF_TODAY = "/eve/v1/lines/brief-today";
+/** The server's own words where it cannot: briefRoute, server/hosted.ts. */
+const BRIEF_NOT_READ = "Lines could not read the last Brief.";
 const KEEP_MS = 10_000;
 /** How long the cards and the glance wait for Rules. After that the rules are said to be not read. */
 const RULES_MS = 5_000;
@@ -38,16 +40,16 @@ const within = (what: Promise<boolean>, ms: number) =>
 
 const ruleIdOf = (rule: unknown): string => (rule && typeof rule === "object" && typeof (rule as { id?: unknown }).id === "string" ? (rule as { id: string }).id : "");
 
-/** The last Brief, from the route, or null when it could not be read. The Work pane's runs read it too: shell Part 3. */
-export async function briefOf(get: typeof fetch): Promise<ShellNow["brief"]> {
+/** The last Brief, from the route, or why it could not be read. The Work pane's runs read it: shell Part 3. */
+export async function lastBrief(get: typeof fetch, signal?: AbortSignal): Promise<NonNullable<ShellNow["brief"]> | { why: string }> {
   try {
-    const res = await get(BRIEF_TODAY, { headers: { accept: "application/json" } });
-    if (!res.ok) return null;
+    const res = await get(BRIEF_TODAY, { headers: { accept: "application/json" }, ...(signal ? { signal } : {}) });
     const b = (await res.json()) as Record<string, unknown>;
+    if (!res.ok) return { why: typeof b["why"] === "string" ? b["why"] : BRIEF_NOT_READ };
     const at = typeof b["at"] === "string" ? b["at"] : null;
     const n = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null);
     const [filed, asked] = [n(b["filed"]), n(b["asked"])];
-    if (filed === null || asked === null) return null;
+    if (filed === null || asked === null) return { why: BRIEF_NOT_READ };
     const items = (Array.isArray(b["items"]) ? b["items"] : []).flatMap((i: unknown) => {
       const x = (i ?? {}) as Record<string, unknown>;
       return typeof x["subject"] === "string" && typeof x["rule"] === "string" ? [{ subject: x["subject"], rule: x["rule"], pick: typeof x["pick"] === "string" ? x["pick"] : null, filed: x["filed"] === true }] : [];
@@ -55,9 +57,14 @@ export async function briefOf(get: typeof fetch): Promise<ShellNow["brief"]> {
     const sureNo = n(b["sureNo"]);
     return { at, filed, asked, ...(sureNo === null ? {} : { sureNo }), items };
   } catch {
-    return null;
+    return { why: BRIEF_NOT_READ };
   }
 }
+/** The same for At a glance and Needs you, or null when it could not be read. */
+export const briefOf = async (get: typeof fetch): Promise<ShellNow["brief"]> => {
+  const b = await lastBrief(get);
+  return "why" in b ? null : b;
+};
 
 export function shellReader(parts: ShellParts): () => Promise<ShellNow> {
   const clock = parts.now ?? Date.now;

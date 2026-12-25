@@ -12,7 +12,7 @@ test("the setup page sends the App to this Lines' own repo for the rules, by its
 });
 
 test("every sentence for rules kept elsewhere says that nothing runs them, names both repos where it names any, and promises nothing", () => {
-  for (const says of [keptElsewhere(at), ifKeptElsewhere(at)]) {
+  for (const says of [keptElsewhere(at, true), keptElsewhere(at, false), ifKeptElsewhere(at)]) {
     assert.match(says, /dana\/rules/);
     assert.match(says, /this Lines runs only the rules in its own repo, dana\/lines/);
     assert.match(says, /neither the Brief nor an application/);

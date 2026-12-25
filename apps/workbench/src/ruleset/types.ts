@@ -41,27 +41,31 @@ export function asType(rule: Rule, form: Form, was?: Rule["options"]): Rule {
 export type SidedLine = { readonly call: number; readonly file: number | null; readonly answer?: "yes" | "no" | undefined };
 const score = (n: number): string => String(Number(n.toFixed(3)));
 
+/** Who reads it, and what kind of rule it is of. Only the owner answers the Brief, and takes back what it filed, so to anyone else it names the owner. */
+type Told = { /** The owner reads it. */ readonly mine: boolean; /** The rule runs only when asked. */ readonly asked?: boolean | undefined };
+/** Whom the Brief asks. */
+const whom = (mine: boolean): string => (mine ? "you" : "the owner");
 /**
  * What one pair of lines comes to, said plainly: a Sort's, a Rate's, or one side of a Flag's. In the Brief it asks the owner, suggests and
  * files. A rule that runs only when asked does none of that: it answers whoever asked, sure or likely, or says a person decides, and adds
  * nothing to an issue. So the same two lines read another way there: `asked`.
  */
-export function lineInWords({ call, file, answer }: SidedLine, asked = false): string {
+export function lineInWords({ call, file, answer }: SidedLine, { mine, asked = false }: Told): string {
   const [at, sure] = [score(call), file === null ? null : score(file)];
   // A Flag answers a side only from one half up: under it, the other side answered. So a side whose line is at one half has no below to say.
-  const below = answer && call <= 0.5 ? "" : `below ${at}, it ${asked ? "says a person decides" : "asks you"}. `;
+  const below = answer && call <= 0.5 ? "" : `below ${at}, it ${asked ? "says a person decides" : `asks ${whom(mine)}`}. `;
   const start = answer ? `On ${answer}: ${below}${below ? "From" : "from"}` : `${below.replace(/^b/, "B")}From`;
   // Where the two lines sit at one score there is no likely between them, so it is said once.
   const one = sure === at;
-  const files = answer === "no" ? "it takes the no by itself: nothing is added, and no card opens." : answer === "yes" ? "it files the yes by itself, and you can undo it." : "it files by itself, and you can undo it.";
+  const files = answer === "no" ? "it takes the no by itself: nothing is added, and no card opens." : answer === "yes" ? `it files the yes by itself, and ${whom(mine)} can undo it.` : `it files by itself, and ${whom(mine)} can undo it.`;
   if (asked) {
     const it = answer ? `it answers ${answer}` : "it answers";
     if (one) return `${start} ${at} up, ${it}, as sure.`;
     return `${start} ${at} up, ${it}, as likely. ${sure === null ? `It is never sure${answer ? ` of a ${answer}` : ""}.` : `From ${sure} up, ${it}, as sure.`}`;
   }
   if (one) return `${start} ${at} up, ${files}`;
-  const suggests = answer ? `it suggests ${answer}.` : `it suggests an answer${sure === null ? ", and you decide" : ""}.`;
-  const never = answer === "no" ? "It always asks you about a no." : answer === "yes" ? "It never files a yes by itself." : "It never files by itself.";
+  const suggests = answer ? `it suggests ${answer}.` : `it suggests an answer${sure === null ? (mine ? ", and you decide" : ", and the owner decides") : ""}.`;
+  const never = answer === "no" ? `It always asks ${whom(mine)} about a no.` : answer === "yes" ? "It never files a yes by itself." : "It never files by itself.";
   return `${start} ${at} up, ${suggests} ${sure === null ? never : `From ${sure} up, ${files}`}`;
 }
 /** The same, short, for a card or a row: "suggest at 0.62, file at 0.93", and by side for a Flag. */
@@ -69,11 +73,13 @@ export const linesShort = (lines: readonly SidedLine[]): string =>
   lines.map((l) => `${l.answer ? `${l.answer}: ` : ""}suggest at ${score(l.call)}${l.file === null ? "" : `, ${l.answer === "no" ? "take it" : "file"} at ${score(l.file)}`}`).join("; ");
 
 /** What a Flag does about a side with no signed line. */
-export const unsignedSide = (side: "yes" | "no", asked = false): string => (asked ? `when it would say ${side}, it says a person decides` : `it asks you about every ${side}`);
+export const unsignedSide = (side: "yes" | "no", { mine, asked = false }: Told): string => (asked ? `when it would say ${side}, it says a person decides` : `it asks ${whom(mine)} about every ${side}`);
+/** The one side a Flag is signed on, or null when both are signed, or none. */
+export const onlySide = (lines: readonly SidedLine[] | undefined): "yes" | "no" | null => (lines?.length === 1 ? (lines[0]?.answer ?? null) : null);
 /** What a Flag signed on one side does with the other, or null when both are signed, or none. */
-export const oneSided = (lines: readonly SidedLine[] | undefined, asked = false): string | null => {
-  const [only, more] = lines ?? [];
-  return only?.answer && !more ? `Only its ${only.answer} side is signed, so ${unsignedSide(only.answer === "yes" ? "no" : "yes", asked)}.` : null;
+export const oneSided = (lines: readonly SidedLine[] | undefined, told: Told): string | null => {
+  const only = onlySide(lines);
+  return only ? `Only its ${only} side is signed, so ${unsignedSide(only === "yes" ? "no" : "yes", told)}.` : null;
 };
 
 /**

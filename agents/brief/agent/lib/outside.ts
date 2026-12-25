@@ -4,27 +4,77 @@
 // Real Slack and the real repo open only in the production deployment, and never in a spike. A preview, eve dev, a
 // test, and a spike reach a stand-in on this machine or nothing, whatever an env file holds.
 
+import { AsyncLocalStorage } from "node:async_hooks";
+
 import { installationToken } from "../../../../apps/workbench/server/app-token.ts";
-import { saveSetting, settingsEnv, settingsFresh } from "../../../../apps/workbench/server/settings.ts";
+import { gaveNoAnswer } from "../../../../apps/workbench/server/no-answer.ts";
+import { settingOf } from "../../../../apps/workbench/server/setting-of.ts";
+import { loadSettings, saveSetting, settingsEnv } from "../../../../apps/workbench/server/settings.ts";
 import { isChannelId, type KeepName } from "./slack-in.ts";
-import { thePool } from "./store.ts";
+import { justSilent, noted, thePool } from "./store.ts";
 import { whyNotReal, type Env } from "./where.ts";
 
 export { whyNotReal, type Env } from "./where.ts";
 
 /**
  * What this copy reads, Phase D: a Vercel variable that is set, else what the setup page kept sealed in Postgres, as last read.
- * What starts outside a route, the morning and Slack's own route, reads them again first, by settingsFresh.
+ * What starts outside a route, the morning and Slack's own route, reads them again first, by settingsNow.
  */
 export const linesEnv = (): Env => settingsEnv(process.env);
 
-/** The same, read again first when it is more than 30 seconds old. With no database here, Vercel's variables alone. */
-export async function linesEnvFresh(): Promise<Env> {
+/**
+ * The same, read again first when it is more than 30 seconds old, and whether that could be done. Where it could not, the settings are as
+ * they were last read, or Vercel's variables alone. With no database here those are all there is, and they are read.
+ *
+ * Slack's route reads them several times for one press, and each would wait out a silent database again. So it names the one it is after:
+ * where that one is known and the database was silent a moment ago, it is not asked again. Where it is known and the database is slow, the
+ * press goes on with it after READ_MS, and the reading goes on by itself. The morning names none, and always asks and waits.
+ */
+export async function settingsNow(after?: Slacks): Promise<{ readonly env: Env; readonly read: boolean }> {
+  let pool: ReturnType<typeof thePool>;
   try {
-    return await settingsFresh(thePool(), process.env);
+    pool = thePool();
   } catch {
-    return linesEnv();
+    return { env: linesEnv(), read: true };
   }
+  const known = after !== undefined && Boolean(linesEnv()[after]);
+  if (known && (justSilent() || behind !== null || cannotWait.getStore())) return { env: linesEnv(), read: false };
+  const reading = noted(loadSettings(pool, process.env)).then(() => true, () => false);
+  const read = known ? await inReadTime(reading) : await reading;
+  return { env: linesEnv(), read };
+}
+
+/** Reading the settings is several questions, one after another, and it comes before Lines knows that a press is one. */
+const READ_MS = 5_000;
+/** A reading that took longer, and goes on. */
+let behind: Promise<boolean> | null = null;
+async function inReadTime(reading: Promise<boolean>): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<false>((soon) => {
+    timer = setTimeout(() => {
+      behind = reading;
+      void reading.then(() => void (behind === reading && (behind = null)));
+      soon(false);
+    }, READ_MS);
+  });
+  return await Promise.race([reading, late]).finally(() => clearTimeout(timer));
+}
+
+const cannotWait = new AsyncLocalStorage<true>();
+/** For what a person waits on: Slack's token is the one last read, for the signature or since, where one is known, and none is asked for. */
+export const withLastRead = <T>(say: () => Promise<T>): Promise<T> => cannotWait.run(true, say);
+
+/** What Slack's route reads again before it goes on. */
+type Slacks = "LINES_OWNER" | "SLACK_BOT_TOKEN" | "SLACK_SIGNING_SECRET";
+
+/** The settings alone, for what goes on with what it has where they could not be read. */
+export const linesEnvFresh = async (after: Slacks): Promise<Env> => (await settingsNow(after)).env;
+
+/** Why the morning Brief does not run, or null where it does. It is off only where that was read: a variable set on Vercel always is. */
+export function whyNoMorning({ env, read }: { readonly env: Env; readonly read: boolean }, base: Env = process.env): string | null {
+  if (env.LINES_SPIKE === "1" || env.LINES_MORNING === "1") return null;
+  if (read || settingOf(base, "LINES_MORNING") !== undefined) return "The morning Brief is off. Set LINES_MORNING to 1 to turn it on.";
+  return "Lines could not read its settings, so it does not know whether the morning Brief is on. No Brief was made.";
 }
 
 /**
@@ -52,6 +102,11 @@ const NO_REPO = "LINES_REPO is not set to a repo, as owner/name, so Lines may re
 
 export class OutsideRefusedError extends Error {
   override readonly name = "OutsideRefusedError";
+}
+
+/** The status and what was being done: none of GitHub's own words, which could quote an issue. */
+export class GitHubError extends Error {
+  override readonly name = "GitHubError";
 }
 
 function refuse(why: string): never {
@@ -195,7 +250,7 @@ export async function callGitHub(method: string, path: string, body?: unknown, e
   }
   const key = why === null ? await gitHubKey(repo, env, send) : "stand-in";
   const origin = why === null ? "https://api.github.com" : (base as URL).origin;
-  return send(`${origin}${path}`, {
+  const answer = send(`${origin}${path}`, {
     method,
     redirect: "error",
     headers: {
@@ -206,6 +261,10 @@ export async function callGitHub(method: string, path: string, body?: unknown, e
       ...(body === undefined ? {} : { "content-type": "application/json" }),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  // Without the cause: its code is one that a silent database gives too, and a person would be told that it was the database.
+  return answer.catch(() => {
+    throw new GitHubError("GitHub could not be reached.");
   });
 }
 
@@ -219,6 +278,8 @@ async function gitHubKey(repo: string, env: Env, send: typeof fetch): Promise<st
   try {
     return await installationToken(env, () => thePool(), { owner, repo: name }, { send: briefAppFetch(repo, send) });
   } catch (error) {
+    // The App's key is in the database. One that gave no answer has not said that there is none.
+    if (gaveNoAnswer(error)) throw error;
     refuse(`GITHUB_SANDBOX_TOKEN is not set, and ${error instanceof Error && error.message.startsWith("Lines' GitHub App") ? error.message : "there is no database to keep Lines' GitHub App's key."}`);
   }
 }

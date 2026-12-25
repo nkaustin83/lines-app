@@ -200,10 +200,10 @@ test("Convert: two drafts sent with the same words, and the second pressed 20 ms
     list: () => held,
     listen: () => () => {},
     refresh: async () => true,
-    take: async (id) => {
+    take: async ({ id }) => {
       held = held.filter((d) => d.id !== id);
       mock.timers.tick(900);
-      return { took: "taken", words };
+      return "taken";
     },
   };
   const { door, wrote, later } = await withInbox(t, slow, {});

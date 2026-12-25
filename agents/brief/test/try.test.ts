@@ -69,11 +69,15 @@ test("nothing the route leads to can post to Slack, write to GitHub, run a tool,
     assert.equal(seen.has(never), false, `it leads to ${never}`);
   }
   for (const [file, text] of seen) assert.doesNotMatch(text, /slackFetch|callGitHub|callSlackApi|invokeTool|labelIssue|addLabel\b|takeLabel|\bapply\b|appMayApply|(?<![.\w])fetch\(/, file);
-  // What it takes from outside this folder, whole. Anything new is looked at before it is let in. Of the workbench it takes one
-  // file, which reads one setting, and only while that file takes nothing itself: settings.ts would bring the sign-in with it.
-  const SETTING_OF = "../../../../apps/workbench/server/setting-of.ts";
-  assert.doesNotMatch(readFileSync(new URL("../../../apps/workbench/server/setting-of.ts", import.meta.url), "utf8"), /\bimport\b\s*[({*\w"]|\bexport\b[^;]*\bfrom\b|\brequire\(/);
-  assert.deepEqual([...outside.keys()].toSorted(), [SETTING_OF, "@eve-lines/lane", "@neondatabase/serverless", "ai", "ai/test", "eve/channels", "node:crypto", "node:fs", "node:path", "pg", "zod"]);
+  // What it takes from outside this folder, whole. Anything new is looked at before it is let in. Of the workbench it takes two
+  // files, one that reads one setting and one that tells a silent database from one that answered, and each only while it takes nothing
+  // itself and asks nothing of the network: settings.ts would bring the sign-in with it.
+  const OF_THE_WORKBENCH = ["no-answer.ts", "setting-of.ts"];
+  for (const file of OF_THE_WORKBENCH) {
+    const text = readFileSync(new URL(`../../../apps/workbench/server/${file}`, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
+    assert.doesNotMatch(text, /\bimport\b\s*[({*\w"]|\bexport\b[^;]*\bfrom\b|\brequire\(|\bfetch\(/, file);
+  }
+  assert.deepEqual([...outside.keys()].toSorted(), [...OF_THE_WORKBENCH.map((file) => `../../../../apps/workbench/server/${file}`), "@eve-lines/lane", "@neondatabase/serverless", "ai", "ai/test", "eve/channels", "node:crypto", "node:fs", "node:path", "pg", "zod"]);
   // eve hands a route its own ways to run a tool or start a session. They are not passed on.
   assert.match(seen.get("channels/try-it.ts")!, /routes: \[POST\("\/eve\/v1\/try", \(request\) => answerTry\(request\)\), OPTIONS\("\/eve\/v1\/try", async \(request\) => answerPreflight\(request\)\)\]/);
 });

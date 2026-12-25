@@ -32,7 +32,7 @@ const slack = {
   },
 };
 const tap = (actionId: string, value: string, principalId = OWNER) =>
-  answerTap({ actionId, value, messageTs: "1.2", userId: principalId.split(":")[2]!, principalId }, slack);
+  answerTap({ actionId, value, messageTs: "1.2", userId: principalId.split(":")[2]!, principalId, came: Date.now() }, slack);
 const updated = () => calls.findLast((c) => c.operation === "chat.update")?.body.blocks as any[];
 const told = () => calls.filter((c) => c.operation === "chat.postEphemeral").map((c) => c.body.text as string);
 /** Every waiting card, by the decision it is on: what it says, and what it offers. */
@@ -43,6 +43,8 @@ let before: any[];
 beforeEach(async () => {
   for (const t of ticketStore().list()) ticketStore().put({ ...t, subject: `made-up/old#${1}` });
   rmSync(join(process.env.LINES_STORE_DIR!, "briefs.jsonl"), { force: true });
+  // Every test makes a Brief of its own, and together they would reach the day's cap on asks.
+  rmSync(join(process.env.LINES_STORE_DIR!, "calls.jsonl"), { force: true });
   calls = [];
   refuseBlocks = false;
   const brief = await morningBrief();
@@ -66,6 +68,7 @@ test("a tap answers its own card, and every other card stays as it was", async (
   for (const [id, card] of now) assert.equal(card, was.get(id), id);
   assert.match(JSON.stringify(updated()), /You put \*enhancement\* on #2 on GitHub\./);
   assert.match(updated()[0].text.text, new RegExp(` ${was.size - 1} questions need you\\.`));
+  assert.deepEqual(told(), [], "the card itself is the answer");
 });
 
 test("a tap that is refused leaves every card, and says why to the one who tapped", async () => {
@@ -83,6 +86,34 @@ test("a tap that is refused leaves every card, and says why to the one who tappe
 test("two taps at once both show", async () => {
   const [a, b] = [button("enhancement"), button("p0")];
   await Promise.all([tap(a.action_id, a.value), tap(b.action_id, b.value)]);
+  assert.equal(cards(updated()).size, cards(before).size - 2);
+});
+
+test("a press on a Brief that Lines has no record of is kept, and says so once; pressed again it says why not, and draws the card once the Brief is kept", async () => {
+  const briefs = join(process.env.LINES_STORE_DIR!, "briefs.jsonl");
+  const [kept] = files.briefs();
+  rmSync(briefs);
+  const NO_RECORD = "Your press was kept. Lines has no record of this Brief, so its card stays as it is.";
+  const state = (id: string) => ticketStore().get(id)!.state;
+  const press = async (action: string, value: string) => ((calls = []), await tap(action, value), told());
+
+  const add = button("enhancement");
+  assert.deepEqual(await press(add.action_id, add.value), [NO_RECORD]);
+  assert.deepEqual([state(add.value), updated()], ["applied", undefined]);
+  assert.deepEqual(await press(add.action_id, add.value), ["This ticket is applied."], "nothing is done twice");
+  const other = ticketStore().list().find((t) => t.decisionId === ticketStore().get(add.value)!.decisionId && t.id !== add.value)!;
+  assert.deepEqual(await press("lines:apply:1", other.id), ["This ticket is superseded."]);
+  // The other two kinds of press.
+  assert.deepEqual(await press("lines:undo", add.value), [NO_RECORD]);
+  assert.equal(state(add.value), "undone");
+  const none = `none:${[...cards(before).keys()].find((id) => id !== add.block)!.replace("lines:", "")}`;
+  assert.deepEqual(await press("lines:pick", none), [NO_RECORD]);
+  assert.deepEqual(await press("lines:pick", none), ["This card is already answered."]);
+  assert.equal(updated(), undefined);
+
+  // The Brief was still being kept.
+  saveBrief(kept!);
+  assert.deepEqual(await press("lines:pick", none), ["This card is already answered."]);
   assert.equal(cards(updated()).size, cards(before).size - 2);
 });
 

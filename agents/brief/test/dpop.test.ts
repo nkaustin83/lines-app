@@ -1,6 +1,6 @@
 // The sign-in document says Lines takes DPoP, RFC 9449: an access token bound to the agent's own key, good only with a fresh
 // proof by that key, of this method, at this address. The proof is checked against the request, so it works only if eve's MCP
-// channel hands the check the request as it came. This is eve's real channel, the workbench's real agentCaller and Better Auth's
+// channel hands the check the request as it came. This is eve's real channel, the workbench's real callerAt and Better Auth's
 // own check, put together as agent/channels/mcp.ts does. Only the keys and the two rows read are made up.
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, type KeyObject, randomUUID, sign } from "node:crypto";
@@ -13,7 +13,7 @@ import { mcpChannel } from "eve/channels/mcp";
 import "./agent-imports.ts";
 
 import { agentSignIn } from "../../../apps/workbench/server/agent-access.ts";
-import { agentCaller, type CallerDeps } from "../../../apps/workbench/server/agent-caller.ts";
+import { callerAt, type CallerDeps } from "../../../apps/workbench/server/agent-caller.ts";
 
 const { agentAuth, whereToSignIn } = await import("../agent/lib/mcp.ts");
 const { withFreshAsk } = await import("../agent/lib/ask-rules.ts");
@@ -51,7 +51,7 @@ const deps: CallerDeps = {
 const handed: Request[] = [];
 const check = agentAuth(async (request) => {
   handed.push(request);
-  return await agentCaller(request, { env }, deps);
+  return await callerAt("ask", request, { env }, deps);
 });
 const channel = mcpChannel({ auth: whereToSignIn(check, at, oauthResource), agent: false, tools: true });
 const post = withFreshAsk(channel.routes, [], { now: async () => new Map() }).find((r) => r.method === "POST" && r.path === "/eve/v1/mcp")!;

@@ -148,7 +148,7 @@ export function followingStore(base: KeyStore, user: string, door: KeptDoor, { w
     async forget() {
       for (const t of timers.values()) clearTimeout(t);
       timers.clear();
-      const why = await door.forget().catch(() => "This Lines did not answer, so nothing was forgotten. Try again.");
+      const why = await door.forget().catch(() => NO_ANSWER);
       if (why) return why;
       for (const what of FORGOTTEN_HERE) base.removeItem(`${what}.${user}`);
       base.removeItem(dirtyKey(user));
@@ -157,7 +157,7 @@ export function followingStore(base: KeyStore, user: string, door: KeptDoor, { w
   };
 }
 
-const NO_ANSWER = "This Lines did not answer, so nothing was forgotten. Try again.";
+const NO_ANSWER = "This Lines did not answer. What it keeps for you may still be there. Forget it again in a minute.";
 
 /** The server's side of it, through the page's own fetch. */
 export function keptDoor(get: typeof fetch): KeptDoor {

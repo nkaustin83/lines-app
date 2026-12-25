@@ -15,6 +15,7 @@ import { hasAt, linesIdOf, shownName, unnamed } from "./names.ts";
 import type { PeoplePool } from "./people.ts";
 import { everyone } from "./person.ts";
 import { AT, member, type Outside, roleOf, sameSigner, signerOf } from "./sign-in.ts";
+import { asking, LOOK_AGAIN, stepOf, trouble } from "./trouble.ts";
 
 export const COMMENTS = `${AT}/comments`;
 
@@ -25,7 +26,6 @@ const MOST_WORDS = 4000;
 const MOST_NAMED = 20;
 /** The newest this many lines of a channel are sent. */
 const MOST_LINES = 500;
-const NO_DATABASE = "This Lines could not reach its database, so nothing was said.";
 const NOT_A_LINE = "That is not a comment Lines keeps. Nothing was said.";
 
 /** `of`: GitHub's number for who wrote a line, or their Lines account's id, kept with it and never sent. A handle can change hands. */
@@ -112,10 +112,11 @@ export function goneRules(files: Readonly<Record<string, string>>): string[] {
 }
 
 export function commentRoutes(pool: () => PeoplePool, outside: Outside): Route[] {
-  const query = async (sql: string, values: unknown[] = []) => (await pool().query(sql, values)).rows;
+  const db: PeoplePool = { query: async (sql, values) => ({ rows: await query(sql, values) }) };
+  const query = (sql: string, values: unknown[] = []) => asking("the database", async () => (await pool().query(sql, values)).rows);
   /** Everyone in this Lines a line may name: each person the owner said yes to, written as Lines writes who did something. */
   const people = async (): Promise<Person[]> =>
-    (await everyone(pool())).flatMap((r) => {
+    (await everyone(db)).flatMap((r) => {
       // As the server reads their role: the owner, an admin by the list, or one the owner said yes to. One who waits is no one yet.
       const role = roleOf(outside, r);
       const id = signerOf(r);
@@ -167,6 +168,8 @@ export function commentRoutes(pool: () => PeoplePool, outside: Outside): Route[]
   const write = member(async (request, who) => {
     const b = await bodyOf(request);
     const what = b?.["do"];
+    const step = stepOf(request, LOOK_AGAIN);
+    step.doing = ["seen", "remove", "change", "say"].find((d) => d === what) ?? "write";
     try {
       if (what === "seen") {
         const rule = b?.["rule"];
@@ -208,8 +211,9 @@ export function commentRoutes(pool: () => PeoplePool, outside: Outside): Route[]
         if (!r || r["removed"]) return no(404, "That comment is not here. Nothing changed.");
         if (!isTheirs(r, who)) return no(403, "Only its author changes a comment. Nothing changed.");
         const was = [...((r["was"] as unknown[]) ?? []), { words: r["words"], at: iso(r["touched"]) }];
-        const [changed] = await query(`update "lines_comments" set "words" = $2, "names" = $3, "was" = $4, "touched" = now() where "id" = $1 returning *`, [id, JSON.stringify(words), JSON.stringify(names), JSON.stringify(was)]);
-        return answer(200, { posted: true, line: lineAs(changed!, who) });
+        // Changed to the words it has, as by a second press whose first was done, it keeps no older words of the same.
+        const [changed] = await query(`update "lines_comments" set "words" = $2, "names" = $3, "was" = $4, "touched" = now() where "id" = $1 and ("words" is distinct from $2::jsonb or "names" is distinct from $3::jsonb) returning *`, [id, JSON.stringify(words), JSON.stringify(names), JSON.stringify(was)]);
+        return answer(200, { posted: true, line: lineAs(changed ?? r, who) });
       }
       if (what !== "say") return no(400, NOT_A_LINE);
       const rule = b?.["rule"];
@@ -231,8 +235,8 @@ export function commentRoutes(pool: () => PeoplePool, outside: Outside): Route[]
       const line = said ?? (await query(`select * from "lines_comments" where "id" = $1`, [id]))[0];
       if (!line || !isTheirs(line, who)) return no(409, NOT_A_LINE);
       return answer(200, { posted: true, line: lineAs(line, who) });
-    } catch {
-      return no(503, NO_DATABASE);
+    } catch (e) {
+      return trouble(e, step);
     }
   }, outside);
 

@@ -4,7 +4,8 @@
 // The words are never lost. They are kept on this device from before the take is asked for until it is known what became of it: a page
 // closed on the way, or one that could not tell and was reloaded, gives them back the next time the drafts are read and it is not there.
 //
-// What opens is what the server let go. A draft sent again keeps its id, so its words may be newer than the ones the page read.
+// What opens is what the page showed. A draft sent again keeps its id, and the server lets it go only as the page read it. So newer words
+// are never taken, or deleted, before the owner has seen them.
 import type { Rule } from "@eve-lines/shapes";
 
 import type { Inbox } from "../hosted/hosted-place.ts";
@@ -12,21 +13,22 @@ import { NOT_THERE } from "./asks.ts";
 import { formOf, labelsOf, type RulesetDrafts } from "./drafts.ts";
 import type { Labels } from "./ruleset.ts";
 
-export const NO_ANSWER = "This Lines did not answer, so nothing changed. Try again.";
+export const NO_ANSWER = "This Lines did not answer. The draft is still here, so try again.";
 export const CANNOT_TELL = "This Lines did not answer, so Lines could not tell whether the draft was taken in. Reload this page to see. Its words are kept on this device until then.";
 export const CANNOT_TELL_DELETED = "This Lines did not answer, so Lines could not tell whether the draft was deleted. Reload this page to see.";
 export const NO_ROOM = "This browser has no room to keep the draft, so it was not taken in. Nothing changed. Free some of its storage, and try again.";
-export const SENT_AGAIN = (id: string): string => `${id || "The draft"} was sent again with other words since this page read it, so it was not converted. It is a draft of your own now. Read it, and press Convert again.`;
+export const SENT_AGAIN = "It was sent again since this page read it. So it was left as it is. Read it as it is now, and press again.";
+export const SENT_AGAIN_UNREAD = "It was sent again since this page read it. So it was left as it is. Reload this page to read it.";
 
-/** The owner's own draft it became, by its key, and whether its words are other than the page showed, or why it did not. */
-export type TakenIn = { key: string; changed: boolean } | { why: string };
+/** The owner's own draft it became, by its key, or why it did not. */
+export type TakenIn = { key: string } | { why: string };
 type Words = { rule: Rule; labels: Labels };
-type Sent = Words & { id: string };
+type Sent = Words & { id: string; sentAt: string };
 /** A sent draft's words, as the owner's Rules shows them. */
 export const wordsSent = (by: string, rule: unknown, labels: unknown): Words => ({ rule: formOf(rule, `${by}, sent to the owner`), labels: labelsOf(labels) });
 const same = (a: Words, b: Words) => JSON.stringify([a.rule, a.labels]) === JSON.stringify([b.rule, b.labels]);
 /** `left` is a take whose page could not tell what became of it. One not left is on its way, or its page was closed. */
-type Kept = Sent & { at: number; left: boolean };
+type Kept = Words & { id: string; at: number; left: boolean };
 
 /** How long a take may be on its way, in another tab, before its words are given back here. */
 const ON_ITS_WAY_MS = 60_000;
@@ -64,14 +66,19 @@ export function takesIn({ inbox, drafts, store, key, drafter, start, clock = () 
   // The takes this page has on their way, so a second press is the same take.
   const going = new Map<string, Promise<TakenIn>>();
 
-  const run = async ({ by, ...s }: Sent & { by: string }): Promise<TakenIn> => {
+  const run = async ({ sentAt, ...s }: Sent): Promise<TakenIn> => {
     const before = kept().find((k) => k.id === s.id);
     // An earlier press that no one heard may have gone through since, so "not there" may be this owner's own take.
     const unsure = before !== undefined && isLeft(before);
     const elsewhere = before !== undefined && !unsure;
     // With nowhere to keep the words, the server keeps them.
     if (!elsewhere && !keep({ ...s, at: clock(), left: false })) return { why: NO_ROOM };
-    const { took: got, words } = await inbox.take(s.id);
+    const got = await inbox.take({ id: s.id, sentAt });
+    // It is there, so no press took it, and its words as they were sent before are its sender's to have changed.
+    if (got === "newer" || got === "unread") {
+      if (!elsewhere) drop(s.id);
+      return { why: got === "newer" ? SENT_AGAIN : SENT_AGAIN_UNREAD };
+    }
     if (got === "still" || got === "unknown") {
       keep({ ...s, at: clock(), left: true });
       return { why: got === "still" ? NO_ANSWER : CANNOT_TELL };
@@ -81,24 +88,23 @@ export function takesIn({ inbox, drafts, store, key, drafter, start, clock = () 
       if (!elsewhere) drop(s.id);
       return { why: NOT_THERE };
     }
-    const now = words ? wordsSent(by, words.rule, words.labels) : s;
-    const mine = start(now.rule, now.labels);
+    const mine = start(s.rule, s.labels);
     drop(s.id);
-    return { key: mine, changed: !same(now, s) };
+    return { key: mine };
   };
 
   return {
-    /** `by` is who sent it. The rest is the draft as the page shows it. */
-    take(s: Sent & { by: string }): Promise<TakenIn> {
+    /** The draft as the page shows it, and when it was sent. */
+    take(s: Sent): Promise<TakenIn> {
       const now = going.get(s.id) ?? run(s).finally(() => going.delete(s.id));
       going.set(s.id, now);
       return now;
     },
     /** Deletes it: its words are not kept, so nothing gives them back. Why not, in words, or null. */
-    async remove(id: string): Promise<string | null> {
-      drop(id);
-      const { took: got } = await inbox.take(id);
-      return got === "still" ? NO_ANSWER : got === "unknown" ? CANNOT_TELL_DELETED : null;
+    async remove(s: Pick<Sent, "id" | "sentAt">): Promise<string | null> {
+      drop(s.id);
+      const got = await inbox.take(s);
+      return got === "newer" ? SENT_AGAIN : got === "unread" ? SENT_AGAIN_UNREAD : got === "still" ? NO_ANSWER : got === "unknown" ? CANNOT_TELL_DELETED : null;
     },
     /** The drafts were read just now. What became of each take that was left is known: still there, or gone, and then the words are the owner's. */
     settle() {

@@ -108,12 +108,16 @@ function became(of: readonly Ticket[]): { is: "waiting for a person" | "a sure n
   return { is: done.appliedBy?.startsWith("lines:") ? "filed by Lines" : "picked by a person", ...what };
 }
 
-/** How each rule has done so far, and the last Brief. */
+/**
+ * How each rule has done so far, and the last Brief. A rule counts once for an issue, by its newest decision there: a Brief that did not post
+ * leaves its cards behind, and the next asks the same again. The store lists tickets in the order they were first written.
+ */
 async function briefsOf(store: Pick<Store, "list" | "briefs">) {
   const [tickets, briefs] = await Promise.all([store.list(), store.briefs()]);
   const decisions = byDecision(tickets);
   const soFar: Record<string, { asked: number; sure: number; likely: number; unsure: number; onItsFloor: number; became: Record<string, number> }> = {};
-  for (const of of decisions.values()) {
+  const newest = new Map([...decisions.values()].map((of) => [`${of[0]!.rule} ${of[0]!.subject}`, of]));
+  for (const of of newest.values()) {
     const top = of[0]!;
     const rule = (soFar[top.rule] ??= { asked: 0, sure: 0, likely: 0, unsure: 0, onItsFloor: 0, became: {} });
     rule.asked += 1;

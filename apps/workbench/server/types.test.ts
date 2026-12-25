@@ -3,7 +3,7 @@
 // packages, over a real Postgres in memory. GitHub, the Gateway's list, and the models are made up: nothing leaves this machine.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { after, before, beforeEach, test } from "node:test";
+import { after, afterEach, before, beforeEach, test } from "node:test";
 
 import { PGlite } from "@electric-sql/pglite";
 import * as rulesKit from "@eve-lines/rules";
@@ -12,6 +12,7 @@ import { wordsFingerprint } from "@eve-lines/shapes";
 
 import { type StandIn, standInGitHub } from "../../../packages/rules/test/stand-in-github.ts";
 import { hostedRoutes } from "./hosted.ts";
+import { besideMadeUp, sameAsPostgres } from "../test/beside-made-up.ts";
 import { poolOver, TOKEN } from "./made-up-auth.mjs";
 import { MISSED, RACE, type RaceKit } from "./race.ts";
 import { RUNNING } from "./running.ts";
@@ -52,6 +53,7 @@ before(async () => {
   await db.exec(readFileSync(new URL("./tables.sql", import.meta.url), "utf8"));
 });
 after(() => db.close());
+afterEach(sameAsPostgres);
 let gitHub: StandIn;
 /** The issues GitHub no longer has. */
 let gone: number[] = [];
@@ -94,7 +96,7 @@ const setUp = (how: How = {}) => {
     closedIssues: (repo: string, { token }: { token: string }, most?: number) => race["closedIssues"]!(repo, { token, send }, most),
     issuesByNumber: (ids: string[], { token }: { token: string }) => race["issuesByNumber"]!(ids, { token, send }),
     readRuleset,
-    pool: () => poolOver(db),
+    pool: () => besideMadeUp(poolOver(db) as Parameters<typeof besideMadeUp>[0]),
     ask: answers,
     ...(how.build ? { running: how.build } : {}),
     ...how.kit,
@@ -145,7 +147,8 @@ test("its race is found by rule, however many have run since; and one its lines 
   const signed = await ask(RACE, { do: "sign", race: first.race.id, model: MODEL, typed: "kind-of" });
   assert.equal(signed.status, 200, signed.body.why);
   await raced(ask, { rule: "kind-of", from: "issues", most: 60 });
-  for (let i = 0; i < 25; i++) await db.query("insert into lines_races (id, rule, by, cap_usd, started_at, ended_at) values ($1, 'other', 'ana', 0.05, now(), now())", [crypto.randomUUID()]);
+  // Each at its own time: of two that began at the same one, a database may give either first.
+  for (let i = 0; i < 25; i++) await db.query("insert into lines_races (id, rule, by, cap_usd, started_at, ended_at) values ($1, 'other', 'ana', 0.05, now() + $2::int * interval '10 milliseconds', now() + interval '1 second')", [crypto.randomUUID(), i]);
   const { body } = await ask(`${RACE}?rule=is-bug`);
   assert.equal(body.races.some((x: { rule: string }) => x.rule === "kind-of"), false, "not in the newest twenty");
   assert.deepEqual(body.others.map((o: { rule: string; cases: number; ranAt: string; models: string[] }) => [o.rule, o.cases, o.ranAt, o.models]), [["kind-of", N, first.race.run.ranAt, [MODEL]]], "and the model it was measured on");

@@ -10,6 +10,7 @@ import { EVE_DRAFTED_BY } from "../agent/eve-draft.ts";
 import { acceptSays } from "../ruleset/dock.ts";
 import { formOf } from "../ruleset/drafts.ts";
 import { inWords } from "../refused.ts";
+import { whole } from "../whole.ts";
 import { money } from "../ruleset/race.ts";
 import type { RulesDoor } from "../ruleset/rules-door.ts";
 import { isBlank, type RulesetItem } from "../ruleset/ruleset.ts";
@@ -17,7 +18,8 @@ import { isBlank, type RulesetItem } from "../ruleset/ruleset.ts";
 export const CHAT = "/eve/v1/lines/chat";
 /** When eve answers nothing at all. */
 export const CHAT_UNREAD = "eve did not answer that. Try it in other words. Nothing changed.";
-const NO_ANSWER = "The chat did not answer. Check that you are online, and try again. Nothing changed.";
+/** When its answer never comes. A draft is changed only by an answer. A model may have been asked for one all the same. */
+const NO_ANSWER = whole("The chat did not answer. Your drafts are as they were. The ask may have cost all the same. Check that you are online, and ask again.");
 
 export type Turn = { by: "person" | "agent"; text: string };
 /** The talk the chat shows now, oldest first, or null where no chat is open: then an ask carries nothing said before it. */

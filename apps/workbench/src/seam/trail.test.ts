@@ -32,7 +32,7 @@ const YESES: Yes[] = [
 const ask = (words: string, more: object = {}) => ({ words, who, per: 5, ...more });
 
 test("the trail is the owner's yeses, oldest first, each with its time and who, and each in words", () => {
-  const trail = trailOf(YESES);
+  const trail = trailOf(YESES, true);
   assert.equal(trail.length, YESES.length);
   for (const line of trail) HistoryShape.parse(line);
   assert.deepEqual(
@@ -57,23 +57,23 @@ test("the trail is the owner's yeses, oldest first, each with its time and who, 
 
 test("on a tie in time, the later in the file is the later, and a yes out of time order still reads in time", () => {
   const late = { kind: "on" as const, rule: "made-up-size", by: OWNER, at: "2026-12-09T08:00:00-06:00" };
-  const trail = trailOf([...YESES, late]);
+  const trail = trailOf([...YESES, late], true);
   assert.equal(trail[0]?.id, "yes:7");
   const tie = trail.filter((h) => h.at === "2026-12-12T11:00:00-06:00").map((h) => h.id);
   assert.deepEqual(tie, ["yes:2", "yes:3"]);
 });
 
 test("Undo stays where Rules has it: no line carries an act, so the base's trail shows no Undo, and each says where", () => {
-  for (const h of trailOf(YESES)) {
+  for (const h of trailOf(YESES, true)) {
     assert.equal(h.act, undefined);
     if (h.takeBack.way !== "none") assert.match(h.takeBack.how, /in Rules|In Rules/);
   }
-  assert.deepEqual(trailOf(YESES)[0]?.takeBack, { way: "undo", how: "In Rules, press Undo on made-up-size: it goes back to a draft." });
-  assert.deepEqual(trailOf(YESES)[6]?.takeBack, { way: "none" });
+  assert.deepEqual(trailOf(YESES, true)[0]?.takeBack, { way: "undo", how: "In Rules, press Undo on made-up-size: it goes back to a draft." });
+  assert.deepEqual(trailOf(YESES, true)[6]?.takeBack, { way: "none" });
 });
 
 test("history(about) gives one rule's own lines; an option is its rule's; the list of rules is every rule's; anything else, none", () => {
-  const trail = trailOf(YESES);
+  const trail = trailOf(YESES, true);
   const size = historyAbout(trail, { app: "lines", type: "rule", id: "made-up-size" });
   assert.deepEqual(size.map((h) => h.id), ["yes:0", "yes:1", "yes:2", "yes:4", "yes:5"]);
   assert.ok(size.every((h) => !("rule" in h)), "the line's rule stays out of what the base reads");
@@ -90,7 +90,7 @@ test("eve's drafts on this page are in the trail, by eve for the one on the page
   assert.deepEqual(step.drafted, { rule: "made-up-size", changed: false, by: { kind: "agent", name: "eve", actingFor: "Made Up Owner" } });
   // A draft with no name yet has no rule to be in the history of.
   assert.equal(draftStep(2, { ...rule, id: "" }, false, true).drafted, undefined);
-  const trail = trailOf(YESES, [{ run: step.id, at: step.at, ...step.drafted! }]);
+  const trail = trailOf(YESES, true, [{ run: step.id, at: step.at, ...step.drafted! }]);
   const first = trail[0]!;
   HistoryShape.parse(first);
   assert.equal(first.did, "eve drafted made-up-size. A draft runs nothing until it is converted.");
@@ -142,9 +142,9 @@ test("signerName reads a Lines account by its name and a handle as it is", () =>
 });
 
 test("Lines' seam answers search and history from the rules it reads and the page's runs; with no matcher, Find finds nothing", async () => {
-  const runs = runBook({});
+  const runs = runBook({ mine: true });
   runs.note(draftStep(1, { id: "made-up-colour", question: "What colour?", options: [] }, true, true, "2026-12-16T09:00:00-06:00", "Made Up Owner"));
-  const read = () => ({ rules: RULES, readAt: "2026-12-17T09:00:00-06:00", yeses: YESES });
+  const read = () => ({ rules: RULES, readAt: "2026-12-17T09:00:00-06:00", yeses: YESES, mine: true });
   const seam = linesSeam({ owner: OWNER, rules: read, runs, find: baseMatcher });
   const colour = await seam.history({ app: "lines", type: "rule", id: "made-up-colour" });
   assert.deepEqual(colour.map((h) => h.did), ["Accepted made-up-colour.", "Deleted made-up-colour. Its yes and this delete stay on record.", "eve changed made-up-colour. A draft runs nothing until it is converted."]);

@@ -27,24 +27,25 @@ const personOf = (by: string): Actor => ({ kind: "person", id: by, name: signerN
 export type Line = HistoryEntry & { rule: string };
 
 /** What each yes did, in words, and where it is taken back. Every way back is a press in Rules. */
-function yesLine(y: Yes, asked: boolean): { did: string; takeBack: TakeBack } {
+function yesLine(y: Yes, told: { mine: boolean; asked: boolean }): { did: string; takeBack: TakeBack } {
+  const press = told.mine ? "press" : "the owner presses";
   const inRules = (how: string): TakeBack => ({ way: "undo", how });
   switch (y.kind) {
     case "accept":
-      return { did: `Accepted ${y.rule}.`, takeBack: inRules(`In Rules, press Undo on ${y.rule}: it goes back to a draft.`) };
+      return { did: `Accepted ${y.rule}.`, takeBack: inRules(`In Rules, ${press} Undo on ${y.rule}: it goes back to a draft.`) };
     case "sign":
       return {
-        did: `Signed ${y.rule}'s ${y.line.answer ? `${y.line.answer} side` : "lines"} for ${y.line.model}. ${lineInWords(y.line, asked)}`,
+        did: `Signed ${y.rule}'s ${y.line.answer ? `${y.line.answer} side` : "lines"} for ${y.line.model}. ${lineInWords(y.line, told)}`,
         takeBack: { way: "compensate", how: `A signed line stays signed. New lines are a new race of ${y.rule}, and a new signature, in Rules.` },
       };
     case "off":
-      return { did: `Turned ${y.rule} off.`, takeBack: inRules(`In Rules, press On on ${y.rule}.`) };
+      return { did: `Turned ${y.rule} off.`, takeBack: inRules(`In Rules, ${press} On on ${y.rule}.`) };
     case "on":
-      return { did: `Turned ${y.rule} on.`, takeBack: inRules(`In Rules, press Off on ${y.rule}.`) };
+      return { did: `Turned ${y.rule} on.`, takeBack: inRules(`In Rules, ${press} Off on ${y.rule}.`) };
     case "reopen":
       return { did: `Reopened ${y.rule}'s file line.`, takeBack: { way: "none" } };
     case "undo":
-      return { did: `Undid ${y.rule}: it is a draft again.`, takeBack: { way: "compensate", how: `In Rules, convert ${y.rule} again.` } };
+      return { did: `Undid ${y.rule}: it is a draft again.`, takeBack: { way: "compensate", how: `In Rules, ${told.mine ? "convert" : "the owner converts"} ${y.rule} again.` } };
     case "delete":
       return { did: `Deleted ${y.rule}. Its yes and this delete stay on record.`, takeBack: { way: "none" } };
   }
@@ -57,9 +58,9 @@ const byTime = <T extends { at: string }>(xs: readonly T[]): T[] => xs.map((x, i
  * The trail, newest last: every yes of the owner's, and every draft eve made on this page. A yes's id is its place in the file, which
  * only grows at the end, so an id never moves.
  */
-/** `asked` says whether a rule runs only when asked now, so its lines read as what they do. */
-export function trailOf(yeses: readonly Yes[], drafted: readonly Drafted[] = [], asked: (rule: string) => boolean = () => false): Line[] {
-  const yesLines = yeses.map((y, i): Line => ({ id: `yes:${i}`, at: y.at, who: personOf(y.by), ...yesLine(y, asked(y.rule)), rule: y.rule }));
+/** `mine`: the owner reads it, whom alone the Brief asks. `asked` says whether a rule runs only when asked now, so its lines read as what they do. */
+export function trailOf(yeses: readonly Yes[], mine: boolean, drafted: readonly Drafted[] = [], asked: (rule: string) => boolean = () => false): Line[] {
+  const yesLines = yeses.map((y, i): Line => ({ id: `yes:${i}`, at: y.at, who: personOf(y.by), ...yesLine(y, { mine, asked: asked(y.rule) }), rule: y.rule }));
   const draftLines = drafted.map((d): Line => ({
     id: `${d.run}:line`,
     at: d.at,

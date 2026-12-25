@@ -135,6 +135,6 @@ test("a race found before is there the next time, and nothing about a race shows
   await expect(row.locator("[data-raced]")).toHaveCount(1);
   await expect(row).toContainText("It never files by itself.");
   await signOut(page);
-  await expect(page.locator("[data-rules-folder]")).toContainText("Only this Lines' admins can change one.");
+  await expect(page.locator("[data-rules-folder]")).toContainText("Only this Lines' owner can change one.");
   await expect(page.getByRole("button", { name: "Race", exact: true })).toHaveCount(0);
 });

@@ -8,6 +8,7 @@ import { extname, join, normalize } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { build } from "./build.ts";
+import { pressAfter } from "./lines-at.ts";
 import { dropFolder, tempFolder } from "../test/temp-folder.ts";
 
 const ROOT = new URL("../../../", import.meta.url);
@@ -144,7 +145,7 @@ test("every button in Rules, pressed, asks for no folder, sends nothing, and cha
 
 test("Sign in goes to the page an admin signs in to, and the visitor's page asks no one who is looking", async ({ page }) => {
   const sent = await open(page);
-  await expect(page.locator("[data-rules-folder]")).toContainText("Only this Lines' admins can change one.");
+  await expect(page.locator("[data-rules-folder]")).toContainText("Only this Lines' owner can change one.");
   expect(sent).toEqual([]);
   await page.route("**/admin.html", (r) => r.fulfill({ contentType: "text/html", body: "the admin's page" }));
   await page.locator("[data-ruleset]").getByRole("button", { name: "Sign in", exact: true }).click();
@@ -193,6 +194,8 @@ for (const [size, viewport] of [["wide", { width: 1280, height: 800 }], ["phone"
       }
     };
     await look("visitor-1-opens");
+    // Each Sign in goes under its words where the row does not hold both. It is looked at once, at every width.
+    if (size === "wide") expect(await pressAfter(page, page.locator("[data-rules-folder]"))).toEqual([]);
     // One who goes to Needs you, by its row, its tab, or its address, is told what it is, with the way in.
     await page.goto(`${address}?layout=brief`);
     const needs = page.locator("[data-visitor-needs]");
@@ -200,5 +203,6 @@ for (const [size, viewport] of [["wide", { width: 1280, height: 800 }], ["phone"
     await expect(needs.getByRole("button", { name: "Sign in", exact: true })).toBeInViewport();
     await expect(page.getByText("Nothing needs you right now.")).toBeInViewport();
     await look("visitor-2-needs-you");
+    if (size === "wide") expect(await pressAfter(page, needs)).toEqual([]);
   });
 }

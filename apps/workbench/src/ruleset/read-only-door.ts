@@ -12,11 +12,12 @@ export function readOnlyDoor({ built, owner, store, person, signIn }: Given): Ru
   // A rule no one has accepted is Nate's own business, so a visitor is not shown one.
   const items = rulesOf(built, owner).filter((i) => i.state !== "draft" && i.state !== "gone");
   const ids = new Set(items.map((i) => i.rule.id));
-  const now = { items, lists: built.lists, briefOf: built.briefOf ?? null, problems: [], folder: signIn ? { says: "You can read these rules here. Only this Lines' admins can change one.", press: "Sign in" } : null };
+  const now = { items, lists: built.lists, briefOf: built.briefOf ?? null, problems: [], folder: signIn ? { says: "You can read these rules here. Only this Lines' owner can change one.", press: "Sign in" } : null };
   return {
     now: () => now,
     listen: () => () => {},
     readOnly: true,
+    may: () => false,
     start: () => "",
     edit: (key) => key,
     save: () => {},

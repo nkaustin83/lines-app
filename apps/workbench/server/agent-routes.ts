@@ -16,7 +16,9 @@ import { ASKS_TABLE } from "./asks.ts";
 import { answer, bodyOf, elsewhereOf, no, type Route } from "./hosted.ts";
 import { rowOf } from "./kept.ts";
 import type { PeoplePool } from "./people.ts";
+import { gaveNoAnswer } from "./no-answer.ts";
 import { AT, member, type Outside } from "./sign-in.ts";
+import { asking, LOOK_AGAIN, type Step, stepOf, thrown, trouble } from "./trouble.ts";
 
 export const AGENTS = `${AT}/agents`;
 export { OAUTH };
@@ -25,6 +27,8 @@ export { OAUTH };
 export type RulesOn = () => readonly string[];
 
 const NOT_YOURS = "Only this Lines' owner, its admins and its members connect an application.";
+/** After a press to make a key: it may be there though its answer was lost, and a key is said once. */
+const KEY_MAY_BE = "A key may have been made that no one has seen. If it is in your list, disconnect it. Then make another.";
 const NOT_THERE = "That application is not one you connected. Nothing changed.";
 const NO_NAME = `It needs a name, up to ${KEY_NAME_MOST} characters.`;
 const NO_KEYS = "This Lines cannot make keys yet. An application that signs in can connect.";
@@ -100,7 +104,7 @@ export type Application = {
 };
 
 export function agentRoutes(pool: () => PeoplePool, outside: Outside, rulesOn?: RulesOn): Route[] {
-  const query = async (sql: string, values: unknown[] = []) => (await pool().query(sql, values)).rows;
+  const query = (sql: string, values: unknown[] = []) => asking("the database", async () => (await pool().query(sql, values)).rows);
 
   const counted = (r: Record<string, unknown>, since: unknown, began: string | null) => ({
     since: iso(since),
@@ -184,28 +188,29 @@ export function agentRoutes(pool: () => PeoplePool, outside: Outside, rulesOn?: 
         const applications = [...(await keys(mine, all, began)), ...(await signedIn(mine, all, began))].sort((a, b) => String(b.since).localeCompare(String(a.since)));
         return answer(200, { ...page, began, keys: keyApi(outside) !== null, applications });
       } catch (e) {
-        if (!notMade(e)) throw e;
+        if (!notMade(thrown(e))) throw e;
         // This build's tables are not there yet. What signed in is listed and can be ended as before, and the page says what is missing.
         return answer(200, { ...page, began: null, keys: false, missing: NO_TABLES, applications: await signedIn(mine, all, undefined) });
       }
     } catch (e) {
-      return no(503, notMade(e) ? NO_TABLES : "This Lines could not reach its database, so your applications could not be read. What is connected has not changed.");
+      return no(503, notMade(thrown(e)) ? NO_TABLES : "This Lines could not reach its database, so your applications could not be read. What is connected has not changed.");
     }
   }, outside);
 
   /** Makes a key for the person who pressed. It is in this one answer, and nowhere else: what is kept is its hash. */
-  async function makeKey(mine: string, said: unknown): Promise<Response> {
+  async function makeKey(mine: string, said: unknown, step: Step): Promise<Response> {
     const name = typeof said === "string" ? said.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/gu, " ").trim() : "";
     if (!name || name.length > KEY_NAME_MOST) return no(400, NO_NAME);
     const api = keyApi(outside);
     if (!api) return no(409, NO_KEYS);
     try {
-      const made = await api.createApiKey({ body: { userId: mine, name } });
+      const made = await asking("the database", () => api.createApiKey({ body: { userId: mine, name } }));
       return answer(200, { id: made.id, name, first: made.start, at: iso(made.createdAt), key: made.key });
-    } catch {
-      // Nothing of the error is said or logged here. Only whether the table is there.
-      const [there] = await query(`select to_regclass('"${KEY_TABLE}"') is not null as "there"`);
-      return no(503, there?.["there"] === true ? "This Lines could not reach its database, so no key was made. Try again in a minute." : NO_TABLES);
+    } catch (e) {
+      step.next = KEY_MAY_BE;
+      // Where the database answered, it may be that the table is not there, which Better Auth does not say.
+      const [there] = gaveNoAnswer(thrown(e)) ? [] : await query(`select to_regclass('"${KEY_TABLE}"') is not null as "there"`);
+      return there?.["there"] === false ? no(503, NO_TABLES) : trouble(e, step);
     }
   }
 
@@ -216,10 +221,12 @@ export function agentRoutes(pool: () => PeoplePool, outside: Outside, rulesOn?: 
     const [id, person] = [what === "disconnect" ? b?.["clientId"] : b?.["id"], b?.["person"]];
     const ends = (what === "end-key" && typeof id === "string" && KEY_ID.test(id)) || (what === "disconnect" && typeof id === "string" && id.length > 0 && id.length <= 2048);
     if (!(what === "make-key" || ends) || (person !== undefined && typeof person !== "string")) return no(400, "That is not a press Lines knows. Nothing changed.");
+    const step = stepOf(request, LOOK_AGAIN);
+    step.doing = String(what);
     try {
       const mine = await rowOf(query, who);
       if (!mine) return no(401, "Sign in again.");
-      if (what === "make-key") return await makeKey(mine, b?.["name"]);
+      if (what === "make-key") return await makeKey(mine, b?.["name"], step);
       const all = who.role === "owner";
       if (what === "end-key") {
         // One statement: it is turned off, and who did it is kept, or neither.
@@ -238,7 +245,7 @@ export function agentRoutes(pool: () => PeoplePool, outside: Outside, rulesOn?: 
       const gone = await query(`delete from "${OAUTH.consent}" where "userId" = $1 and "clientId" = $2 returning "clientId"`, [whom, id]);
       return gone.length ? answer(200, { disconnected: true }) : no(404, NOT_THERE);
     } catch (e) {
-      return no(503, notMade(e) ? NO_TABLES : "This Lines could not reach its database. Nothing changed.");
+      return notMade(thrown(e)) ? no(503, NO_TABLES) : trouble(e, step);
     }
   }, outside);
 

@@ -9,7 +9,7 @@
 // and the numbers change. Black, white, and grey; red only on the lights.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { money } from "./race.ts";
+import { refusedOf, spentWords } from "./race.ts";
 import { Sentences, Whole } from "./sentences.tsx";
 import { advance, CATCH_UP_MS, countOf, driven, FINISH_MS, type Motion, onFinish, onRead, placeOf, placesBy, rightOf } from "./race-motion.ts";
 
@@ -17,7 +17,7 @@ import { advance, CATCH_UP_MS, countOf, driven, FINISH_MS, type Motion, onFinish
  * A race as it goes, as the server keeps it on the race's row. `seq` numbers each write from 0, `at` is when it was written, and
  * `from` when the first was, at the grid: by the server's clock, in ms. A row written before they were kept has none of the three.
  */
-export type RaceProgress = { calls: number; back: number; spentUsd: number; capUsd: number; seq?: number; at?: number; from?: number; /** Each model the plan left out, and why. */ left?: readonly { id: string; why: string }[]; /** How another rule's answers were read as this one's, where they were. */ read?: Readonly<Record<string, string>>; models: readonly { id: string; calls: number; back: number; right: number; failed: number; spentUsd: number; dropped: boolean }[] };
+export type RaceProgress = { calls: number; back: number; spentUsd: number; capUsd: number; seq?: number; at?: number; from?: number; /** Each model the plan left out, and why. */ left?: readonly { id: string; why: string }[]; /** How another rule's answers were read as this one's, where they were. */ read?: Readonly<Record<string, string>>; models: readonly { id: string; calls: number; back: number; right: number; failed: number; spentUsd: number; /** Calls that failed as the Gateway said no to them: those cost nothing. */ refused?: number; /** Any other call back with no bill, failed or not. */ unbilled?: number; dropped: boolean }[] };
 
 /** The race surface's own motion, and its stillness when a person asks for less. */
 export const RACE_CSS = `
@@ -190,10 +190,10 @@ const order = (models: RaceProgress["models"]) => [...models].sort((a, b) => Num
  * little room that "70 of 120" broke. A race's cost in cents never parts from its number.
  */
 const NARROW = "@max-wide:grid @max-wide:grid-cols-[2.25rem_3.5rem_4.25rem_minmax(0,1fr)]";
-const spent = (usd: number) => money(usd).replace(/^(\S+) (cents?)$/, "$1\u00a0$2");
+const spent = (m: RaceProgress["models"][number]) => spentWords({ spentUsd: m.spentUsd, models: [m] }).replace(/^(\S+) (cents?)\b/, "$1\u00a0$2");
 
 /** 2A: the race, from the lights to the finish. `progress` is null until the server has counted the first calls back. */
-export function RaceTrack({ progress, planned, lights, finished, stopped }: { progress: RaceProgress | null; planned: RaceProgress; lights: boolean; finished: boolean; stopped?: string | null }) {
+export function RaceTrack({ progress, planned, lights, finished, stopped, stay = false }: { /** What the race found is on this page alone, so nobody is told that they may leave it. */ stay?: boolean; progress: RaceProgress | null; planned: RaceProgress; lights: boolean; finished: boolean; stopped?: string | null }) {
   const [out, setOut] = useState(() => !lights || stillWanted());
   const [lit, setLit] = useState(0);
   // How many lights were drawn before they went out here, held, so a check waits on it, never on the lights' passing moments.
@@ -257,14 +257,14 @@ export function RaceTrack({ progress, planned, lights, finished, stopped }: { pr
               <td className="py-1 pr-2 text-right whitespace-nowrap @max-wide:col-span-2 @max-wide:pt-0 @max-wide:text-left">{`${countOf(seen(m))} of ${m.calls}`}</td>
               {/* Right waits for the count beside it: never a percent beside "0 of 75". */}
               <td className="py-1 pr-2 text-right whitespace-nowrap @max-wide:pt-0 @max-wide:text-left">{countOf(seen(m)) > 0 && m.back - m.failed > 0 ? `${right(m)}%` : "none yet"}</td>
-              <td className="py-1 text-right text-balance @max-wide:pt-0 @max-wide:text-left">{spent(m.spentUsd)}</td>
+              <td className="py-1 text-right text-balance @max-wide:pt-0 @max-wide:text-left">{spent(m)}</td>
             </tr>
           ))}
         </tbody>
       </table>
       <Left left={now.left} />
       <p role="status" data-race-status="" className="m-0 text-sm">
-        <Sentences words={over ? `Finished: ${now.back} of ${now.calls} calls came back.${stopped ? ` ${stopped}` : ""}` : `Racing: ${now.models.reduce((n, m) => n + countOf(seen(m)), 0)} of ${now.calls} calls back. You can leave this page; the race goes on.`} />
+        <Sentences words={over ? `Finished: ${now.back} of ${now.calls} calls came back.${stopped ? ` ${stopped}` : ""}` : `Racing: ${now.models.reduce((n, m) => n + countOf(seen(m)), 0)} of ${now.calls} calls back.${stay ? "" : " You can leave this page; the race goes on."}`} />
       </p>
     </div>
   );
@@ -291,9 +291,9 @@ export function Left({ left }: { left: readonly { id: string; why: string }[] | 
 export const gridOf = (plan: { calls: number; capUsd: number; models: readonly { id: string; calls: number }[] }): RaceProgress => ({ calls: plan.calls, back: 0, spentUsd: 0, capUsd: plan.capUsd, models: plan.models.map((m) => ({ id: m.id, calls: m.calls, back: 0, right: 0, failed: 0, spentUsd: 0, dropped: false })) });
 
 /** A finished race's track, from its own result, where its progress was not kept. */
-export const trackOf = (race: { run: { models: readonly { id: string; asked: number; failed: number; right: number; spentUsd: number }[]; spentUsd: number; capUsd: number } | null }): RaceProgress | null => {
+export const trackOf = (race: { run: { models: readonly { id: string; asked: number; failed: number; right: number; spentUsd: number; why?: string | null }[]; spentUsd: number; capUsd: number } | null }): RaceProgress | null => {
   if (!race.run) return null;
-  const models = race.run.models.map((m) => ({ id: m.id, calls: m.asked, back: m.asked, right: m.right, failed: m.failed, spentUsd: m.spentUsd, dropped: false }));
+  const models = race.run.models.map((m) => ({ id: m.id, calls: m.asked, back: m.asked, right: m.right, failed: m.failed, refused: refusedOf(m), spentUsd: m.spentUsd, dropped: false }));
   const back = models.reduce((n, m) => n + m.back, 0);
   return { calls: back, back, spentUsd: race.run.spentUsd, capUsd: race.run.capUsd, models };
 };

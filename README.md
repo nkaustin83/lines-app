@@ -210,7 +210,7 @@ Each says whether it is sure or likely, which model answered, and what the call 
 - **Who can connect one:** you, an admin, or a member. Never an account that waits.
 - **Every call spends your AI Gateway.** Lines puts no cap on it by day or by person, so put a budget on the Gateway.
 - **One key may ask 60 times a minute,** to stop a loop that runs away. It is not a spending limit.
-- **To stop one,** press **Disconnect** beside it. Its next ask is refused. If Codex then tells you to sign in, that is wrong for a key: make a new one.
+- **To stop one,** press **Disconnect** beside it. Its next ask is refused. If Codex then tells you to sign in, that is wrong for a key: make a new one. An answer of 503 is no refusal: Lines could not check who was asking, so keep the key, and ask again in a minute.
 - **What was tried:** live, with a real model, Claude Code with a key, once. On the built app, with a stand-in for the model, Claude Code and Codex 0.178.0-alpha.5, each both ways, and a script with a key. All of it on Windows. Anything else is under **Something else**, and may not work. Lines lets no application register itself, so one that signs in must do it with a client ID metadata document, as those two do.
 
 `pnpm lines help` lists every command. [`agents/brief/.env.example`](agents/brief/.env.example) names every variable. [`SECURITY.md`](SECURITY.md) says what Lines can and cannot reach.

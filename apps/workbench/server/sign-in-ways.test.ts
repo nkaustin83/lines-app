@@ -12,11 +12,13 @@ import { NAME_HAS_AT } from "./names.ts";
 import { LINES_ACCOUNT, linesSigner } from "@eve-lines/shapes";
 
 import { CLIENT_SECRET, madeUpAuth, madeUpGitHub, TOKEN } from "./made-up-auth.mjs";
+import { NO_ANSWER } from "./no-answer.ts";
 import { account, admin, type Admin, type Auth, callback, type CodePool, codeEmail, type Env, enterCode, member, type Outside, ROUTES, roleOf, sendCode, signerOf, signIn, signInOptions, TAKEN, waysOf, who } from "./sign-in.ts";
 import { commentRoutes, COMMENTS } from "./comments.ts";
 import { keyCaller } from "./agent-key.ts";
 import { PEOPLE, peopleRoutes } from "./people.ts";
 import { personFrom, personOf, type Row, type WayName } from "./person.ts";
+import { silentPool } from "../test/silent-pool.ts";
 import { WAY_WORDS, waysIn, WAYS, wayRoutes } from "./ways.ts";
 
 const ADDRESS = "https://lines.example";
@@ -81,6 +83,9 @@ const outsideOf = (env: Env = ENV, auth: () => Auth | null = () => made.auth as 
 
 /** A browser, with its own cookies, its own network, and this Lines' own page as where its presses come from. */
 let places = 0;
+/** The database of the ways in, silent at some questions, while one is set. */
+let silent: ReturnType<typeof silentPool> | null = null;
+const waysPool = () => (silent ?? made.pool) as never;
 const browser = (outside: Outside = outsideOf()) => {
   const jar = new Map<string, string>();
   const ip = `198.51.100.${++places % 250}`;
@@ -115,18 +120,22 @@ const browser = (outside: Outside = outsideOf()) => {
       const r = take(await enterCode(post(ROUTES.enter, { email, code, ...more }), outside));
       return { r, body: (await r.json()) as Record<string, unknown> };
     },
-    account: () => account(ask("/"), outside),
+    account: async () => {
+      const a = await account(ask("/"), outside);
+      assert.notEqual(a, NO_ANSWER, "the database answers here");
+      return a === NO_ANSWER ? null : a;
+    },
     who: async () => (await who(ask(ROUTES.who), outside)).json() as Promise<Record<string, unknown>>,
     /** A press on the ways in. */
     way: async (body: Record<string, unknown>, headers: Record<string, string> = {}, fromPage = true) => {
-      const handler = wayRoutes(() => made.pool as never, outside).find((x) => x.method === "POST")!.handler;
+      const handler = wayRoutes(waysPool, outside).find((x) => x.method === "POST")!.handler;
       const r = take(await handler(ask(WAYS, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json", ...headers } }, fromPage)));
       return { r, body: (await r.json()) as { to?: string; why?: string; spent?: boolean } };
     },
-    ways: async () => (await wayRoutes(() => made.pool as never, outside).find((x) => x.method === "GET")!.handler(ask(WAYS))).json() as Promise<{ ways: { way: string; as: string | null; came: boolean; also?: boolean; at: string }[]; on: unknown }>,
+    ways: async () => (await wayRoutes(waysPool, outside).find((x) => x.method === "GET")!.handler(ask(WAYS))).json() as Promise<{ ways: { way: string; as: string | null; came: boolean; also?: boolean; at: string }[]; on: unknown }>,
     /** Add GitHub, or Google, by the press, there, and back. */
     link: async (way: "github" | "google" = "github") => {
-      const r = take(await wayRoutes(() => made.pool as never, outside).find((x) => x.method === "POST")!.handler(post(WAYS, { do: "add", way })));
+      const r = take(await wayRoutes(waysPool, outside).find((x) => x.method === "POST")!.handler(post(WAYS, { do: "add", way })));
       const body = (await r.json()) as { to?: string; why?: string };
       if (!body.to) return { r, body, back: null };
       const to = new URL(body.to);
@@ -137,12 +146,14 @@ const browser = (outside: Outside = outsideOf()) => {
     /** A code for an address to add, and the code, if one was sent. */
     addCode: async (email: string) => {
       const before = sent.length;
-      const r = take(await wayRoutes(() => made.pool as never, outside).find((x) => x.method === "POST")!.handler(post(WAYS, { do: "code", email })));
+      const r = take(await wayRoutes(waysPool, outside).find((x) => x.method === "POST")!.handler(post(WAYS, { do: "code", email })));
       const mail = sent.length > before ? sent.at(-1) : undefined;
       return { r, body: (await r.json()) as { why?: string }, code: /\b(\d{6})\b/.exec(mail?.text ?? "")?.[1] ?? null, mail };
     },
+    /** The way back from a way's own page, as its address says. */
+    back: async (path: string) => take(await callback(ask(path, {}, false), outside)),
     unlink: async (way: WayName = "github") => {
-      const r = take(await wayRoutes(() => made.pool as never, outside).find((x) => x.method === "POST")!.handler(post(WAYS, { do: "remove", way })));
+      const r = take(await wayRoutes(waysPool, outside).find((x) => x.method === "POST")!.handler(post(WAYS, { do: "remove", way })));
       return { r, body: (await r.json()) as Record<string, unknown> };
     },
     /** GitHub, from the press to the way back. */
@@ -550,12 +561,14 @@ test("one with no GitHub writes by Lines' own App's token; one with GitHub, by t
   const app: Outside = { ...outsideOf(), appToken: async () => (asked++, "ghs_theAppsOwn") };
   const tokenOf = async (b: ReturnType<typeof browser>, o: Outside) => {
     let got: string | null | undefined;
-    const r = await admin(async (_r, a: Admin) => ((got = await a.token()), Response.json({})), o)(b.ask("/x"));
+    // A route may ask twice, and is given the same.
+    const r = await admin(async (_r, a: Admin) => ((got = await a.token()), assert.equal(await a.token(), got), Response.json({})), o)(b.ask("/x"));
     assert.equal(r.status, 200);
     return got;
   };
   const dana = await byCode();
   assert.equal(await tokenOf(dana, app), "ghs_theAppsOwn");
+  assert.equal(asked, 1, "one request asks once");
   // With none from the App, as when the owner set own tokens only: none at all.
   assert.equal(await tokenOf(dana, { ...app, appToken: async () => null }), null);
   assert.equal(await tokenOf(dana, outsideOf()), null);
@@ -925,6 +938,93 @@ test("f. one account that adds two addresses at the same moment, each with its o
   assert.equal((await rows("lines_account")).filter((x) => x["providerId"] === "email").length, 1);
   // The database itself holds it: a second row of this kind for the same account is refused, whatever the address.
   await assert.rejects(made.db.query(`insert into "lines_account" ("id", "accountId", "providerId", "userId", "updatedAt") values ('x', 'third@home.example', 'email', $1, now())`, [await idOf(b)]));
+});
+
+test("the answer is lost as an address is added, or before: the words say that it may be there, a second press adds nothing twice, and one whose code was used up is told to ask for a new one", async (t) => {
+  const said = t.mock.method(console, "error", () => {});
+  const added = async () => (await rows("lines_account")).filter((a) => a["providerId"] === "email").length;
+  for (const done of [true, false]) {
+    for (const table of TABLES) await made.db.query(`delete from "${table}"`);
+    const b = await comes("github");
+    const enter = (code: string | null) => b.way({ do: "enter", email: MINE, code });
+    const { code } = await b.addCode(MINE);
+    silent = silentPool(made.pool as never, { at: /^insert into "lines_account"/, done, times: 1 });
+    const lost = await enter(code);
+    assert.deepEqual([lost.r.status, lost.body.why, await added()], [503, "This Lines could not reach its database. Your address may be added. Look again. If it is not there, ask for a new code.", done ? 1 : 0]);
+    const again = await enter(code);
+    if (done) assert.deepEqual([again.r.status, again.body.why], [409, WAY_WORDS.hasAddress]);
+    else {
+      // A right code is used up whatever comes next, so the words are true: a new one adds it.
+      assert.equal(again.r.status, 400);
+      assert.equal((await enter((await b.addCode(MINE)).code)).r.status, 200);
+    }
+    assert.deepEqual([await added(), (await b.ways()).ways.filter((w) => w.way === "email").length], [1, 1]);
+    silent = null;
+  }
+  assert.deepEqual(said.mock.calls.map((c) => c.arguments), [1, 2].map(() => [`POST ${WAYS} failed at enter, asking the database: Error`]));
+});
+
+test("the answer is lost as Google is added, on the way back from it, or before: the page claims neither, the person is still signed in, and Ways in says which it is", async () => {
+  for (const done of [true, false]) {
+    for (const table of TABLES) await made.db.query(`delete from "${table}"`);
+    const b = await comes("github");
+    // Better Auth asks through a connection of the pool.
+    const pool = made.pool as unknown as { connect: () => Promise<{ query: unknown; release(): void }> };
+    const real = pool.connect;
+    const lost = silentPool(made.pool as never, { at: /^insert into "lines_account"/i, done, times: 1 });
+    pool.connect = async () => ({ query: lost.query, release() {} });
+    const { back } = await b.link("google").finally(() => (pool.connect = real));
+    const words = await back!.text();
+    assert.equal(lost.lost, 1);
+    assert.doesNotMatch(words, /nothing was added|not added/i);
+    assert.match(words, /That sign-in did not finish\. Go back to Lines/);
+    assert.notEqual(await b.account(), null);
+    assert.equal((await b.ways()).ways.some((w) => w.way === "google"), done);
+    if (!done) assert.equal((await b.link("google")).back?.status, 302);
+  }
+});
+
+test("an adding that ends any other way, as when the person says no at GitHub, says that it did not finish and where to look, and claims nothing of what was added", async () => {
+  const b = await comes("google");
+  const { body } = await b.way({ do: "add", way: "github" });
+  const state = new URL((body as { to?: string }).to!).searchParams.get("state");
+  const back = await b.back(`${ROUTES.back}?error=access_denied&state=${state}`);
+  const words = await back.text();
+  assert.equal(back.status, 409);
+  assert.match(words, /Not finished/);
+  assert.match(words, /That did not finish\. Go back to Lines and look at your Ways in before you try again\./);
+  assert.notEqual(await b.account(), null);
+});
+
+test("the answer is lost as a way is taken off, or before: it says that it may still be there, and a second press takes off no other", async (t) => {
+  const said = t.mock.method(console, "error", () => {});
+  for (const done of [true, false]) {
+    for (const table of TABLES) await made.db.query(`delete from "${table}"`);
+    const b = await comes("email");
+    assert.equal(await adds(b, "github"), 302);
+    silent = silentPool(made.pool as never, { at: /^with gone as/, done, times: 1 });
+    const lost = await b.unlink("github");
+    assert.deepEqual([lost.r.status, lost.body["why"]], [503, "This Lines could not reach its database. GitHub may still be added. Look again before you press again."]);
+    const again = await b.unlink("github");
+    assert.deepEqual([again.r.status, again.body["why"]], done ? [409, WAY_WORDS.none("github")] : [200, undefined]);
+    assert.deepEqual((await b.ways()).ways.map((w) => w.way), ["email"]);
+    silent = null;
+  }
+  assert.deepEqual(said.mock.calls.map((c) => c.arguments), [1, 2].map(() => [`POST ${WAYS} failed at remove, asking the database: Error`]));
+});
+
+test("the database is silent as a code to add an address is asked for: no code goes, and the words claim nothing of an address", async (t) => {
+  const said = t.mock.method(console, "error", () => {});
+  const b = await comes("github");
+  silent = silentPool(made.pool as never, { at: /^insert into "lines_codes"/, done: true, times: 1 });
+  const lost = await b.addCode(MINE);
+  assert.deepEqual([lost.r.status, lost.body.why, lost.mail], [503, "This Lines could not reach its database. Ask for a code again in a minute.", undefined]);
+  assert.ok((await b.addCode(MINE)).code);
+  silent = silentPool(made.pool as never, { at: /./, done: false });
+  const { r, body } = await b.link("google");
+  assert.deepEqual([r.status, body.why], [503, "This Lines could not reach its database. Try again in a minute."]);
+  silent = null;
+  assert.deepEqual(said.mock.calls.map((c) => c.arguments), [[`POST ${WAYS} failed at code, asking the database: Error`], [`POST ${WAYS} failed at start, asking the database: Error`]]);
 });
 
 test("what adding an address stands on in Better Auth: it checks the code before it looks for an account, so only a right code is ever USER_NOT_FOUND", async () => {

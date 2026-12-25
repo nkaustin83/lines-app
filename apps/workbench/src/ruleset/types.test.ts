@@ -150,24 +150,24 @@ test("how another rule's answers were read is said in one sentence, and not at a
 });
 
 test("a Flag's lines in words, each side by itself: a sure no adds nothing", () => {
-  assert.equal(lineInWords({ answer: "yes", call: 0.7, file: 0.9 }), "On yes: below 0.7, it asks you. From 0.7 up, it suggests yes. From 0.9 up, it files the yes by itself, and you can undo it.");
-  assert.equal(lineInWords({ answer: "no", call: 0.8, file: 0.95 }), "On no: below 0.8, it asks you. From 0.8 up, it suggests no. From 0.95 up, it takes the no by itself: nothing is added, and no card opens.");
-  assert.match(lineInWords({ answer: "no", call: 0.8, file: null }), /It always asks you about a no\.$/);
-  assert.equal(oneSided([{ answer: "yes", call: 0.7, file: 0.9 }]), "Only its yes side is signed, so it asks you about every no.");
+  assert.equal(lineInWords({ answer: "yes", call: 0.7, file: 0.9 }, { mine: true }), "On yes: below 0.7, it asks you. From 0.7 up, it suggests yes. From 0.9 up, it files the yes by itself, and you can undo it.");
+  assert.equal(lineInWords({ answer: "no", call: 0.8, file: 0.95 }, { mine: true }), "On no: below 0.8, it asks you. From 0.8 up, it suggests no. From 0.95 up, it takes the no by itself: nothing is added, and no card opens.");
+  assert.match(lineInWords({ answer: "no", call: 0.8, file: null }, { mine: true }), /It always asks you about a no\.$/);
+  assert.equal(oneSided([{ answer: "yes", call: 0.7, file: 0.9 }], { mine: true }), "Only its yes side is signed, so it asks you about every no.");
   // Two lines at one score leave no likely between them, so nothing is said twice.
-  assert.equal(lineInWords({ answer: "yes", call: 0.5, file: 0.5 }, true), "On yes: from 0.5 up, it answers yes, as sure.");
-  assert.equal(lineInWords({ call: 0.5, file: 0.5 }), "Below 0.5, it asks you. From 0.5 up, it files by itself, and you can undo it.");
-  assert.equal(lineInWords({ answer: "no", call: 0.5, file: 0.5 }), "On no: from 0.5 up, it takes the no by itself: nothing is added, and no card opens.");
+  assert.equal(lineInWords({ answer: "yes", call: 0.5, file: 0.5 }, { mine: true, asked: true }), "On yes: from 0.5 up, it answers yes, as sure.");
+  assert.equal(lineInWords({ call: 0.5, file: 0.5 }, { mine: true }), "Below 0.5, it asks you. From 0.5 up, it files by itself, and you can undo it.");
+  assert.equal(lineInWords({ answer: "no", call: 0.5, file: 0.5 }, { mine: true }), "On no: from 0.5 up, it takes the no by itself: nothing is added, and no card opens.");
   // Under one half the other side answered, so a side whose line is there has no below to say. A Sort's and a Rate's do.
-  assert.equal(lineInWords({ answer: "no", call: 0.5, file: 0.6 }, true), "On no: from 0.5 up, it answers no, as likely. From 0.6 up, it answers no, as sure.");
-  assert.equal(lineInWords({ answer: "yes", call: 0.51, file: null }), "On yes: below 0.51, it asks you. From 0.51 up, it suggests yes. It never files a yes by itself.");
-  assert.match(lineInWords({ call: 0.5, file: null }), /^Below 0\.5, it asks you\. From 0\.5 up/);
+  assert.equal(lineInWords({ answer: "no", call: 0.5, file: 0.6 }, { mine: true, asked: true }), "On no: from 0.5 up, it answers no, as likely. From 0.6 up, it answers no, as sure.");
+  assert.equal(lineInWords({ answer: "yes", call: 0.51, file: null }, { mine: true }), "On yes: below 0.51, it asks you. From 0.51 up, it suggests yes. It never files a yes by itself.");
+  assert.match(lineInWords({ call: 0.5, file: null }, { mine: true }), /^Below 0\.5, it asks you\. From 0\.5 up/);
   // Asked by an agent, it files nothing, suggests nothing, and asks no one: it answers, or says a person decides.
   for (const answer of [undefined, "yes", "no"] as const) {
-    for (const file of [0.9, null]) assert.doesNotMatch(lineInWords({ answer, call: 0.7, file }, true), /files|suggests|asks you|undo|card/);
+    for (const file of [0.9, null]) assert.doesNotMatch(lineInWords({ answer, call: 0.7, file }, { mine: true, asked: true }), /files|suggests|asks you|undo|card/);
   }
-  assert.equal(lineInWords({ answer: "no", call: 0.8, file: 0.95 }, true), "On no: below 0.8, it says a person decides. From 0.8 up, it answers no, as likely. From 0.95 up, it answers no, as sure.");
-  assert.equal(lineInWords({ call: 0.8, file: null }, true), "Below 0.8, it says a person decides. From 0.8 up, it answers, as likely. It is never sure.");
-  assert.equal(oneSided([{ answer: "yes", call: 0.7, file: 0.9 }], true), "Only its yes side is signed, so when it would say no, it says a person decides.");
-  assert.deepEqual([oneSided([{ call: 0.7, file: 0.9 }]), oneSided(undefined), oneSided([{ answer: "yes", call: 0.7, file: 0.9 }, { answer: "no", call: 0.7, file: 0.9 }])], [null, null, null]);
+  assert.equal(lineInWords({ answer: "no", call: 0.8, file: 0.95 }, { mine: true, asked: true }), "On no: below 0.8, it says a person decides. From 0.8 up, it answers no, as likely. From 0.95 up, it answers no, as sure.");
+  assert.equal(lineInWords({ call: 0.8, file: null }, { mine: true, asked: true }), "Below 0.8, it says a person decides. From 0.8 up, it answers, as likely. It is never sure.");
+  assert.equal(oneSided([{ answer: "yes", call: 0.7, file: 0.9 }], { mine: true, asked: true }), "Only its yes side is signed, so when it would say no, it says a person decides.");
+  assert.deepEqual([oneSided([{ call: 0.7, file: 0.9 }], { mine: true }), oneSided(undefined, { mine: true }), oneSided([{ answer: "yes", call: 0.7, file: 0.9 }, { answer: "no", call: 0.7, file: 0.9 }], { mine: true })], [null, null, null]);
 });

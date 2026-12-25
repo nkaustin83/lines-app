@@ -5,7 +5,9 @@
 import { Button, Notice } from "@wxbase/ui";
 import { useEffect, useState } from "react";
 
+import { Does } from "./does.tsx";
 import { IssueView } from "./issue-view.tsx";
+import type { May } from "./may.ts";
 import type { LabelDoor, LabelLook } from "./race.ts";
 import { reveal } from "./reveal.ts";
 import { Sentences } from "./sentences.tsx";
@@ -13,7 +15,7 @@ import { Sentences } from "./sentences.tsx";
 /** A line needs about this many cases above it, as a race finds one. */
 const ENOUGH = 35;
 
-export function LabelPanel({ rule, door, onDone }: { rule: string; door: LabelDoor; onDone: () => void }) {
+export function LabelPanel({ rule, door, may, onDone }: { rule: string; door: LabelDoor; may: May; onDone: () => void }) {
   const [look, setLook] = useState<LabelLook | null>(null);
   const [told, setTold] = useState<string | null>(null);
   const [at, setAt] = useState(0);
@@ -67,9 +69,9 @@ export function LabelPanel({ rule, door, onDone }: { rule: string; door: LabelDo
           <div data-label-answers="" className="flex flex-wrap gap-2">
             {issue
               ? look.options.map((o) => (
-                  <Button key={o.id} disabled={busy} title={o.sentence} onClick={() => void give(issue.id, o.id)}>
+                  <Does key={o.id} may={may} press="label" disabled={busy} title={o.sentence} onClick={() => void give(issue.id, o.id)}>
                     {look.form === "flag" ? o.id.replace(/^./, (c) => c.toUpperCase()) : o.id}
-                  </Button>
+                  </Does>
                 ))
               : null}
             {issue ? (
@@ -82,9 +84,9 @@ export function LabelPanel({ rule, door, onDone }: { rule: string; door: LabelDo
               </Button>
             )}
             {last ? (
-              <Button tone="quiet" disabled={busy} onClick={() => void give(last, null)}>
+              <Does may={may} press="label" tone="quiet" disabled={busy} onClick={() => void give(last, null)}>
                 Undo the last
-              </Button>
+              </Does>
             ) : null}
             <Button tone="quiet" onClick={onDone}>
               Close

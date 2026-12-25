@@ -4,6 +4,8 @@
 // a line no yes of the owner's on record signs, which packages/rules leaves out of the build.
 import { formOf, MIN_CASES, parseLines, type Rule, type SignedLine as LineInFile, WAYS } from "@eve-lines/shapes";
 
+import type { May } from "./may.ts";
+
 export type ClosedWhy =
   | "schema"
   | "made-up"
@@ -99,10 +101,12 @@ const BECAUSE: Record<Exclude<ClosedWhy, "wrong-side" | "too-few-cases-for-file-
  */
 const THEIRS: readonly ClosedWhy[] = ["evidence-model-mismatch", "question-changed", "asked-differently", "wrong-side", "sides-differ", "too-few-cases"];
 export const saysHow = (closed: readonly ClosedLine[]): boolean => closed.some((c) => THEIRS.includes(c.why));
-const KEPT = " The signature is kept on record. To put a line to work again, race the rule and sign the lines the race finds.";
+/** Who does what opens a line: the owner does both, an admin may race and not sign, and anyone else may do neither. */
+const raceAndSign = (it: string, may: May): string => (may("sign") ? `race ${it} and sign` : may("run") ? `race ${it}, and the owner signs` : `the owner races ${it} and signs`);
+const kept = (may: May): string => ` The signature is kept on record. To put a line to work again, ${raceAndSign("the rule", may)} the lines the race finds.`;
 
-/** Each line that is not in use, and why, in a sentence or two. Said once where a Flag's two sides have one reason. */
-export function closedWords(closed: readonly ClosedLine[]): string[] {
+/** Each line that is not in use, and why, in a sentence or two, to whoever `may` is asked of. Said once where a Flag's two sides have one reason. */
+export function closedWords(closed: readonly ClosedLine[], may: May): string[] {
   const reasons = [...new Set(closed.map((c) => c.why))];
   return reasons.map((why) => {
     const sides = [...new Set(closed.filter((c) => c.why === why).flatMap((c) => (c.answer ? [c.answer] : [])))];
@@ -112,10 +116,10 @@ export function closedWords(closed: readonly ClosedLine[]): string[] {
       return `${its} is not in use: fewer than ${MIN_CASES.file} cases stand above it. Its call line is.`;
     }
     const because = why === "wrong-side" ? (sides.length ? "it is for one side, and only a Flag has sides" : "it does not say which side of the Flag it is for") : BECAUSE[why];
-    return `${which} is not in use: ${because}.${THEIRS.includes(why) ? KEPT : ""}`;
+    return `${which} is not in use: ${because}.${THEIRS.includes(why) ? kept(may) : ""}`;
   });
 }
 
 /** What a rule that is on does while no signed line is open, and what opens one, unless that is said already. */
-export const noOpenLine = ({ id, asked, floor, closed }: { id: string; /** It runs only when asked. */ asked: boolean; floor: Rule["floor"]; /** Its lines that are not in use. */ closed: readonly ClosedLine[] }): string =>
-  `${id} has no signed line${closed.length ? " in use" : ""}, so ${asked ? "" : floor === "ask" ? "the Brief asks about every case, and " : "the Brief adds nothing to an issue, and "}an application cannot ask it.${saysHow(closed) ? "" : " To give it one, race it and sign the lines the race finds."}`;
+export const noOpenLine = ({ id, asked, floor, closed, may }: { id: string; /** It runs only when asked. */ asked: boolean; floor: Rule["floor"]; /** Its lines that are not in use. */ closed: readonly ClosedLine[]; /** Who it is said to. */ may: May }): string =>
+  `${id} has no signed line${closed.length ? " in use" : ""}, so ${asked ? "" : floor === "ask" ? "the Brief asks about every case, and " : "the Brief adds nothing to an issue, and "}an application cannot ask it.${saysHow(closed) ? "" : ` To give it one, ${raceAndSign("it", may)} the lines the race finds.`}`;

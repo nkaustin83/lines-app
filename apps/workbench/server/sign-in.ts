@@ -20,11 +20,14 @@ import config from "../../../config/owner.json" with { type: "json" };
 
 import { addressOf } from "./agent-access.ts";
 import { type AgentKit, agentPlugins, KEY_ROUTES_OFF, keyPlugins } from "./agent-plugins.ts";
+import { answered, hearing, hears, noted, notedPool, silentIn } from "./heard.ts";
 import { hasAt, NAME_HAS_AT, NO_NAME, plainName } from "./names.ts";
+import { gaveNoAnswer, inItsTime, late, LEAST_MS, NO_ANSWER, PRESS_MS, settingsUnread, TOKEN_LEAST_MS } from "./no-answer.ts";
 import { ownerGitHub } from "./owner-file.ts";
 import type { PeoplePool } from "./people.ts";
 import { addedTo, keptBy, type Person, personFrom, type Row } from "./person.ts";
 import { NUMBERS } from "./setting-of.ts";
+import { asking } from "./trouble.ts";
 
 export type Env = Readonly<Record<string, string | undefined>>;
 
@@ -312,7 +315,8 @@ export function signInOptions<D, P = never>(env: Env, database: D, kit: SignInKi
     baseURL: address,
     basePath: BETTER_AUTH,
     secret,
-    database,
+    // What goes wrong at a question of the library's is noted, since it does not always say: server/heard.ts.
+    database: notedPool(database),
     // The login, and the address, are how an admin is known, so there is no way for one to change their own. Nor is there any
     // use here for the email code plugin's other routes: a code signs a person in, and does nothing else.
     // And the jwt plugin's own /token: an agent's token comes from the sign-in flow alone, G2 redone.
@@ -334,6 +338,7 @@ export function signInOptions<D, P = never>(env: Env, database: D, kit: SignInKi
       ...(ways.github ? { github: {
         clientId: env["LINES_GITHUB_CLIENT_ID"] ?? "",
         clientSecret: env["LINES_GITHUB_CLIENT_SECRET"] ?? "",
+        refreshAccessToken: (refreshToken: string) => renewed(env, refreshToken),
         // A login given up or changed is read afresh each time.
         overrideUserInfoOnSignIn: true,
         // Better Auth wants an email address of everyone, and Lines has no use for one. So it is given GitHub's own address for
@@ -556,8 +561,11 @@ export function cameBy(p: Person): { way: "github" | "google" | "email"; as: str
   return { way: google && google.address === null ? "google" : "email", as: typeof p["email"] === "string" ? p["email"] : null };
 }
 
-/** The person behind a request, as the one reader makes them, or null. */
-async function personHere(request: Request, outside: Outside): Promise<Person | null> {
+type NoAnswer = typeof NO_ANSWER;
+/** The person behind a request, as the one reader makes them, or null for no one, or NO_ANSWER where the database did not say, or not in time. */
+const personHere = (request: Request, outside: Outside): Promise<Person | NoAnswer | null> => inItsTime(request, () => personAsked(request, outside));
+async function personAsked(request: Request, outside: Outside): Promise<Person | NoAnswer | null> {
+  if (settingsUnread()) return NO_ANSWER;
   const address = addressOf(outside.env);
   const auth = authOf(outside);
   if (!auth || !address || !atHome(request, address)) return null;
@@ -566,9 +574,10 @@ async function personHere(request: Request, outside: Outside): Promise<Person | 
     if (!got) return null;
     // Each way in comes from Better Auth's own store, since not every route that asks who is here is handed the database.
     return personFrom(got.user, (await (await auth.$context)?.internalAdapter?.findAccounts?.(String(got.user["id"]))) ?? []);
-  } catch {
-    // No answer from the database is no one signed in.
-    return null;
+  } catch (e) {
+    // A database that gives no answer has not said who this is. Anything else that goes wrong is no one signed in, so a person whose cookie
+    // is damaged may sign in again.
+    return gaveNoAnswer(e) ? NO_ANSWER : null;
   }
 }
 /** GitHub's number for one who came by GitHub, or, with no GitHub, their Lines account's id: what an account is told apart by. */
@@ -586,29 +595,63 @@ function accountOf(user: Person | null, outside: Outside): Account | null {
   const github = isAccount(login, githubId) ? login : null;
   return { handle, id: idOf(user), name: typeof name === "string" && name ? name : (github ?? "Lines account"), github, role: roleOf(outside, user), proved: isProved(outside, user, handle) };
 }
-/** Who is signed in, let in or still waiting, or null. Read each time, so a person taken off is out at once. */
-export const account = async (request: Request, outside: Outside): Promise<Account | null> => accountOf(await personHere(request, outside), outside);
-/** Who is signed in and let in, or null. */
-export async function session(request: Request, outside: Outside): Promise<Session | null> {
+/** Who is signed in, let in or still waiting, or null, or NO_ANSWER. Read each time, so a person taken off is out at once. */
+export const account = async (request: Request, outside: Outside): Promise<Account | NoAnswer | null> => {
+  const person = await personHere(request, outside);
+  return person === NO_ANSWER ? NO_ANSWER : accountOf(person, outside);
+};
+/** Who is signed in and let in, or null, or NO_ANSWER. */
+export async function session(request: Request, outside: Outside): Promise<Session | NoAnswer | null> {
   const a = await account(request, outside);
+  if (a === NO_ANSWER) return NO_ANSWER;
   return a && a.role !== "waiting" ? { ...a, role: a.role } : null;
 }
 
-/** The signed-in person's own GitHub token, or null when it has ended and cannot be had again. Only the server ever holds it. */
+/**
+ * A new token for the one whose 8 hours are up, from GitHub, or it throws. The library does this itself, but gives one error alike for a GitHub
+ * that refused and one that was not reached, so Lines asks, and notes which it was. GitHub takes a refresh token once, and its pages name no
+ * code for one that it refuses. So any error of its own is taken for that, but for the one that is about this Lines' keys and not the person.
+ */
+async function renewed(env: Env, refreshToken: string) {
+  type Said = { access_token?: unknown; refresh_token?: string; token_type?: string; expires_in?: number; refresh_token_expires_in?: number; error?: unknown };
+  const said = await noted("GitHub", async () => {
+    const body = new URLSearchParams({ client_id: env["LINES_GITHUB_CLIENT_ID"] ?? "", client_secret: env["LINES_GITHUB_CLIENT_SECRET"] ?? "", grant_type: "refresh_token", refresh_token: refreshToken });
+    const got = await fetch("https://github.com/login/oauth/access_token", { method: "POST", headers: { accept: "application/json" }, body, redirect: "error" });
+    const b = (await got.json()) as Said | null;
+    if (b && ((typeof b.access_token === "string" && b.access_token) || (typeof b.error === "string" && b.error !== "incorrect_client_credentials"))) return b;
+    throw new Error("GitHub gave no token, and did not refuse one.");
+  });
+  if (typeof said.access_token !== "string" || !said.access_token) throw new Error("GitHub refused to renew a token.");
+  const until = (seconds?: number) => (seconds ? new Date(Date.now() + seconds * 1000) : undefined);
+  return { accessToken: said.access_token, refreshToken: said.refresh_token, tokenType: said.token_type, accessTokenExpiresAt: until(said.expires_in), refreshTokenExpiresAt: until(said.refresh_token_expires_in) };
+}
+
+/**
+ * The signed-in person's own GitHub token, or null when Lines looked and it has ended. Only the server ever holds it. It throws where anything
+ * else went wrong, marked by who was asked: that says nothing of the token, and no one is sent to sign in again for it.
+ */
 async function tokenOf(request: Request, auth: Auth): Promise<string | null> {
   const { headers } = request;
-  // Better Auth asks GitHub for a new one when the old one's 8 hours are up. Two requests at once ask twice, and GitHub takes
-  // only the first, so the second looks again for what the first was given.
-  for (let tries = 0; tries < 2; tries++) {
-    try {
-      const account = (await auth.api.listUserAccounts({ headers })).find((a) => a.providerId === "github");
-      const token = account ? (await auth.api.getAccessToken({ headers, body: { accountId: account.id } })).accessToken : null;
-      if (token || !account) return token ?? null;
-    } catch {
-      // Once more, and then there is none.
+  const heard = hears();
+  const look = async () => {
+    // Better Auth asks GitHub for a new one when the old one's 8 hours are up. Two requests at once ask twice, and GitHub takes
+    // only the first, so the second looks again for what the first was given. After a fault there is no second look. The library says no by
+    // an error of one name, and anything else it throws is a fault of Lines' own, which says nothing of their sign-in.
+    for (let tries = 0; tries < 2 && heard.was === null; tries++) {
+      try {
+        const account = (await auth.api.listUserAccounts({ headers })).find((a) => a.providerId === "github");
+        const token = account ? (await auth.api.getAccessToken({ headers, body: { accountId: account.id } })).accessToken : null;
+        if (token || !account) return token ?? null;
+      } catch (e) {
+        if (heard.was === null && (e as { name?: unknown } | null)?.name !== "APIError") throw e;
+      }
     }
-  }
-  return null;
+    return null;
+  };
+  const got = await inItsTime(request, () => hearing(heard, look), { most: PRESS_MS, least: TOKEN_LEAST_MS });
+  if (got === NO_ANSWER) return asking(heard.of, () => Promise.reject<never>(late()));
+  if (got === null && heard.was !== null) throw heard.was;
+  return got;
 }
 
 /** A browser says when another site's page is asking. One that says nothing is not held to it: an old one, or no browser. */
@@ -627,7 +670,8 @@ const READS = ["GET", "HEAD"];
 export type Admin = Session & {
   /**
    * With GitHub linked, their own GitHub token, or null when it has ended: then the route says to sign in again. With none, Lines'
-   * own GitHub App's token for the rules repo, or null when the owner set "own tokens only" or kept no key. Never another person's.
+   * own GitHub App's token for the rules repo, or null when the owner set "own tokens only" or kept no key. Never another person's. It throws
+   * where the database gave no answer. One request asks once: whoever asks again in it is told the same, that it failed too.
    */
   token(): Promise<string | null>;
 };
@@ -642,11 +686,13 @@ const guard = (may: readonly Role[], why: string): Guarded => (route, outside) =
     if (fromAnother(request) || (!READS.includes(request.method) && !fromHere(request, outside.env))) return say(403, { why: "That did not come from this page." });
     const auth = authOf(outside);
     const s = await account(request, outside);
+    if (s === NO_ANSWER) return say(503, { why: CODE_WORDS.noDatabase });
     if (!s || !auth) return say(401, { why: "Sign in first." });
     const { role } = s;
     if (role === "waiting") return say(403, { why: "Your account waits for the owner's yes." });
     if (!may.includes(role)) return say(403, { why });
-    const token = () => (s.github ? tokenOf(request, auth) : (outside.appToken?.() ?? Promise.resolve(null)));
+    let asked: Promise<string | null> | undefined;
+    const token = () => (asked ??= s.github ? tokenOf(request, auth) : (outside.appToken?.() ?? Promise.resolve(null)));
     const got = await route(request, { ...s, role, token });
     const headers = new Headers(got.headers);
     for (const [k, v] of Object.entries(NO_STORE)) headers.set(k, v);
@@ -659,15 +705,17 @@ export const admin = guard(["owner", "admin"], "Only this Lines' admins can do t
 /** For the owner alone. */
 export const owner = guard(["owner"], "Only this Lines' owner can do that.");
 
-const escaped = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-/** A plain page that runs nothing and loads nothing. */
-export function page(status: number, title: string, words: string): Response {
+export const escaped = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+/** A plain page that runs nothing and loads nothing. `body` is HTML, so whoever hands it over escapes what is not Lines' own. */
+export function plainPage(status: number, title: string, body: string): Response {
   const headers = new Headers({ ...NO_STORE, "content-type": "text/html; charset=utf-8", "x-frame-options": "DENY", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" });
   return new Response(
-    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escaped(title)}</title><body style="font:16px/1.5 system-ui,sans-serif;max-width:36rem;margin:15vh auto;padding:0 1rem;color-scheme:light dark"><h1 style="font-size:1.25rem">${escaped(title)}</h1><p>${escaped(words)}</p><p><a href="/">Back to Lines</a></p></body></html>`,
+    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escaped(title)}</title><body style="font:16px/1.5 system-ui,sans-serif;max-width:36rem;margin:15vh auto;padding:0 1rem;color-scheme:light dark"><h1 style="font-size:1.25rem">${escaped(title)}</h1>${body}</body></html>`,
     { status, headers },
   );
 }
+/** The same, with these words, and the way back to Lines. */
+export const page = (status: number, title: string, words: string): Response => plainPage(status, title, `<p>${escaped(words)}</p><p><a href="/">Back to Lines</a></p>`);
 const go = (to: string): Response => new Response(null, { status: 302, headers: { ...NO_STORE, location: to } });
 
 const NOT_SET_UP = "Sign-in is not set up for this Lines yet. Its owner sets it up from their own machine, with lines setup.";
@@ -683,13 +731,16 @@ export const TAKEN = {
   email: "That address already has its own Lines account here.",
 } as const;
 const UNPROVED = "Google has not checked that account's email address, so it was not added. Nothing changed.";
-const NOT_ADDED = "That did not finish, so nothing was added. Go back to Lines, and try again.";
+// It may have been added, where the database went silent as it was, so this claims neither.
+const NOT_ADDED = "That did not finish. Go back to Lines and look at your Ways in before you try again.";
 const ALREADY = "That address already has a Lines account, made another way. Go back, and sign in with a code sent to it. Once in, you may add this way from your own page.";
 const AGAIN = "That sign-in did not finish. Go back to Lines and sign in again.";
 const TOO_MANY = "That is too many tries. Wait a minute, and sign in again.";
 const SKEWED = "Sign-in is off while Vercel's Skew Protection is on for this project, since an old deployment could let back in someone taken off the list. Its owner turns that off in the project's settings, and deploys again.";
 const notSetUp = (env: Env) => (skewed(env) ? page(404, "Sign-in is off", SKEWED) : page(404, "Not set up yet", NOT_SET_UP));
 const again = () => page(502, "Sign in again", AGAIN);
+/** For a sign-in address on a copy that has never read its settings: whether sign-in is set up here, and how, is not known. */
+const notKnown = () => page(503, "No answer yet", CODE_WORDS.noDatabase);
 
 /** A request to Better Auth, at its own address, with what the browser sent that it needs. */
 export function toBetterAuth(request: Request, address: string, path: string, body?: unknown): Request {
@@ -723,6 +774,7 @@ export function waysOn(outside: Outside): { github: boolean; google: boolean; em
 export async function signIn(request: Request, outside: Outside): Promise<Response> {
   const address = addressOf(outside.env);
   const auth = authOf(outside);
+  if (settingsUnread()) return notKnown();
   if (!auth || !address) return notSetUp(outside.env);
   const provider = new URL(request.url).searchParams.get("with") === "google" ? "google" : "github";
   if (!waysOn(outside)[provider]) return page(404, "Not on here", WAY_OFF);
@@ -753,6 +805,7 @@ export async function signIn(request: Request, outside: Outside): Promise<Respon
 export async function callback(request: Request, outside: Outside): Promise<Response> {
   const address = addressOf(outside.env);
   const auth = authOf(outside);
+  if (settingsUnread()) return notKnown();
   if (!auth || !address) return notSetUp(outside.env);
   if (!atHome(request, address)) return go(address + ROUTES.in);
   const asked = new URL(request.url);
@@ -765,10 +818,14 @@ export async function callback(request: Request, outside: Outside): Promise<Resp
     if (got.status !== 302 || to.origin !== address) return withCookies(again(), got);
     const why = to.searchParams.get("error") ?? "";
     if (to.pathname !== HOME && to.pathname !== SETUP_HOME && why === NOT_LINKED) return withCookies(page(409, "Sign in another way", ALREADY), got);
-    if (to.pathname !== HOME && to.pathname !== SETUP_HOME && why === "account_already_linked_to_different_user") return withCookies(page(409, "Not added", TAKEN.said(TAKEN[back === ROUTES.backGoogle ? "google" : "github"], (await account(request, outside))?.role === "owner")), got);
+    if (to.pathname !== HOME && to.pathname !== SETUP_HOME && why === "account_already_linked_to_different_user") {
+      // One the database could not name is told as anyone but the owner is.
+      const a = await account(request, outside);
+      return withCookies(page(409, "Not added", TAKEN.said(TAKEN[back === ROUTES.backGoogle ? "google" : "github"], a !== NO_ANSWER && a?.role === "owner")), got);
+    }
     if (to.pathname !== HOME && why === NOT_PROVED) return withCookies(page(409, "Not added", UNPROVED), got);
     // Any other end of an adding: they are signed in as they were, so they are sent to no sign-in.
-    if (to.pathname === ROUTES.refused && to.searchParams.has("added")) return withCookies(page(409, "Not added", NOT_ADDED), got);
+    if (to.pathname === ROUTES.refused && to.searchParams.has("added")) return withCookies(page(409, "Not finished", NOT_ADDED), got);
     if (to.pathname !== HOME && to.pathname !== SETUP_HOME && why === NO_ACCOUNT) {
       const as = to.searchParams.get("error_description");
       const turned = go(TURNED_AWAY);
@@ -846,6 +903,7 @@ export async function sendCode(request: Request, outside: Outside): Promise<Resp
   const address = addressOf(outside.env);
   const auth = authOf(outside);
   if (fromAnother(request) || !fromHere(request, outside.env)) return say(403, { why: "That did not come from this page." });
+  if (settingsUnread()) return say(503, { why: CODE_WORDS.noDatabase });
   if (!auth || !address || !atHome(request, address)) return say(404, { why: NOT_SET_UP });
   if (!waysOn(outside).email) return say(404, { why: WAY_OFF });
   const b = await bodyGiven(request);
@@ -854,7 +912,8 @@ export async function sendCode(request: Request, outside: Outside): Promise<Resp
   if (!outside.pool) return say(503, { why: CODE_WORDS.noDatabase });
   try {
     if (!(await codeCounted(outside.pool, outside.env["BETTER_AUTH_SECRET"] ?? "", email))) return say(429, { why: CODE_WORDS.addressFull });
-    const got = await auth.handler(toBetterAuth(request, address, `${BETTER_AUTH}/email-otp/send-verification-otp`, { email: (await keptBy(outside.pool(), email)) ?? email, type: "sign-in" }));
+    const asked = toBetterAuth(request, address, `${BETTER_AUTH}/email-otp/send-verification-otp`, { email: (await keptBy(outside.pool(), email)) ?? email, type: "sign-in" });
+    const got = await answered(() => auth.handler(asked));
     if (got.status === 429) return say(429, { why: CODE_WORDS.networkFull });
     if (!got.ok) return say(502, { why: CODE_WORDS.notSent });
     const sent = withCookies(say(200, { sent: true }), got);
@@ -870,6 +929,7 @@ export async function enterCode(request: Request, outside: Outside): Promise<Res
   const address = addressOf(outside.env);
   const auth = authOf(outside);
   if (fromAnother(request) || !fromHere(request, outside.env)) return say(403, { why: "That did not come from this page." });
+  if (settingsUnread()) return say(503, { why: CODE_WORDS.noDatabase });
   if (!auth || !address || !atHome(request, address)) return say(404, { why: NOT_SET_UP });
   if (!waysOn(outside).email) return say(404, { why: WAY_OFF });
   const b = await bodyGiven(request);
@@ -903,14 +963,22 @@ export async function enterCode(request: Request, outside: Outside): Promise<Res
 /** The page for a sign-in that did not finish. */
 export const refused = (): Response => page(400, "Sign in again", AGAIN);
 
-/** Signs out this browser, and ends its session in the database. Only from this page, so no other site can sign a person out. */
+/**
+ * Signs out this browser, and ends its session in the database. Only from this page, so no other site can sign a person out. Its
+ * questions go one after another, and a person waits no longer for them than for any press: what is said then is so whether or not they are done.
+ */
 export async function signOut(request: Request, outside: Outside): Promise<Response> {
   const address = addressOf(outside.env);
   const auth = authOf(outside);
   if (!address || !fromHere(request, outside.env)) return say(403, { why: "That did not come from this page." });
+  // Nothing was asked to end the session, so this browser may still be signed in once the database is back.
+  if (settingsUnread()) return say(503, { why: "You may still be signed in. Try again." });
   if (!auth) return new Response(null, { status: 204, headers: NO_STORE });
   try {
-    const got = await auth.handler(toBetterAuth(request, address, `${BETTER_AUTH}/sign-out`, {}));
+    const heard = hears();
+    const got = await inItsTime(request, () => hearing(heard, () => auth.handler(toBetterAuth(request, address, `${BETTER_AUTH}/sign-out`, {}))), { most: PRESS_MS, least: LEAST_MS });
+    // The library says that it is done though the database never ended the session. Then the browser keeps it, so a second press ends it.
+    if (got === NO_ANSWER || silentIn(heard)) return say(503, { why: "You may still be signed in. Try again." });
     if (!got.ok) return say(502, { why: "You may still be signed in. Try again." });
     return withCookies(new Response(null, { status: 204, headers: NO_STORE }), got);
   } catch {
@@ -921,6 +989,7 @@ export async function signOut(request: Request, outside: Outside): Promise<Respo
 /** For the page: whether sign-in is set up, who is signed in, and what they may do. It says nothing of who could be. */
 export async function who(request: Request, outside: Outside): Promise<Response> {
   const person = await personHere(request, outside);
+  if (person === NO_ANSWER) return say(503, { why: CODE_WORDS.noDatabase });
   const a = accountOf(person, outside);
   const as = a ? null : kept(request.headers, CAME_AS);
   // Which commit is running, so an admin's page can tell when their own change is.

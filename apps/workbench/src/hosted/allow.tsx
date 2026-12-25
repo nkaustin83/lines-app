@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 
 import { BOTH_AT_ONCE, type Kind, kindOf, NOT_OURS, SCOPE_OF, takesOurName, TERMINAL_ID } from "../../server/kinds.ts";
 import type { Agent } from "./applications-door.ts";
+import { Sentences } from "../ruleset/sentences.tsx";
 import { Alone } from "./alone.tsx";
 import { AT } from "./hosted-place.ts";
 
@@ -111,7 +112,7 @@ export function AllowPage({ get, search, go, who, owner = false }: { get: typeof
           </div>
         </>
       ) : null}
-      {why ? <Notice kind="warning">{why}</Notice> : null}
+      {why ? <Notice kind="warning"><Sentences words={why} plain /></Notice> : null}
     </section>
     </Alone>
   );

@@ -58,7 +58,7 @@ async function brief() {
 async function tap(actionId: string, value: string) {
   let blocks: any[] = [];
   const said: string[] = [];
-  await answerTap({ actionId, value, messageTs: "1.2", userId: "U0NATE", principalId: OWNER }, { channelId: "C0", request: async (op, body: any) => (op === "chat.update" ? (blocks = body.blocks) : said.push(body.text), { ok: true }) });
+  await answerTap({ actionId, value, messageTs: "1.2", userId: "U0NATE", principalId: OWNER, came: Date.now() }, { channelId: "C0", request: async (op, body: any) => (op === "chat.update" ? (blocks = body.blocks) : said.push(body.text), { ok: true }) });
   return { blocks, said };
 }
 const job = (id: string) => allJobs.find((j) => j.id === id)!;

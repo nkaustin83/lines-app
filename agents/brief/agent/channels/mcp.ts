@@ -1,13 +1,14 @@
 // G2, Nate's redo order of Dec 18: the owner's signed rules, asked by a person's own coding agent. eve's MCP channel, with no
 // agent turn: agent is off, and ask is the one tool that answers here, agent/tools/ask.ts. The agent signs in through Lines.
-// Who is calling is read again on every call, so Disconnect, or taking the person off, ends it at the next one.
+// Who is calling is read again on every call, so Disconnect, or taking the person off, ends it at the next one. What is a 401 and what a
+// 503 is lib/mcp.ts's to say.
 import { defineChannel, GET, HEAD, OPTIONS } from "eve/channels";
 import { oauthResource } from "eve/channels/auth";
 import { mcpChannel } from "eve/channels/mcp";
 import { requestToResourceInput, verifyAccessTokenRequest } from "better-auth/oauth2";
 
 import { agentSignIn } from "../../../../apps/workbench/server/agent-access.ts";
-import { agentCaller } from "../../../../apps/workbench/server/agent-caller.ts";
+import { callerAt } from "../../../../apps/workbench/server/agent-caller.ts";
 import { agentCallerDeps } from "../../../../apps/workbench/server/agent-sign-in.ts";
 import { loadSettings } from "../../../../apps/workbench/server/settings.ts";
 import { withFreshAsk } from "../lib/ask-rules";
@@ -18,8 +19,10 @@ import { thePool } from "../lib/store";
 const signedIn = agentAuth(async (request) => {
   // As every route of the workbench does: the settings first. No database throws, and lets no one in.
   await loadSettings(thePool(), base);
+  // Asked for here, so that a fault in making the sign-in is thrown: agentCallerDeps would take it for a Lines that has none.
+  if (outside.auth() === null) return "ended";
   const deps = agentCallerDeps({ ...outside, pool: thePool }, { verifyAccessTokenRequest, requestToResourceInput });
-  return deps === null ? null : await agentCaller(request, outside, deps);
+  return deps === null ? "ended" : await callerAt("ask", request, outside, deps);
 });
 
 const channel = mcpChannel({ auth: whereToSignIn(signedIn, agentSignIn(env), oauthResource), agent: false, tools: true });

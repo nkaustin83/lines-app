@@ -13,7 +13,9 @@ import { getMigrations } from "better-auth/db/migration";
 import { emailOTP } from "better-auth/plugins";
 
 import { build } from "./build.ts";
+import { silentPool } from "../test/silent-pool.ts";
 import { dropFolder, tempFolder } from "../test/temp-folder.ts";
+import { at, onTwoLines } from "./lines-at.ts";
 import { looksAt } from "./looks-at.ts";
 import { clockOf } from "../src/setup/claim-time.ts";
 import { hostedRoutes, type Rules } from "../server/hosted.ts";
@@ -36,6 +38,8 @@ let made: Awaited<ReturnType<typeof madeUpAuth>>;
 const base: Record<string, string | undefined> = {};
 const env = settingsEnv(base as Env);
 let auth: Auth | null = null;
+/** The database the routes ask, where a test has one of its own. */
+let db: Pick<ReturnType<typeof silentPool>, "query"> | null = null;
 let builtAt = -1;
 let mail: { to: string[]; text: string }[] = [];
 const realFetch = globalThis.fetch;
@@ -89,7 +93,7 @@ test.beforeAll(async () => {
     ownerChange: async (_f: unknown, owner: { github: string | null; lines?: string }) => ((wrote = owner), { ok: true, files: { "config/owner.json": JSON.stringify(owner) }, message: "owns this copy" }),
   };
   // What the copy was deployed with: config/owner.json as the rules repo last held it, read again only by redeploy().
-  const make = () => hostedRoutes(rules as unknown as Rules, { owner: deployed.github ?? null, ownerLines: deployed.lines ?? null, env, auth: authNow, pool: () => made.pool as never, send, base: base as Env, slackLink: (a: string) => `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify({ url: a }))}` });
+  const make = () => hostedRoutes(rules as unknown as Rules, { owner: deployed.github ?? null, ownerLines: deployed.lines ?? null, env, auth: authNow, pool: () => (db ?? made.pool) as never, send, base: base as Env, slackLink: (a: string) => `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify({ url: a }))}` });
   routes = make();
   redeploy = () => void ((deployed = { ...wrote }), (routes = make()));
   const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".ico": "image/x-icon" };
@@ -125,6 +129,7 @@ test.beforeEach(async () => {
   for (const t of ["lines_session", "lines_account", "lines_user", "lines_verification", "lines_rate_limit", "lines_codes", "lines_settings", "lines_app"]) await made.db.query(`delete from "${t}"`);
   forgetSettings();
   builtAt = -1;
+  db = null;
   mail = [];
   wrote = {};
   named = [];
@@ -368,4 +373,65 @@ test("a copy with no setup code, or with LINES_ADMINS set, shows only that it ha
   } finally {
     Object.assign(base, { LINES_SETUP_CODE: code, LINES_ADMINS: undefined });
   }
+});
+
+test("GitHub sends the owner back and the database is silent: the page says what is so within 20 seconds, each sentence whole, and looked at again it goes on", async ({ browser }) => {
+  test.setTimeout(180_000);
+  const page = await fresh(browser);
+  /** From the setup page to GitHub, and back. How long the way back took. */
+  const makeIt = async () => {
+    await page.goto(`${address}/setup.html`);
+    const from = Date.now();
+    await button(page, "Make it on GitHub").click();
+    await expect(page.getByRole("heading", { name: "Not finished" })).toBeVisible({ timeout: 40_000 });
+    return Date.now() - from;
+  };
+  const seen = async (name: string, says: string) => {
+    await expect(page.locator("p")).toHaveText(says);
+    for (const width of [390, 360]) expect(await onTwoLines(page, page.locator("body"), width), `${name}, ${width}`).toEqual([]);
+    for (const width of [390, 1280])
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme });
+        await at(page, width, "comfortable");
+        await shot(page, `${name}-${width}-${colorScheme}`);
+      }
+    await page.emulateMedia({ colorScheme: "light" });
+  };
+  const step = page.locator('[data-step="2"]');
+  await page.goto(`${address}/setup.html`);
+  await giveSetupCode(page);
+  await expect(page.locator('[data-step="1"]')).toHaveAttribute("data-done", "");
+
+  // Before the code is spent. The page stands at the address GitHub sent it to, and a reload is all it asks for.
+  const before = silentPool(made.pool as never, { at: /insert into "lines_settings" as s/, done: true });
+  db = before;
+  expect(await makeIt()).toBeLessThan(20_000);
+  await seen("app-keys-still-there", "This Lines could not reach its database. Your App is made at GitHub. Its keys still wait there. They wait for one hour. Reload this page in a minute.");
+  before.back();
+  await page.reload();
+  await expect(step).toContainText("lines-localhost-k3f9");
+
+  // After GitHub gave the keys.
+  const after = silentPool(made.pool as never, { at: /insert into "lines_app"/, done: false });
+  const again = async (to: typeof db) => {
+    for (const t of ["lines_settings", "lines_app"]) await made.db.query(`delete from "${t}"`);
+    forgetSettings();
+    db = to;
+  };
+  await again(after);
+  expect(await makeIt()).toBeLessThan(20_000);
+  await seen("app-keys-may-not-be-kept", "This Lines could not reach its database. Your App's keys may not be kept. Reload this page in a minute to see. If not, delete that App at GitHub. Then make it again here.");
+  await expect(page.getByRole("link", { name: "delete that App at GitHub" })).toHaveAttribute("href", "https://github.com/settings/apps/lines-localhost-k3f9/advanced");
+  after.back();
+  await page.reload();
+  await expect(step).toContainText("lines-localhost-k3f9");
+
+  // A database that answers, and does not keep them.
+  await again({ query: async (sql, values) => (/insert into "lines_app"/.test(sql) ? Promise.reject(Object.assign(new Error("made up"), { code: "42P01" })) : (made.pool as unknown as { query: typeof before.query }).query(sql, values)) });
+  await makeIt();
+  await seen("app-keys-not-kept", "Lines could not keep your App's keys. Delete that App at GitHub. Then make it again here.");
+  db = null;
+  await page.getByRole("link", { name: "make it again here" }).click();
+  await expect(button(page, "Make it on GitHub")).toBeVisible();
+  await page.context().close();
 });

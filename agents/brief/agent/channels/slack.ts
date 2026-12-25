@@ -3,7 +3,7 @@ import { defaultSlackAuth, slackChannel } from "eve/channels/slack";
 import { settingOf } from "../../../../apps/workbench/server/setting-of.ts";
 import { answerTo, briefChannel, keepSetting, linesEnv, linesEnvFresh, slackFetch } from "../lib/outside";
 import { answerMention, mayApply, ONLY_OWNER_TALKS } from "../lib/owner";
-import { answerClaim, keepClaim, typingOnceKept, verifySlack } from "../lib/slack-in";
+import { answerClaim, cameAt, keepClaim, noteCame, typingOnceKept, verifySlack } from "../lib/slack-in";
 import { asksForBrief, briefOnAsk } from "../lib/post";
 import { answerTap } from "../lib/tap";
 
@@ -20,8 +20,13 @@ export default slackChannel({
   // neither waits on a redeploy. eve 1.19.0 still takes the signing secret as a string alone (its src/channels/slack/types.ts:324), so Slack's
   // signature is checked here, by verifySlack, as eve's webhookVerifier, which reads the settings first on every request.
   credentials: {
-    botToken: async () => (await linesEnvFresh()).SLACK_BOT_TOKEN || refuseNoToken(),
-    webhookVerifier: async (request, body) => verifySlack(request.headers, body, (await linesEnvFresh()).SLACK_SIGNING_SECRET),
+    botToken: async () => (await linesEnvFresh("SLACK_BOT_TOKEN")).SLACK_BOT_TOKEN || refuseNoToken(),
+    webhookVerifier: async (request, body) => {
+      const came = Date.now();
+      const read = verifySlack(request.headers, body, (await linesEnvFresh("SLACK_SIGNING_SECRET")).SLACK_SIGNING_SECRET);
+      if (read !== false) noteCame(body, came);
+      return read;
+    },
   },
 
   // Only the owner talks to Lines, by a mention in the Brief's channel. Anyone else there gets a short no, shown to
@@ -77,7 +82,7 @@ export default slackChannel({
   onDirectMessage: () => null,
 
   // Only the owner answers an approval or a question.
-  onAnswers: async (ctx) => (mayApply(ctx.defaultAuth.principalId, (await linesEnvFresh()).LINES_OWNER).ok ? { auth: ctx.defaultAuth } : null),
+  onAnswers: async (ctx) => (mayApply(ctx.defaultAuth.principalId, (await linesEnvFresh("LINES_OWNER")).LINES_OWNER).ok ? { auth: ctx.defaultAuth } : null),
 
   // A tap on a Brief card, from the owner alone. No model runs.
   async onInteraction(action, ctx) {
@@ -88,6 +93,7 @@ export default slackChannel({
         messageTs: action.messageTs,
         userId: action.user.id,
         principalId: `slack:${ctx.slack.teamId ?? "unknown"}:${action.user.id}`,
+        came: cameAt(action.triggerId),
       },
       { channelId: ctx.slack.channelId, request: (operation, body) => ctx.slack.request(operation, body) },
     );

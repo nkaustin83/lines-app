@@ -2,7 +2,8 @@
 // GitHub, the Gateway's list, and the model are made up, so no model is called and nothing leaves this machine.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { after, before, beforeEach, test } from "node:test";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { after, afterEach, before, beforeEach, test } from "node:test";
 
 import { PGlite } from "@electric-sql/pglite";
 import { convert, giveYes, readRuleset } from "@eve-lines/rules";
@@ -10,9 +11,14 @@ import { githubRepo } from "@eve-lines/rules/github";
 import { wordsFingerprint } from "@eve-lines/shapes";
 
 import { type StandIn, standInGitHub } from "../../../packages/rules/test/stand-in-github.ts";
+import { costNothing } from "../src/refused.ts";
+import { costIsSure } from "../src/ruleset/race.ts";
 import { hostedRoutes } from "./hosted.ts";
+import { besideMadeUp, sameAsPostgres } from "../test/beside-made-up.ts";
+import { clock, inMadeUpTime } from "../test/made-up-time.ts";
+import { silentPool } from "../test/silent-pool.ts";
 import { poolOver, TOKEN } from "./made-up-auth.mjs";
-import { atMostEvery, capOf, LABELS, leftOf, RACE, type RaceKit } from "./race.ts";
+import { atMostEvery, capOf, type Hurried, LABELS, leftOf, RACE, type RaceKit } from "./race.ts";
 import { type Auth, type Env, NOT_PROVED_YES } from "./sign-in.ts";
 
 // The engine's own code, checked by its own type check, which is not this one's.
@@ -31,11 +37,14 @@ const SECRET_WORDS = "words only a case holds";
 const ISSUES = Array.from({ length: 200 }, (_, i) => ({ number: i + 1, title: i % 2 ? "an idea" : "a bug", body: SECRET_WORDS, labels: [{ name: i % 2 ? "idea" : "bug" }] }));
 
 let db: PGlite;
+/** Each question goes to the walk's made-up database too, which must answer it as Postgres does. */
+const dbPool = () => besideMadeUp(poolOver(db) as Parameters<typeof besideMadeUp>[0]) as ReturnType<RaceKit["pool"]>;
 before(async () => {
   db = new PGlite();
   await db.exec(readFileSync(new URL("./tables.sql", import.meta.url), "utf8"));
 });
 after(() => db.close());
+afterEach(sameAsPostgres);
 let gitHub: StandIn;
 let asked = 0;
 beforeEach(async () => {
@@ -55,7 +64,7 @@ beforeEach(async () => {
   );
 });
 
-type How = { now?: string; env?: Env; login?: string | null; role?: string; kit?: Partial<RaceKit>; ask?: unknown; issues?: unknown[]; /** Who is signed in, read at each request, and the server's clock. */ who?: () => Record<string, unknown>; clock?: () => number; /** Lines' App's token, for one with no GitHub. */ appToken?: () => Promise<string | null> };
+type How = { now?: string; env?: Env; login?: string | null; role?: string; kit?: Partial<RaceKit & Hurried>; ask?: unknown; issues?: unknown[]; /** Who is signed in, read at each request, and the server's clock. */ who?: () => Record<string, unknown>; clock?: () => number; /** Lines' App's token, for one with no GitHub. */ appToken?: () => Promise<string | null> };
 const setUp = (how: How = {}) => {
   const auth: Auth = { handler: async () => new Response(null), api: { getSession: async () => (how.login === null ? null : { session: { id: "s" }, user: how.who?.() ?? { login: how.login ?? "ana", githubId: how.login === "bo" ? "8" : "7", role: how.role } }), listUserAccounts: async () => [{ id: "a", providerId: "github" }], getAccessToken: async () => ({ accessToken: TOKEN }) } };
   const issues = (async (url: string) => {
@@ -74,7 +83,7 @@ const setUp = (how: How = {}) => {
     parseRaceRun: parseRaceRun!,
     readRuleset: readRuleset as RaceKit["readRuleset"],
     ask: how.ask === undefined ? ((...a: any[]) => (asked++, mockAsk!(...a).then((r: object) => ({ ...r, costUsd: 0.00002 })))) : how.ask,
-    pool: () => poolOver(db) as ReturnType<RaceKit["pool"]>,
+    pool: () => dbPool(),
     ...how.kit,
   };
   const routes = hostedRoutes({ convert: convert as never, giveYes: giveYes as never, githubRepo: (at) => githubRepo({ ...at, send: gitHub.send }) }, { env: { ...ENV, ...how.env }, auth: () => auth, now: () => (how.clock ? how.clock() : how.now ? Date.parse(how.now) : Date.now()), race: kit, ...(how.appToken ? { appToken: how.appToken } : {}) });
@@ -191,7 +200,7 @@ test("one race at a time: two presses at once spend once, and one cut off long a
   const both = await Promise.all([0, 1].map(() => ask("POST", { do: "run", ...WANT, estimateUsd: p.estimateUsd, capUsd: 0.05 })));
   assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
   assert.equal(asked, 200);
-  await db.query("insert into lines_races (id, rule, by, cap_usd, started_at) values ('old', 'kind-of', 'ana', 1, now() - interval '11 minutes')");
+  await db.query("insert into lines_races (id, rule, by, cap_usd, started_at, progress) values ('old', 'kind-of', 'ana', 1, now() - interval '11 minutes', '{}')");
   assert.equal((await race(ask)).status, 200);
   assert.match(String((await db.query("select why from lines_races where id = 'old'")).rows.map((r: any) => r.why)), /cut off/);
 });
@@ -280,8 +289,9 @@ test("a rule whose words changed since the race is not signed", async () => {
   assert.deepEqual([got.status, got.body.stale], [409, true]);
 });
 
-test("no database, and a race that breaks, are said plainly, and say nothing else", async () => {
-  const down = setUp({ kit: { pool: () => { throw new Error(`no database, with ${TOKEN}`); } } });
+test("no database, and a race that breaks, are said plainly, and say nothing else", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const down = setUp({ kit: { pool: () => { throw Object.assign(new Error(`no database, with ${TOKEN}`), { code: "ECONNREFUSED" }); } } });
   const got = await race(down.ask);
   assert.deepEqual([got.status, asked], [503, 0]);
   assert.equal((await down.ask("GET")).status, 503);
@@ -419,15 +429,14 @@ test("a run after its plan reads GitHub no second time, races its cases, and wri
   const ran = await ask("POST", runOf(planned));
   assert.equal(ran.status, 200, JSON.stringify(ran.body));
   assert.deepEqual([n.reads, ran.body.run.models[0].asked, rowsAtFirstAsk], [1, planned.body.cases, 1]);
-  // Used once: the same plan named again reads again.
-  await ask("POST", runOf(planned));
-  assert.equal(n.reads, 2);
+  // Used once: the same plan named again gives the same race, and reads and calls nothing.
+  assert.deepEqual([(await ask("POST", runOf(planned))).body.id, n.reads], [ran.body.id, 1]);
 });
 
-test("a run with no plan, or one for other models, another count, or a name that is none, reads again, as before", async () => {
+test("a run with no plan, or one for other models or another count, reads again, as before", async () => {
   const { n, closed } = counted();
   const { ask } = setUp({ kit: { closedIssues: closed } });
-  for (const more of [{ plan: undefined }, { plan: "not-a-plan" }, { models: ["made-up/sure", "made-up/keeps"] }, { most: 100 }]) {
+  for (const more of [{ plan: undefined }, { models: ["made-up/sure", "made-up/keeps"] }, { most: 100 }]) {
     const planned = await ask("POST", { do: "plan", ...WANT });
     const before = n.reads;
     const ran = await ask("POST", runOf(planned, more));
@@ -450,7 +459,8 @@ test("another admin cannot use a plan; one past ten minutes is gone; the twenty-
   // bo, an admin too, names ana's plan.
   const anas = await ask("POST", { do: "plan", ...WANT });
   who = { login: "bo", githubId: "8" };
-  assert.equal(await used(anas), false);
+  const [before, got] = [n.reads, await ask("POST", runOf(anas))];
+  assert.deepEqual([got.status, n.reads], [400, before]);
   who = { login: "ana", githubId: "7" };
   // Ten minutes and a second.
   const old = await ask("POST", { do: "plan", ...WANT });
@@ -667,4 +677,560 @@ test("one with GitHub of their own is never retried with no token: their own tok
   const { ask } = setUp({ env: { LINES_CASES_REPO: "public-org/history" }, kit: g.kit as never });
   assert.notEqual((await ask("POST", { ...WANT, do: "plan" })).status, 200);
   assert.deepEqual(g.asked.filter((a) => a.includes(" none ")), []);
+});
+
+// A database that goes silent as a race begins. Nothing was called, so the race that never began may not keep the next one waiting.
+const SOON = { ms: 60, every: 20, pause: 5 };
+const QUICK = { begin: SOON, save: SOON };
+const INSERT = /^insert into lines_races/;
+const BEGUN = /^update lines_races set progress = \$2 /;
+const rowsNow = async () => (await db.query<{ ended: boolean; why: string | null }>("select ended_at is not null as ended, why from lines_races order by started_at")).rows;
+const NEVER_BEGAN = "It did not begin, since this Lines could not reach its database. Nothing was called.";
+
+for (const [when, at] of [["its row is made", INSERT], ["it is marked as begun", BEGUN]] as const)
+  for (const done of [true, false])
+    test(`the answer is lost as ${when}, ${done ? "after" : "before"} it was done: nothing is called, and the next race begins at once`, async (t) => {
+      const logged = t.mock.method(console, "error", () => {});
+      const silent = silentPool(dbPool(), { at, done, times: 1 });
+      const { ask } = setUp({ kit: { pool: () => silent, waits: QUICK } });
+      const got = await inMadeUpTime(t, () => race(ask));
+      assert.deepEqual([got.status, got.body.why, asked, silent.lost], [503, "This Lines could not reach its database. Nothing was called. Try again in a minute.", 0, 1]);
+      assert.deepEqual(logged.mock.calls.map((c) => c.arguments), [["POST /eve/v1/lines/race failed at race, asking the database: Error"]]);
+      // Where the row was made, it has ended, and says why.
+      assert.deepEqual(await rowsNow(), at === INSERT && !done ? [] : [{ ended: true, why: NEVER_BEGAN }]);
+      assert.equal((await race(ask)).status, 200);
+    });
+
+test("the database stays silent: the race that never began ends as soon as the database answers, at a look or at the next press", async (t) => {
+  t.mock.method(console, "error", () => {});
+  for (const next of ["look", "press"] as const) {
+    await db.query("delete from lines_races");
+    const silent = silentPool(dbPool(), { at: INSERT, done: true });
+    // From the row on, every question is met by silence.
+    const pool = { query: (sql: string, values: unknown[] = []) => (silent.lost ? silentPool(dbPool(), { done: false }) : silent).query(sql, values) };
+    let answers = false;
+    const { ask } = setUp({ kit: { pool: () => (answers ? dbPool() : pool) as never, waits: QUICK } });
+    assert.equal((await race(ask)).status, 503);
+    assert.deepEqual(await rowsNow(), [{ ended: false, why: null }]);
+    assert.equal((await ask("GET")).status, 503, "still silent");
+    answers = true;
+    if (next === "press") assert.equal((await race(ask)).status, 200);
+    else {
+      const [seen] = (await ask("GET")).body.races;
+      assert.deepEqual([seen.why, seen.run, typeof seen.endedAt], [NEVER_BEGAN, null, "string"]);
+      assert.deepEqual(await rowsNow(), [{ ended: true, why: NEVER_BEGAN }]);
+    }
+  }
+});
+
+test("another copy of the server, which knows nothing of it, waits a minute for a race that never began, and never for one that did", async () => {
+  const row = (ago: string, progress: object | null) => db.query("insert into lines_races (id, rule, by, cap_usd, started_at, progress) values ('other', 'kind-of', 'bo', 0.05, now() - $1::interval, $2)", [ago, progress && JSON.stringify(progress)]);
+  const begun = { calls: 5, back: 0, spentUsd: 0, capUsd: 0.05, models: [] };
+  for (const [ago, progress, ended] of [["20 seconds", null, false], ["2 minutes", null, true], ["2 minutes", begun, false], ["7 minutes", begun, true]] as const) {
+    await db.query("delete from lines_races");
+    await row(ago, progress);
+    const { ask } = setUp();
+    const about = `${ago} ago, ${progress ? "begun" : "never begun"}`;
+    // A page that looks is told the same, though a look writes nothing.
+    const [seen] = (await ask("GET")).body.races;
+    assert.deepEqual([seen.endedAt !== null, seen.why], [ended, !ended ? null : progress ? "It was cut off." : NEVER_BEGAN], about);
+    assert.deepEqual(await rowsNow(), [{ ended: false, why: null }], about);
+    assert.equal((await race(ask)).status, ended ? 200 : 409, about);
+  }
+});
+
+test("a race whose row was ended before it was marked as begun calls nothing", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const pool = dbPool();
+  const { ask } = setUp({ kit: { pool: () => ({ query: async (sql: string, values: unknown[] = []) => (BEGUN.test(sql) && (await db.query("update lines_races set ended_at = now(), why = 'made up'")), pool.query(sql, values)) }) as never, waits: QUICK } });
+  const got = await race(ask);
+  assert.deepEqual([got.status, got.body.why, asked], [500, "Lines could not do that. Nothing was called. Try again in a minute.", 0]);
+});
+
+test("the walk's made-up database holds what no press of these tests comes to: a race that has ended, one that a later press began, and two rules raced at once", async () => {
+  const run = JSON.stringify({ ranAt: NOW, rows: [] });
+  const rows: [string, string, string, boolean, object | null, string | null][] = [
+    ["ended", "kind-of", "1 hour", true, { from: 1 }, null],
+    ["later", "kind-of", "1 minute", false, { from: 2 }, null],
+    ["mine", "kind-of", "3 hours", true, null, run],
+    ["theirs", "half", "2 hours", true, null, run],
+  ];
+  for (const [id, rule, ago, over, progress, kept] of rows)
+    await db.query("insert into lines_races (id, rule, by, cap_usd, started_at, ended_at, progress, run) values ($1, $2, 'ana', 0.05, now() - $3::interval, case when $4::boolean then now() end, $5, $6)", [id, rule, ago, over, progress && JSON.stringify(progress), kept]);
+  const { query } = dbPool();
+  await query("update lines_races set progress = $2 where id = $1 and ended_at is null", ["ended", JSON.stringify({ from: 9 })]);
+  await query("update lines_races set ended_at = now(), why = $2, progress = null where id = $1 and ended_at is null and (progress is null or progress->>'from' = $3)", ["later", "made up", "1"]);
+  const seen = (await db.query<{ id: string; why: string | null; progress: { from: number } | null }>("select id, why, progress from lines_races order by id")).rows;
+  assert.deepEqual(seen.map((r) => [r.id, r.why, r.progress?.from]), [["ended", null, 1], ["later", null, 2], ["mine", null, undefined], ["theirs", null, undefined]]);
+  // Each rule's own, though the other's ran at that very time and began later.
+  assert.equal((await query("select run from lines_races where rule = $1 and run is not null and run->>'ranAt' = any($2::text[]) order by started_at desc limit 1", ["kind-of", [NOW]])).rows.length, 1);
+  await db.query("delete from lines_races where id = 'mine'");
+  assert.deepEqual((await query("select run from lines_races where rule = $1 and run is not null and run->>'ranAt' = any($2::text[]) order by started_at desc limit 1", ["kind-of", [NOW]])).rows, []);
+});
+
+// A race that is paid for is never lost: Lines asks again to keep its end, gives what it found all the same, and never runs one twice.
+const SAVED = /^update lines_races set ended_at = .* run = \$3/;
+const MAY_NOT = "This Lines could not reach its database. This race may not be kept. What it found is here until you close it. Its lines cannot be signed. Open it again in a minute to see.";
+const NOT_KNOWN = "That is not a press Lines knows. Nothing was called.";
+
+for (const done of [true, false])
+  test(`the answer is lost as a race's end is kept, ${done ? "after" : "before"} it was done: it is asked again, and the race is kept once`, async (t) => {
+    const silent = silentPool(dbPool(), { at: SAVED, done, times: 2 });
+    const { ask } = setUp({ kit: { pool: () => silent, waits: QUICK } });
+    const got = await inMadeUpTime(t, () => race(ask));
+    assert.deepEqual([got.status, got.body.notKept, got.body.run.models[0].right, silent.lost, asked], [200, undefined, 200, 2, 200]);
+    const [seen, ...more] = (await ask("GET")).body.races;
+    assert.deepEqual([seen, more], [got.body, []]);
+  });
+
+test("the database stays silent as a race ends: what it found is given all the same, and it is kept as soon as the database answers", async (t) => {
+  const logged = t.mock.method(console, "error", () => {});
+  const silent = silentPool(dbPool(), { at: SAVED, done: false });
+  const { ask } = setUp({ kit: { pool: () => silent, waits: QUICK } });
+  const planned = await ask("POST", { do: "plan", ...WANT });
+  const got = await ask("POST", runOf(planned));
+  assert.deepEqual([got.status, got.body.notKept, got.body.run.models[0].right, got.body.run.rows], [200, MAY_NOT, 200, undefined]);
+  // What was spent is said either way, and it is as a kept race reads.
+  assert.ok(got.body.run.spentUsd > 0 && got.body.progress.spentUsd > 0);
+  assert.deepEqual([got.body.id, got.body.rule, got.body.by, got.body.why, got.body.progress.back], [planned.body.plan, "kind-of", "ana", null, 200]);
+  assert.ok(Date.parse(got.body.endedAt) >= Date.parse(got.body.startedAt));
+  assert.ok(!JSON.stringify(got.body).includes("ana/shop#"));
+  assert.deepEqual(logged.mock.calls.map((c) => c.arguments), [["POST /eve/v1/lines/race failed at result, asking the database: Error"]]);
+  assert.ok(silent.lost > 1, `${silent.lost} tries`);
+
+  // Still silent: a look says so, and a second press does not say that nothing was called, since Lines cannot tell.
+  assert.equal((await ask("GET")).status, 503);
+  const unsure = await ask("POST", runOf(planned));
+  assert.deepEqual([unsure.status, unsure.body.why, asked], [503, "This Lines could not reach its database. It cannot tell whether this race was run. Press Race again in a minute: one that was run is not run again.", 200]);
+  silent.back();
+  const [seen] = (await ask("GET")).body.races;
+  assert.deepEqual([seen.run, seen.why, seen.notKept], [got.body.run, null, undefined]);
+  // And a second press gives it, and calls no model.
+  const again = await ask("POST", runOf(planned));
+  assert.deepEqual([again.status, again.body, asked], [200, seen, 200]);
+});
+
+test("a race that broke, with the database silent, says why and what is known to be spent", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const runs: RaceKit["runRace"] = async (_plan, { onRow }) => (onRow!({ model: "made-up/sure", pick: "bug", truth: "bug", usd: 0.012, error: null } as never), Promise.reject(new Error("made up")));
+  const { ask } = setUp({ kit: { runRace: runs, pool: () => silentPool(dbPool(), { at: SAVED, done: false }), waits: QUICK } });
+  const got = await race(ask);
+  assert.deepEqual([got.status, got.body.run, got.body.why, got.body.progress.spentUsd, typeof got.body.endedAt], [200, null, "It stopped, and Lines does not know why.", 0.012, "string"]);
+});
+
+test("an end the database refuses is not asked again, and the race is given all the same", async (t) => {
+  t.mock.method(console, "error", () => {});
+  let refused = 0;
+  const { ask } = setUp({ kit: { pool: () => ({ query: (sql: string, values: unknown[] = []) => (SAVED.test(sql) ? (refused++, Promise.reject(Object.assign(new Error("made up"), { code: "22P05" }))) : dbPool().query(sql, values)) }), waits: QUICK } });
+  const got = await race(ask);
+  assert.deepEqual([got.status, got.body.notKept, got.body.run.models[0].right, refused], [200, "Lines could not keep this race. What it found is here until you close it. Its lines cannot be signed.", 200, 1]);
+});
+
+test("Race pressed twice for one cost: done, it gives what the race found; going, it shows where it is; and no model is called again", async () => {
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  const { ask } = setUp({ ask: async (...a: any[]) => (asked++, asked > 5 ? await held : undefined, { ...(await mockAsk!(...a)), costUsd: 0.00002 }) });
+  const planned = await ask("POST", { do: "plan", ...WANT });
+  const first = ask("POST", runOf(planned));
+  while (asked < 6) await new Promise((r) => setTimeout(r, 5));
+  const second = await ask("POST", runOf(planned));
+  assert.deepEqual([second.status, second.body.id, second.body.run, second.body.endedAt, second.body.progress.calls], [200, planned.body.plan, null, null, 200]);
+  // A copy of the server that never saw the plan says the same.
+  assert.deepEqual([(await setUp().ask("POST", runOf(planned))).body.id], [planned.body.plan]);
+  release();
+  const got = await first;
+  assert.deepEqual([got.body.id, asked], [planned.body.plan, 200]);
+  for (const ask2 of [ask, setUp().ask]) assert.deepEqual((await ask2("POST", runOf(planned))).body, got.body);
+  assert.deepEqual([asked, (await rowsNow()).length], [200, 1]);
+  // A race a person means is a new one: See the cost makes a new plan.
+  const next = await race(ask, {});
+  const planned2 = await ask("POST", { do: "plan", ...WANT });
+  const meant = await ask("POST", runOf(planned2));
+  assert.deepEqual([next.status, meant.status, meant.body.id === planned2.body.plan, planned2.body.plan === planned.body.plan, asked], [200, 200, true, false, 600]);
+});
+
+test("two presses for one cost at the same moment, at one copy of the server or two, are one race", async () => {
+  for (const copies of [1, 2]) {
+    await db.query("delete from lines_races");
+    asked = 0;
+    const one = setUp().ask;
+    const two = copies === 1 ? one : setUp().ask;
+    const planned = await one("POST", { do: "plan", ...WANT });
+    const both = await Promise.all([one, two].map((ask) => ask("POST", runOf(planned))));
+    assert.deepEqual([both.map((r) => [r.status, r.body.id]), asked, (await rowsNow()).length], [[[200, planned.body.plan], [200, planned.body.plan]], 200, 1], `${copies}`);
+  }
+});
+
+test("two presses that have each looked, and found no race, begin one: the row is marked once, and one that has ended is not opened again", async () => {
+  for (const second of ["marks beside the first", "comes after the first has ended"] as const) {
+    await db.query("delete from lines_races");
+    asked = 0;
+    // The second press is held after its look, until the first is where this case has it.
+    let [inserts, marks, first] = [0, 0, () => {}];
+    const over = new Promise<void>((r) => (first = r));
+    const pool = {
+      query: async (sql: string, values: unknown[] = []) => {
+        if (INSERT.test(sql) && ++inserts === 2 && second === "comes after the first has ended") await over;
+        if (BEGUN.test(sql) && / returning id$/.test(sql)) marks++;
+        const got = await dbPool().query(sql, values);
+        // Each has made its row before either marks it, and neither hears before both have.
+        if (second === "marks beside the first") while ((INSERT.test(sql) && inserts < 2) || (/ returning id$/.test(sql) && marks < 2)) await new Promise((r) => setTimeout(r, 1));
+        return got;
+      },
+    };
+    const [one, two] = [0, 1].map(() => setUp({ kit: { pool: () => pool } }).ask) as [ReturnType<typeof setUp>["ask"], ReturnType<typeof setUp>["ask"]];
+    const planned = await one("POST", { do: "plan", ...WANT });
+    const presses = [one, two].map((ask) => ask("POST", runOf(planned)).finally(first));
+    const got = await Promise.all(presses);
+    assert.deepEqual([got.map((r) => [r.status, r.body.id]), asked, await rowsNow()], [[[200, planned.body.plan], [200, planned.body.plan]], 200, [{ ended: true, why: null }]], second);
+  }
+});
+
+/** Who asks the database, where two presses go on at once. */
+const press = new AsyncLocalStorage<"first" | "second">();
+const NOT_BEGUN = "This Lines could not reach its database. Nothing was called. Try again in a minute.";
+const NOT_TOLD = "This Lines could not reach its database. It cannot tell whether this race was run. Press Race again in a minute: one that was run is not run again.";
+/**
+ * One plan pressed twice at the same moment. The second is under way before the first takes the plan, and hears nothing at its question
+ * `from`, which by then is after the first has called a model. `more` is what the server has where that is not the usual.
+ */
+const twoPresses = async (from: number, { done = false, more = {} }: { done?: boolean; more?: Partial<RaceKit> } = {}) => {
+  await db.query("delete from lines_races");
+  asked = 0;
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  const until = async (so: () => boolean) => {
+    while (!so()) await new Promise((r) => setTimeout(r, 1));
+  };
+  const n = { first: 0, second: 0 };
+  let looked = false;
+  const pool = {
+    query: async (sql: string, values: unknown[] = []) => {
+      const who = press.getStore();
+      if (!who) return dbPool().query(sql, values);
+      const nth = ++n[who];
+      if (who === "first") {
+        await until(() => n.second > 0);
+        // It has the plan now. Where the second is to find no race at its first look, that look comes before this one's row.
+        if (nth > 1) await until(() => from === 1 || looked);
+        return dbPool().query(sql, values);
+      }
+      await until(() => (from === 1 || nth > 1 ? asked > 0 : n.first > 1));
+      if (nth < from || done) {
+        const got = await dbPool().query(sql, values);
+        looked = true;
+        if (nth < from) return got;
+      }
+      throw new Error("Query read timeout");
+    },
+  };
+  const { ask } = setUp({ ask: async (...a: any[]) => (asked++, await held, { ...(await mockAsk!(...a)), costUsd: 0.00002 }), kit: { pool: () => pool as never, waits: QUICK, ...more } });
+  const planned = await ask("POST", { do: "plan", ...WANT });
+  const first = press.run("first", () => ask("POST", runOf(planned)));
+  const second = await press.run("second", () => ask("POST", runOf(planned)));
+  const calledByThen = asked;
+  release();
+  return { first: await first, second, id: planned.body.plan as string, calledByThen, questions: n.second };
+};
+
+test("one plan pressed twice at the same moment, and silence at each question of the second in turn: it never says that nothing was called, since the first has called", async (t) => {
+  t.mock.method(console, "error", () => {});
+  for (const done of [false, true])
+    for (const from of [1, 2, 3, 4, 5]) {
+      const got = await twoPresses(from, { done });
+      const about = `question ${from}, ${done ? "done" : "not done"}`;
+      assert.ok(got.calledByThen > 0 && got.questions >= from, about);
+      assert.deepEqual([got.second.status, got.second.body.why], [503, NOT_TOLD], about);
+      // And the first is not touched by it.
+      assert.deepEqual([got.first.status, got.first.body.id, got.first.body.run?.models[0].right, asked], [200, got.id, 200, 200], about);
+    }
+  // With no silence it is shown where the race is.
+  const well = await twoPresses(99);
+  assert.deepEqual([well.second.status, well.second.body.id, well.second.body.run, well.questions, asked], [200, well.id, null, 5, 200]);
+});
+
+test("the second of two presses, whose plan is made again and would be refused: it is shown the race that the first began, and where Lines cannot look, it does not say that nothing was called", async (t) => {
+  t.mock.method(console, "error", () => {});
+  for (const [how, second] of [["it costs more now", MODELS.map((m) => ({ ...m, usdPerInputToken: m.usdPerInputToken * 3, usdPerCall: 1 }))], ["its model is gone", []]] as const) {
+    let lists = 0;
+    const more = { listModels: async () => (lists++ ? second : MODELS) as typeof MODELS };
+    const well = await twoPresses(99, { more });
+    assert.deepEqual([well.second.status, well.second.body.id, well.second.body.run, well.questions], [200, well.id, null, 2], how);
+    lists = 0;
+    const silent = await twoPresses(2, { more });
+    assert.deepEqual([silent.second.status, silent.second.body.why, silent.first.status], [503, NOT_TOLD, 200], how);
+  }
+});
+
+/** The most that a test may take in which two presses wait for each other: one that waits for ever says so by itself. */
+const WAITS_MS = 90_000;
+
+test("the second of two presses is refused while the first is at the race's row: it waits for that, and is shown the race", { timeout: WAITS_MS }, async (t) => {
+  t.mock.method(console, "error", () => {});
+  let lists = 0;
+  const dearer = MODELS.map((m) => ({ ...m, usdPerInputToken: m.usdPerInputToken * 3, usdPerCall: 1 }));
+  const pool = { query: async (sql: string, values: unknown[] = []) => (BEGUN.test(sql) && / returning id$/.test(sql) && (await new Promise((r) => setTimeout(r, 100))), dbPool().query(sql, values)) };
+  const { ask } = setUp({ kit: { pool: () => pool as never, listModels: async () => (lists++ ? dearer : MODELS) as typeof MODELS } });
+  const planned = await ask("POST", { do: "plan", ...WANT });
+  const got = await inMadeUpTime(t, () => Promise.all([1, 2].map(() => ask("POST", runOf(planned)))));
+  assert.deepEqual([got.map((r) => [r.status, r.body.id, r.body.why]), lists, asked], [Array(2).fill([200, planned.body.plan, null]), 2, 200]);
+});
+
+/** Longer than a whole race takes here, in made-up time. */
+const LONG_MS = 100;
+
+test("one plan pressed twice, and the database fails for the first press alone, at each of its questions in turn: the second runs the race, once, and the first never says that nothing was called", { timeout: WAITS_MS }, async (t) => {
+  t.mock.method(console, "error", () => {});
+  for (const whose of ["here", "made by another copy"] as const)
+    for (const how of ["one answer is lost, and it was done", "one answer is lost, and it was not done", "none comes from there on", "none comes from there on, and the first was done"] as const) {
+      let from = 1;
+      for (; ; from++) {
+        await db.query("delete from lines_races");
+        asked = 0;
+        let n = 0;
+        let second: ReturnType<ReturnType<typeof setUp>["ask"]> | undefined;
+        let at = 0;
+        const pool = {
+          query: async (sql: string, values: unknown[] = []) => {
+            if (press.getStore() !== "first" || asked > 0 || ++n < from || (n > from && how.startsWith("one"))) return dbPool().query(sql, values);
+            if (n === from && how.endsWith(" was done")) await dbPool().query(sql, values);
+            // The other press comes as this one waits, and could have run the whole race before its wait is over.
+            if (!second) [at, second] = [Date.now(), press.run("second", () => ask("POST", runOf(planned)))];
+            await new Promise((r) => setTimeout(r, LONG_MS));
+            throw new Error("Query read timeout");
+          },
+        };
+        const { ask } = setUp({ clock: () => Date.now(), kit: { pool: () => pool as never, waits: QUICK } });
+        const planned = await (whose === "here" ? ask : setUp().ask)("POST", { do: "plan", ...WANT });
+        const [first, other] = await inMadeUpTime(t, async () => {
+          const got = await press.run("first", () => ask("POST", runOf(planned)));
+          return [got, await second] as const;
+        });
+        // It asks no more before the race is on, so each question has been met.
+        if (!other) {
+          assert.equal(first.status, 200);
+          break;
+        }
+        const about = `${whose}, question ${from}, ${how}`;
+        assert.deepEqual([first.status, first.body.why], [503, NOT_TOLD], about);
+        assert.deepEqual([other.status, other.body.id, other.body.run?.models[0].right, asked, await rowsNow()], [200, planned.body.plan, 200, 200, [{ ended: true, why: null }]], about);
+        // Where it waited for the first, its race's own clock began after that.
+        if (from > 1) assert.ok(other.body.progress.from >= at + LONG_MS, about);
+      }
+      assert.equal(from, 5, `${whose}, ${how}`);
+    }
+});
+
+test("one plan of another copy's pressed twice, and the database silent for both as the race is marked as begun: once it answers, no race that no one runs stays open", { timeout: WAITS_MS }, async (t) => {
+  t.mock.method(console, "error", () => {});
+  // Which of the two is told last, the one that marked it or the other: what each still owes must not depend on it.
+  for (const [done, next, other] of [true, false].flatMap((d) => (["a look", "another race", "the same two presses"] as const).flatMap((n) => [10, 60].map((o) => [d, n, o] as const)))) {
+    await db.query("delete from lines_races");
+    asked = 0;
+    let [quiet, answers, inserts] = [false, false, 0];
+    const pool = {
+      query: async (sql: string, values: unknown[] = []) => {
+        if (INSERT.test(sql)) inserts++;
+        // Both have made the row before either marks it, unless the other waits for this one.
+        if (!answers && BEGUN.test(sql)) for (let i = 0; i < 20 && inserts < 2; i++) await new Promise((r) => setTimeout(r, 1));
+        quiet ||= BEGUN.test(sql);
+        if (!quiet || answers) return dbPool().query(sql, values);
+        if (done && BEGUN.test(sql)) await dbPool().query(sql, values);
+        await new Promise((r) => setTimeout(r, BEGUN.test(sql) ? 30 : other));
+        throw new Error("Query read timeout");
+      },
+    };
+    // A clock that never says one time twice, as the two presses are never at the very same one.
+    let ms = Date.parse(NOW);
+    const { ask } = setUp({ clock: () => ms++, kit: { pool: () => pool as never, waits: QUICK } });
+    const planned = await setUp().ask("POST", { do: "plan", ...WANT });
+    const twice = () => Promise.all([1, 2].map(() => ask("POST", runOf(planned))));
+    const about = `${done ? "marked" : "not marked"}, then ${next}, ${other}`;
+    assert.deepEqual([(await inMadeUpTime(t, twice)).map((r) => [r.status, r.body.why]), asked], [[[503, NOT_TOLD], [503, NOT_TOLD]], 0], about);
+    answers = true;
+    if (next === "a look") {
+      const [seen] = (await ask("GET")).body.races;
+      assert.deepEqual([seen.why, typeof seen.endedAt, seen.run], [NEVER_BEGAN, "string", null], about);
+    } else if (next === "another race") assert.deepEqual([(await race(ask)).status, asked], [200, 200], about);
+    else assert.deepEqual([(await twice()).map((r) => [r.status, r.body.id]), asked, await rowsNow()], [[[200, planned.body.plan], [200, planned.body.plan]], 200, [{ ended: true, why: null }]], about);
+  }
+});
+
+test("what a race found is owed until it is kept, whatever another press of the same plan owes beside it", { timeout: WAITS_MS }, async (t) => {
+  t.mock.method(console, "error", () => {});
+  let [quiet, answers, inserts, release] = [false, false, 0, () => {}];
+  const made: string[] = [];
+  const ended = new Promise<void>((r) => (release = r));
+  const pool = {
+    query: async (sql: string, values: unknown[] = []) => {
+      if (answers && sql.startsWith("update")) made.push(SAVED.test(sql) ? "what it found" : "an end");
+      if (answers) return dbPool().query(sql, values);
+      // The second press comes to the race's row once the first has run it and could not keep it.
+      if (INSERT.test(sql) && ++inserts > 1) await ended;
+      if (SAVED.test(sql)) quiet = true;
+      if (quiet) throw new Error("Query read timeout");
+      return dbPool().query(sql, values);
+    },
+  };
+  // No model answers before the second press is at the row.
+  const calls = async (...a: any[]) => {
+    asked++;
+    while (inserts < 2) await new Promise((r) => setImmediate(r));
+    return { ...(await mockAsk!(...a)), costUsd: 0.00002 };
+  };
+  const { ask } = setUp({ ask: calls, kit: { pool: () => pool as never, waits: QUICK } });
+  const planned = await setUp().ask("POST", { do: "plan", ...WANT });
+  const got = await inMadeUpTime(t, async () => {
+    const [first, second] = [ask("POST", runOf(planned)), ask("POST", runOf(planned))];
+    void first.finally(release);
+    return Promise.all([first, second]);
+  });
+  assert.deepEqual([got[0].status, got[0].body.notKept, got[0].body.run?.models[0].right, got[1].body.why, asked], [200, MAY_NOT, 200, NOT_TOLD, 200]);
+  answers = true;
+  const [seen] = (await ask("GET")).body.races;
+  assert.deepEqual([seen.id, seen.why, seen.run?.models[0].right, typeof seen.endedAt], [planned.body.plan, null, 200, "string"]);
+  // Each is made once, by the first look that the database answers, and not again.
+  await ask("GET");
+  assert.deepEqual(made.sort(), ["an end", "what it found"]);
+});
+
+test("a press waits for another of the same plan for 20 seconds in all, and then says that it cannot tell", { timeout: WAITS_MS }, async (t) => {
+  t.mock.method(console, "error", () => {});
+  let marks = 0;
+  const pool = { query: (sql: string, values: unknown[] = []) => (BEGUN.test(sql) && !marks++ ? new Promise((_, no) => setTimeout(() => no(new Error("Query read timeout")), 60_000)) : dbPool().query(sql, values)) };
+  const { ask } = setUp({ clock: () => Date.now(), kit: { pool: () => pool as never } });
+  const planned = await ask("POST", { do: "plan", ...WANT });
+  const pass = clock(t);
+  const got: { status: number; body: { why?: string; id?: string } }[] = [];
+  const goes = () => ask("POST", runOf(planned)).then((r) => got.push(r));
+  const presses = [goes(), goes()];
+  await pass(10_000);
+  // A third, whose time is not over when the second gives up, still waits for the first.
+  presses.push(goes());
+  await pass(9_500);
+  assert.deepEqual([got.length, marks], [0, 1]);
+  await pass(1_000);
+  assert.deepEqual([got.map((r) => [r.status, r.body.why]), asked], [[[503, NOT_TOLD]], 0]);
+  await pass(9_000);
+  assert.deepEqual([got.length, marks, asked], [1, 1, 0]);
+  await pass(1_000);
+  assert.deepEqual([got.map((r) => [r.status, r.body.why]), marks, asked], [Array(2).fill([503, NOT_TOLD]), 1, 0]);
+  // The first hears nothing in the end, and by then no other goes on. A press after that runs the race.
+  await pass(45_000);
+  await Promise.all(presses);
+  assert.deepEqual([got[2]?.status, got[2]?.body.why], [503, NOT_BEGUN]);
+  t.mock.timers.reset();
+  assert.deepEqual([(await ask("POST", runOf(planned))).body.id, asked], [planned.body.plan, 200]);
+});
+
+test("silence at each question of a press in turn: nothing was called is said of a plan that is here, or that this press took, and of no other", async (t) => {
+  t.mock.method(console, "error", () => {});
+  for (const [whose, why] of [["here", NOT_BEGUN], ["made by another copy", NOT_TOLD], ["used by a press before", NOT_TOLD]] as const)
+    for (const from of [1, 2, 3, 4]) {
+      await db.query("delete from lines_races");
+      asked = 0;
+      let [n, quiet] = [0, 0];
+      const pool = { query: (sql: string, values: unknown[] = []) => (quiet && ++n >= quiet ? Promise.reject(new Error("Query read timeout")) : dbPool().query(sql, values)) };
+      const { ask } = setUp({ kit: { pool: () => pool as never, waits: QUICK } });
+      const planned = await (whose === "made by another copy" ? setUp().ask : ask)("POST", { do: "plan", ...WANT });
+      if (whose === "used by a press before") {
+        quiet = 2;
+        assert.equal((await ask("POST", runOf(planned))).body.why, NOT_BEGUN);
+        n = 0;
+      }
+      quiet = from;
+      const got = await ask("POST", runOf(planned));
+      assert.deepEqual([got.status, got.body.why, asked], [503, why, 0], `${whose}, question ${from}`);
+      // And the next press runs it, once.
+      quiet = 0;
+      assert.deepEqual([(await ask("POST", runOf(planned))).status, asked], [200, 200], `${whose}, question ${from}`);
+    }
+});
+
+test("a call that came back with no bill is counted, so what a race spent is not said as sure", async () => {
+  const { ask } = setUp({
+    ask: async (...a: any[]) => {
+      const nth = asked++;
+      return { ...(await mockAsk!(...a)), costUsd: nth % 2 ? null : 0.00002 };
+    },
+  });
+  const { body } = await race(ask);
+  assert.deepEqual([body.run.unbilled, body.progress.models[0].unbilled, body.progress.models[0].failed], [100, 100, 0]);
+  assert.equal((await race(setUp().ask)).body.progress.models[0].unbilled, undefined);
+});
+
+test("a call the Gateway said no to cost nothing, and is counted so; any other that failed may have cost, by the page's own reading", async () => {
+  for (const [label, nothing] of [["GatewayInternalServerError 403", true], ["GatewayRateLimitError 429", true], ["RetryError 429", false], ["AI_RetryError 402", false], ["GatewayError 408", false], ["GatewayInternalServerError 500", false], ["GatewayTimeoutError", false], ["unknown", false]] as const) {
+    const { ask } = setUp({ ask: async () => ({ reading: { pick: null, probability: null, modelId: null }, costUsd: null, ms: 1, error: label }) as never });
+    const { body } = await race(ask);
+    const [m] = body.progress.models;
+    assert.deepEqual([m.failed, m.refused ?? 0, m.unbilled ?? 0, costNothing(label), costIsSure(body.run), costIsSure(body.progress)], [1, nothing ? 1 : 0, nothing ? 0 : 1, nothing, nothing, nothing], label);
+  }
+});
+
+test("where the race is not there, its plan is made again, and its cost is held to what was stated", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const planned = await setUp().ask("POST", { do: "plan", ...WANT });
+  // Where the database is silent before the first press is looked up, this copy knows that its plan was never used, and says so.
+  const mute = setUp({ kit: { pool: () => silentPool(dbPool(), { done: false }) } });
+  const unused = await mute.ask("POST", runOf(await mute.ask("POST", { do: "plan", ...WANT })));
+  assert.match(unused.body.why, /Nothing was called\. Try again in a minute\.$/);
+  const other = setUp({ kit: { listModels: async () => MODELS.map((m) => ({ ...m, usdPerInputToken: m.usdPerInputToken * 3, usdPerCall: m.usdPerCall * 3 })) as never } });
+  const dearer = await other.ask("POST", runOf(planned));
+  assert.deepEqual([dearer.status, dearer.body.stale, asked], [409, true, 0]);
+  const got = await setUp().ask("POST", runOf(planned));
+  assert.deepEqual([got.status, got.body.id, asked], [200, planned.body.plan, 200]);
+});
+
+test("an id that is none, another person's plan, and another person's race are each a press Lines does not know", async () => {
+  const ana = setUp();
+  const planned = await ana.ask("POST", { do: "plan", ...WANT });
+  const bo = setUp({ who: () => ({ login: "bo", githubId: "8" }) });
+  const boPlan = await bo.ask("POST", { do: "plan", ...WANT });
+  assert.equal(boPlan.status, 200, JSON.stringify(boPlan.body));
+  assert.equal((await ana.ask("POST", runOf(planned))).status, 200);
+  const known = { ...runOf(boPlan) };
+  for (const plan of ["x", 7, null, planned.body.plan]) {
+    const got = await bo.ask("POST", { ...known, plan });
+    assert.deepEqual([got.status, got.body], [400, { why: NOT_KNOWN }], String(plan));
+  }
+  // One's own race of another rule is not this one's either.
+  assert.deepEqual((await ana.ask("POST", { ...runOf(planned), rule: "half" })).body, { why: NOT_KNOWN });
+  assert.equal(asked, 200);
+});
+
+test("a race with no end that was never heard of again is told as over, with what is known to be spent, and is not run again", async () => {
+  const { ask } = setUp();
+  const planned = await ask("POST", { do: "plan", ...WANT });
+  await db.query("insert into lines_races (id, rule, by, cap_usd, started_at, progress) values ($1, 'kind-of', 'ana', 0.05, now() - interval '7 minutes', $2)", [planned.body.plan, JSON.stringify({ calls: 200, back: 90, spentUsd: 0.0018, capUsd: 0.05, models: [] })]);
+  const got = await ask("POST", runOf(planned));
+  assert.deepEqual([got.status, got.body.run, got.body.why, got.body.progress.spentUsd, typeof got.body.endedAt, asked], [200, null, "It was cut off.", 0.0018, "string", 0]);
+});
+
+test("a race that never began is begun by the next press for the same cost", async (t) => {
+  t.mock.method(console, "error", () => {});
+  for (const at of [INSERT, BEGUN]) {
+    await db.query("delete from lines_races");
+    asked = 0;
+    const { ask } = setUp({ kit: { pool: () => silent, waits: QUICK } });
+    const silent = silentPool(dbPool(), { at, done: true, times: 1 });
+    const planned = await ask("POST", { do: "plan", ...WANT });
+    assert.equal((await ask("POST", runOf(planned))).status, 503);
+    const got = await ask("POST", runOf(planned));
+    assert.deepEqual([got.status, got.body.id, asked, (await rowsNow()).length], [200, planned.body.plan, 200, 1]);
+  }
+});
+
+test("a race stops itself in time for its end to be kept, however long its cases took to read", async (t) => {
+  const given: number[] = [];
+  const real = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, "timeout", (ms: number) => (given.push(ms), real(ms)));
+  let t0 = Date.now();
+  for (const slow of [0, 65_000]) {
+    let read = 0;
+    const { ask } = setUp({ clock: () => t0 + read, kit: { listModels: async () => ((read = slow), MODELS) } });
+    assert.equal((await ask("POST", { do: "run", ...WANT, estimateUsd: 1, capUsd: 0.05 })).status, 200);
+    t0 += 1_000_000;
+  }
+  assert.deepEqual(given, [240_000, 300_000 - 65_000 - 30_000]);
 });

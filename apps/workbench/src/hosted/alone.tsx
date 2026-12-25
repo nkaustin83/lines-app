@@ -6,6 +6,7 @@ import { type FormEvent, type ReactNode, StrictMode, useId, useState } from "rea
 import { createRoot } from "react-dom/client";
 
 import { hasAt, NAME_HAS_AT } from "../../server/names.ts";
+import { drawnIn, FIGURES, WORDS } from "../first-fonts.ts";
 import { inLook } from "../mount.tsx";
 import { MARK } from "../page.ts";
 import { Sentences } from "../ruleset/sentences.tsx";
@@ -233,10 +234,11 @@ export function NoAnswer({ unsaid, again }: { unsaid: string; again: () => void 
   );
 }
 
-export function showAlone(title: string, what: ReactNode): void {
+/** `faces` are the fonts its first words are drawn in: those its page's head asks for, vite.config.ts. */
+export function showAlone(title: string, what: ReactNode, faces: readonly string[] = [WORDS, FIGURES]): void {
   inLook();
   document.title = title;
   const root = document.getElementById("root");
   if (!root) throw new Error("The page has no root element.");
-  createRoot(root).render(<StrictMode>{what}</StrictMode>);
+  drawnIn(faces, () => createRoot(root).render(<StrictMode>{what}</StrictMode>));
 }

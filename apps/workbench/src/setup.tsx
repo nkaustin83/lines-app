@@ -1,4 +1,5 @@
 // The setup page's entry, Phase D. It is built with the admin page, as a page of its own.
+import { WORDS } from "./first-fonts.ts";
 import { codeDoor } from "./hosted/code-door.ts";
 import { showAlone } from "./hosted/alone.tsx";
 import { SetupPage } from "./setup/setup-page.tsx";
@@ -21,4 +22,5 @@ showAlone(
       doc: document,
     }}
   />,
+  [WORDS],
 );

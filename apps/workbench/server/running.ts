@@ -7,6 +7,7 @@
 import { answer, elsewhereOf, type Route, repoDoor, type Rules, type Texts } from "./hosted.ts";
 import type { RaceKit } from "./race.ts";
 import { admin, AT, type Outside } from "./sign-in.ts";
+import { READ_AGAIN, stepOf, trouble } from "./trouble.ts";
 
 export const RUNNING = `${AT}/running`;
 
@@ -34,20 +35,21 @@ export function behindOf(kit: Pick<RaceKit, "readRuleset" | "running"> | undefin
 
 /** GET running?at=<commit>: the page asks of the commit it read. Where this server knows that one, GitHub is not asked again. */
 export function runningRoutes(behind: ReturnType<typeof behindOf>, rules: Rules, outside: Outside): Route[] {
-  const { at, trouble } = repoDoor(rules, outside.env);
+  const { at } = repoDoor(rules, outside.env);
   const look = admin(async (request, a) => {
     const asked = new URL(request.url).searchParams.get("at") ?? "";
     // Rules kept in another repo never come into a build of this one, so there is nothing to wait for.
     if (elsewhereOf(outside.env)) return answer(200, { behind: null, at: asked });
     const known = behind.known(asked);
     if (known) return answer(200, { behind: known, at: asked });
-    const repo = await at(a);
+    const step = stepOf(request, READ_AGAIN);
+    const repo = await at(a, step);
     if (repo instanceof Response) return repo;
     try {
       const got = await repo.door.read();
       return answer(200, { behind: await behind(got.files, got.at), at: got.at });
     } catch (e) {
-      return trouble(e);
+      return trouble(e, step);
     }
   }, outside);
   return [{ method: "GET", path: RUNNING, handler: look }];

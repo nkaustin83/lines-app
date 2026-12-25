@@ -21,7 +21,8 @@ import { CHAT_UNREAD, chatThink, shownInPane } from "./hosted/chat.ts";
 import { AT, hostedPlace, inbox, madeBy, outbox, signsOut, whoIsIn } from "./hosted/hosted-place.ts";
 import { notRead } from "./hosted/not-read.ts";
 import { peopleDoor, waitingIn } from "./hosted/people-door.ts";
-import { briefOf, shellReader } from "./hosted/shell-now.ts";
+import { runsRead } from "./hosted/runs-read.ts";
+import { shellReader } from "./hosted/shell-now.ts";
 import { asksToJoin, feedOf, glanceOf, needViews } from "./seam/needs.ts";
 import { draftStep, type RunBook, runBook, yesStep } from "./seam/runs.ts";
 import { PeopleList } from "./hosted/people.tsx";
@@ -102,9 +103,9 @@ if (unsaid !== undefined) {
   // Known once the rules are read, below.
   let runsWhenAsked = (_rule: string): boolean | null => null;
   // Races, and the signing of their lines: Nate passed the walk, Dec 11, "2. Done."
-  const host = hostedPlace({ fetch: get, go, running: running ?? null, races: true, more, ran: (y) => runs?.note(yesStep(++steps, y.rule, y.said, y)), ...(role === "member" ? { built: { files: rulesetFiles, at: builtAt } } : {}) });
+  const host = hostedPlace({ mine: role === "owner", fetch: get, go, running: running ?? null, races: true, more, ran: (y) => runs?.note(yesStep(++steps, y.rule, y.said, y)), ...(role === "member" ? { built: { files: rulesetFiles, at: builtAt } } : {}) });
   const races = host.race;
-  runs = runBook({ races: async () => (races ? ((l) => ("why" in l ? null : l.races))(await races.look()) : null), brief: () => briefOf(get), asked: (rule) => runsWhenAsked(rule) });
+  runs = runBook({ mine: role === "owner", ...runsRead(races, get), asked: (rule) => runsWhenAsked(rule) });
   // A race begun here goes into the book as it starts, so the pane and Current work follow it live.
   if (races) {
     const run = races.run.bind(races);
@@ -112,7 +113,7 @@ if (unsaid !== undefined) {
   }
   // A draft goes to the owner by Send to owner, and the owner's Rules shows what was sent: the orchestrator's call, Dec 11, B.
   const sent = role === "owner" ? { inbox: inbox(get) } : { outbox: outbox(get) };
-  const door = rulesDoor({ me, owner, owners: forms, store: localStorage, host, drafter: drafterOf({ handle, github, name }), ...sent });
+  const door = rulesDoor({ me, owner, owners: forms, store: localStorage, host, drafter: drafterOf({ handle, github, name }), standing: role, raced: { rules: () => runs?.raced() ?? [], watch: (f) => runs?.watch(f) }, ...sent });
   // A rule to sign is in Rules, so the page opens there, and Rules is told of it once.
   let sign = toSign.take();
   if (sign !== null) opensOnRules(window, true);

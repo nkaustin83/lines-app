@@ -19,17 +19,18 @@ export type Updating = { readonly rule: string; readonly since: number };
 /** Until when a race waits, in ms, or null when it need not: for any rule's change, since any of them ends in a deploy that could cut it off. */
 export const raceWaitsUntil = (updating: Updating | null | undefined): number | null => (updating ? updating.since + RACE_WAITS_MS : null);
 
+type Told = { signed: boolean; runs: boolean; /** It runs only when asked. */ asked?: boolean; /** The owner reads it, who alone signs, and whose Vercel it is. */ mine: boolean };
 /** What a rule's row says of it. `signed` is whether it has signed lines; `runs` whether it is on and accepted. */
-export function liveWords(live: Live | undefined, id: string, { signed, runs, asked = false }: { signed: boolean; runs: boolean; /** It runs only when asked. */ asked?: boolean }): string | null {
+export function liveWords(live: Live | undefined, id: string, { signed, runs, asked = false, mine }: Told): string | null {
   if (!live) return null;
   if (live.at === "updating") return "Lines is updating with this change. You can keep working.";
-  if (live.at === "slow") return "The running Lines does not have this change yet. Look at its last deploy on Vercel.";
+  if (live.at === "slow") return `The running Lines does not have this change yet. ${mine ? "Look" : "The owner can look"} at its last deploy on Vercel.`;
   if (!runs) return "Lines has this change now.";
-  const next = liveNext({ signed, runs, asked });
+  const next = liveNext({ signed, runs, asked, mine });
   return `${id} is live.${next ? ` ${next}` : ""}`;
 }
 /** What can be done with a rule that is live, or nothing: the row says it, and so does the lap that ended there. */
-export const liveNext = ({ signed, runs, asked = false }: { signed: boolean; runs: boolean; asked?: boolean }): string | null => (!runs ? null : signed ? "Your coding agent can ask it now." : asked ? "Your coding agent can ask it once you sign its lines." : null);
+export const liveNext = ({ signed, runs, asked = false, mine }: Told): string | null => (!runs ? null : signed ? "Your coding agent can ask it now." : asked ? `Your coding agent can ask it once ${mine ? "you sign" : "the owner signs"} its lines.` : null);
 
 /** When a change that came by a pull request was first seen on the branch, for each rule: kept, so a reload does not start its clock again. */
 export type Seen = { read(): unknown; keep(seen: Record<string, { yes: number; at: number; in: boolean }>): void };

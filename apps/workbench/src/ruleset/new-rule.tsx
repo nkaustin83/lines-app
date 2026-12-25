@@ -12,12 +12,12 @@ import { type Form, TYPE_WORDS, TYPES } from "./types.ts";
 const focus = (el: HTMLElement | null) => el?.focus({ preventScroll: true });
 const CARD = "wx-btn grid h-full min-w-0 content-start gap-2 whitespace-normal rounded-lg border border-border-2 bg-surface p-4 text-left hover:border-text";
 
-const WHERES: readonly { where: Where; what: string }[] = [
-  { where: "brief", what: "The Brief asks it about each new issue, and brings you the answer." },
+const wheres = (mine: boolean): readonly { where: Where; what: string }[] => [
+  { where: "brief", what: `The Brief asks it about each new issue, and brings ${mine ? "you" : "the owner"} the answer.` },
   { where: "asked", what: "Nothing runs it by itself. Your coding agent asks it when it needs an answer." },
 ];
 
-export function NewRule({ brief, elsewhere = false, onStart, onBack }: { brief: BriefAt; /** The rules are kept in a repo this Lines does not run. */ elsewhere?: boolean; onStart: (form: Form, where: Where) => void; onBack: () => void }) {
+export function NewRule({ brief, mine, elsewhere = false, onStart, onBack }: { brief: BriefAt; /** The owner reads it, to whom alone the Brief brings anything. */ mine: boolean; /** The rules are kept in a repo this Lines does not run. */ elsewhere?: boolean; onStart: (form: Form, where: Where) => void; onBack: () => void }) {
   const [form, setForm] = useState<Form | null>(null);
   return (
     <div data-new-rule={form ?? "type"} className="grid gap-4">
@@ -32,7 +32,7 @@ export function NewRule({ brief, elsewhere = false, onStart, onBack }: { brief: 
       </header>
       <div className={cx("grid max-w-[46rem] gap-3", form ? "grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))]" : "grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))]")}>
         {form
-          ? WHERES.filter((w) => w.where === "asked" || brief).map((w) => (
+          ? wheres(mine).filter((w) => w.where === "asked" || brief).map((w) => (
               <button key={w.where} type="button" data-where={w.where} className={CARD} onClick={() => onStart(form, w.where)}>
                 <span className="text-base font-label text-balance">{WHERE_WORDS[w.where]}</span>
                 <span className="text-sm text-text-2"><Sentences words={elsewhere ? WHERE_ELSEWHERE[w.where] : w.what} /></span>

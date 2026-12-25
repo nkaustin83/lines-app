@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 
 import type pg from "pg";
 
+import { gaveNoAnswer } from "../../../../apps/workbench/server/no-answer.ts";
 import { TABLES_SQL } from "./tables-sql.generated.ts";
 
 /** Which tables.sql a database was last made by, by its SHA-256. A new tables.sql runs once; the same one never again. */
@@ -49,16 +50,27 @@ export async function makeLinesTables(db: TablesDb, sql: string = TABLES_SQL): P
   return "made";
 }
 
+/**
+ * How long each step of making the tables may take, and over HTTP all of them, where any other question has ANSWER_MS, 10 seconds: the lock, since a second copy waits
+ * there for the first one's whole transaction, and each statement of tables.sql. Before a statement goes in that may take long on a big
+ * table, such as an index on one that is there already, or a change to every row: one that takes longer than this is taken back, tried again
+ * RETRY_MS later, and never done. It holds its table too, so others' questions of that table wait, and are given up at 10 seconds. Such a
+ * change needs a way of its own. tables.test.ts lets no new kind of statement in unseen. It is said here and not in tables.sql, since a word
+ * more there changes its fingerprint, and every copy would run the whole file again.
+ */
+export const TABLES_MS = 60_000;
+
 /** How long a copy that could not make its tables waits before it tries again. */
 export const RETRY_MS = 30_000;
 
 /**
  * Makes the tables once in this process, before what `then` does. A failure is said in the log, and what follows goes on:
  * on a database whose tables are there, nothing is lost, and on one where they are not, its question says what is
- * missing. It tries again after RETRY_MS, never on every question.
+ * missing. It tries again after RETRY_MS, never on every question. Whoever waited on a try that failed is handed what
+ * stopped it, and never a throw.
  */
-export function once(make: () => Promise<unknown>, now: () => number = Date.now): () => Promise<void> {
-  let made: Promise<void> | null = null;
+export function once(make: () => Promise<unknown>, now: () => number = Date.now): () => Promise<unknown> {
+  let made: Promise<unknown> | null = null;
   let failedAt = -Infinity;
   return () => {
     if (made !== null) return made;
@@ -71,15 +83,23 @@ export function once(make: () => Promise<unknown>, now: () => number = Date.now)
         console.error(`Lines could not make its tables${typeof code === "string" && /^\w{1,20}$/.test(code) ? ` (${code})` : ""}. It tries again in ${RETRY_MS / 1000} seconds.`);
         failedAt = now();
         made = null;
+        return error;
       },
     );
     return made;
   };
 }
 
+/** A question as pg takes it, with TABLES_MS to answer in. pg reads the limit from the question itself; its types do not say so. */
+const patiently = (text: string, values?: unknown[]) => Object.assign({ text, values }, { query_timeout: TABLES_MS });
+
 type Callback = (error: Error | undefined, client?: pg.PoolClient, done?: (release?: unknown) => void) => void;
 
-/** The standard driver's pool, made to make the tables before its first question, by promise or by callback. */
+/**
+ * The standard driver's pool, made to make the tables before its first question, by promise or by callback. Where the
+ * database gave no answer as they were made, that question fails at once with the same error: it would only wait out a
+ * connection of its own, 10 seconds more, for the same silence. Any other failure lets it go on, as `once` says.
+ */
 export function tablesFirst(pool: pg.Pool, make: typeof makeLinesTables = makeLinesTables, now: () => number = Date.now): pg.Pool {
   // pg-pool's own connect, by promise or, as its query calls it, by callback. Making the tables uses it as it was.
   const own = pool.connect.bind(pool) as unknown as { (): Promise<pg.PoolClient>; (callback: Callback): void };
@@ -91,8 +111,7 @@ export function tablesFirst(pool: pg.Pool, make: typeof makeLinesTables = makeLi
         async inOne(statements) {
           await client.query("BEGIN");
           try {
-            for (const [text, params] of statements) await client.query(text, params);
-            await client.query("COMMIT");
+            for (const [text, params] of [...statements, ["COMMIT"] as const]) await client.query(patiently(text, params));
           } catch (error) {
             await client.query("ROLLBACK").catch(() => undefined);
             throw error;
@@ -103,9 +122,13 @@ export function tablesFirst(pool: pg.Pool, make: typeof makeLinesTables = makeLi
       client.release();
     }
   }, now);
+  const ready = async () => {
+    const stopped = await first();
+    if (gaveNoAnswer(stopped)) throw stopped;
+  };
   pool.connect = ((callback?: Callback) => {
-    if (callback === undefined) return first().then(() => own());
-    void first().then(() => own(callback));
+    if (callback === undefined) return ready().then(() => own());
+    void ready().then(() => own(callback), (error: Error) => callback(error, undefined, () => undefined));
     return undefined;
   }) as unknown as typeof pool.connect;
   return pool;

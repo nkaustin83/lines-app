@@ -1,5 +1,5 @@
 // What the Brief does on GitHub, all of it through the one door. A stand-in GitHub is what the proofs use.
-import { briefRepo, callGitHub, issueAt, OutsideRefusedError } from "./outside";
+import { briefRepo, callGitHub, GitHubError, issueAt, OutsideRefusedError } from "./outside";
 
 export interface Issue {
   /** owner/repo#12 */
@@ -16,11 +16,6 @@ export interface Issues {
   open(): Promise<Issue[]>;
   /** Each subject's title. One it cannot read is left out. */
   titles(subjects: readonly string[]): Promise<ReadonlyMap<string, string>>;
-}
-
-/** The status and what was being done: none of GitHub's own words, which could quote an issue. */
-export class GitHubError extends Error {
-  override readonly name = "GitHubError";
 }
 
 async function ok(response: Response, did: string): Promise<Response> {

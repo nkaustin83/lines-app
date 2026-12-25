@@ -8,6 +8,7 @@
 import { answer, bodyOf, no, type Route } from "./hosted.ts";
 import type { PeoplePool } from "./people.ts";
 import { AT, member, type Outside } from "./sign-in.ts";
+import { asking, stepOf, trouble } from "./trouble.ts";
 
 export const KEPT = `${AT}/kept`;
 
@@ -20,7 +21,8 @@ export const FOLLOWS: readonly string[] = ["open", "pin", "unpin"];
 export const MOST_USES = 500;
 /** No kind may be larger than this, as JSON. */
 export const MOST_CHARS = 256_000;
-const NO_DATABASE = "This Lines could not reach its database, so this was kept in your browser only.";
+const MAY_BE_HERE_ONLY = "What you keep may be in your browser only.";
+const NOT_YET_FORGOTTEN = "What it keeps for you may still be there. Forget it again in a minute.";
 
 /** A person with no row is no one Lines keeps anything for. */
 const NO_ROW = "Sign in again, so Lines can keep this for you.";
@@ -49,7 +51,7 @@ export async function rowOf(query: Query, who: { id: string }): Promise<string |
 }
 
 export function keptRoutes(pool: () => PeoplePool, outside: Outside): Route[] {
-  const query = async (sql: string, values: unknown[] = []) => (await pool().query(sql, values)).rows;
+  const query = (sql: string, values: unknown[] = []) => asking("the database", async () => (await pool().query(sql, values)).rows);
 
   /** The signed-in person's own rows: each kind, and when it was last kept. */
   const read = member(async (_request, who) => {
@@ -67,36 +69,36 @@ export function keptRoutes(pool: () => PeoplePool, outside: Outside): Route[] {
 
   /** Keep one kind, in place of what was kept; null takes it away. Or forget every kind. Their own, always. */
   const write = member(async (request, who) => {
-    const mine = await rowOf(query, who).catch(() => undefined);
-    if (mine === undefined) return no(503, NO_DATABASE);
-    if (!mine) return no(401, NO_ROW);
     const b = await bodyOf(request);
+    const step = stepOf(request, b?.["do"] === "forget" ? NOT_YET_FORGOTTEN : MAY_BE_HERE_ONLY);
+    step.doing = b?.["do"] === "forget" ? "forget" : "keep";
+    try {
+      return await done(b, who);
+    } catch (e) {
+      return trouble(e, step);
+    }
+  }, outside);
+  const done = async (b: Record<string, unknown> | null, who: { id: string }): Promise<Response> => {
+    const mine = await rowOf(query, who);
+    if (!mine) return no(401, NO_ROW);
     if (b?.["do"] === "forget") {
-      try {
-        await query(`delete from "lines_kept" where "userId" = $1`, [mine]);
-        return answer(200, { forgot: true });
-      } catch {
-        return no(503, "This Lines could not reach its database, so nothing was forgotten. Try again.");
-      }
+      await query(`delete from "lines_kept" where "userId" = $1`, [mine]);
+      return answer(200, { forgot: true });
     }
     const { do: what, kind, value } = b ?? {};
     if (what !== "keep" || !isKind(kind)) return no(400, "That is not something Lines keeps. Nothing changed.");
     const kept = value === null ? null : keptOf(kind, value);
     if (value !== null && kept === null) return no(400, "That is not something Lines keeps. Nothing changed.");
     if (kept && JSON.stringify(kept).length > MOST_CHARS) return no(400, "That is too much to keep here. It stays in your browser.");
-    try {
-      if (kept === null || kept.length === 0) await query(`delete from "lines_kept" where "userId" = $1 and "what" = $2`, [mine, kind]);
-      else
-        await query(
-          `insert into "lines_kept" ("userId", "what", "value") values ($1, $2, $3)
-           on conflict ("userId", "what") do update set "value" = excluded."value", "at" = now()`,
-          [mine, kind, JSON.stringify(kept)],
-        );
-      return answer(200, { kept: true });
-    } catch {
-      return no(503, NO_DATABASE);
-    }
-  }, outside);
+    if (kept === null || kept.length === 0) await query(`delete from "lines_kept" where "userId" = $1 and "what" = $2`, [mine, kind]);
+    else
+      await query(
+        `insert into "lines_kept" ("userId", "what", "value") values ($1, $2, $3)
+         on conflict ("userId", "what") do update set "value" = excluded."value", "at" = now()`,
+        [mine, kind, JSON.stringify(kept)],
+      );
+    return answer(200, { kept: true });
+  };
 
   return [
     { method: "GET", path: KEPT, handler: read },

@@ -2,19 +2,21 @@
 // /eve/v1/mcp, or one with a key, at /eve/v1/mcp-key. One tool, ask, with no model turn. Nate's G2 redo order, Dec 18: the agent signs in through Lines, the person's role is read again on every
 // call, and the tool is made from the one list every yes writes, so it can never fall out of step.
 //
-// Who is calling is the workbench's to say, by one function for each way in. agentCaller checks an access token, keyCaller a key,
+// Who is calling is the workbench's to say, by one function for each way in. callerAt checks an access token, keyCallerAt a key,
 // and both that the person has not pressed Disconnect, and that they are still let in. This file holds what comes after: the caller as eve takes one, what a
 // rule answers, and what the tool says of itself.
 import { decide, formOf, optionList, type CallLogEntry, type FlagLines, type Job, type Line, type Store } from "@eve-lines/lane";
 import type { Experimental_DecisionModel as DecisionModel } from "ai";
+import { HttpError } from "eve/channels/auth";
 
 import type { Connection, Outcome } from "../../../../apps/workbench/server/asks.ts";
 import { aboutACall, type Prices } from "./prices";
+import { StoreError } from "./store";
 
 /** What marks a call that came over MCP, so a tool can tell it from the Brief's own. */
 export const AGENT_AUTHENTICATOR = "lines-agent";
 
-/** A signed-in person's agent, as the workbench's agentCaller gives it. */
+/** A signed-in person's agent, as the workbench's callerAt gives it. */
 export interface AgentCaller {
   readonly userId: string;
   readonly handle: string;
@@ -22,7 +24,7 @@ export interface AgentCaller {
   readonly clientId: string;
 }
 
-/** A key's own person, as the workbench's keyCaller gives it. The key itself is never in it. */
+/** A key's own person, as the workbench's keyCallerAt gives it. The key itself is never in it. */
 export interface KeyCaller {
   readonly userId: string;
   readonly handle: string;
@@ -32,27 +34,52 @@ export interface KeyCaller {
   readonly name: string;
 }
 
+/** What a check says where it lets no one in. "ended" and "waits": Lines looked, and the answer is no. "unread": it could not look. */
+export type NotIn = "ended" | "waits" | "unread";
+
+/** What an application is told where Lines could not look: true of a silent database and of a fault of Lines' own. */
+export const COULD_NOT_CHECK = "This Lines could not check who is asking. Nothing was asked. Ask again in a minute.";
 /**
- * eve's AuthFn for a channel, around one of the workbench's checks. No one, for any reason, is null, and eve answers 401 before
- * any tool is listed or run. A check that throws lets no one in. eve does not tell a tool which channel it was called on, so the
- * way in, and which application it is, go with the caller.
+ * How long a check may take in all. Each question to a silent database has its own limit, but a check asks several, one after another, and the
+ * first in a copy waits out the sign-in library's own start as well: 24 seconds, measured on Dec 24. A key's check is 14 without that.
  */
-function letIn<Caller extends { readonly userId: string; readonly role: string }>(what: string, check: (request: Request) => Promise<Caller | null>, of: (who: Caller) => Readonly<Record<string, string>>) {
+const CHECK_MS = 15_000;
+const couldNotCheck = () => new HttpError(503, { code: "unread", message: COULD_NOT_CHECK, headers: { "retry-after": "60" } });
+
+/**
+ * eve's AuthFn for a channel, around one of the workbench's checks. Only a caller is let in, never a word and never a throw, and eve
+ * answers before any tool is listed or run. The orchestrator's rule of Dec 24:
+ * - 401, by null, only where Lines looked and the answer is no. An application may then throw its key away, or start a new sign-in.
+ * - 503, and no offer of a sign-in, for everything else that goes wrong, a fault of Lines' own among it: the key may be as good as ever.
+ * - A Lines with no database, or one that may not reach it, is a 401. No one can hold a key to it, and a minute would not help.
+ *
+ * eve does not tell a tool which channel it was called on, so the way in, and which application it is, go with the caller.
+ */
+function letIn<Caller extends { readonly userId: string; readonly role: string }>(what: string, check: (request: Request) => Promise<Caller | NotIn>, of: (who: Caller) => Readonly<Record<string, string>>) {
   return async (request: Request) => {
-    let who: Caller | null;
+    let who: Caller | NotIn | "late";
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      who = await check(request);
+      // It only reads, so one that is late is left to end by itself, and lets no one in.
+      who = await Promise.race([check(request), new Promise<"late">((late) => void (timer = setTimeout(late, CHECK_MS, "late")))]);
     } catch (error) {
       // The name alone: a message could quote a token, a key or a query.
       console.error(`${what} could not be checked: ${error instanceof Error ? error.name : "unknown"}`);
-      return null;
+      if (error instanceof StoreError) return null;
+      throw couldNotCheck();
+    } finally {
+      clearTimeout(timer);
     }
-    if (who === null) return null;
+    if (who === "unread" || who === "late") {
+      console.error(`${what} could not be checked${who === "late" ? ` in ${CHECK_MS / 1000} seconds` : ""}.`);
+      throw couldNotCheck();
+    }
+    if (typeof who === "string") return null;
     return { authenticator: AGENT_AUTHENTICATOR, principalId: who.userId, principalType: "user", attributes: { role: who.role, ...of(who) } };
   };
 }
-export const agentAuth = (check: (request: Request) => Promise<AgentCaller | null>) => letIn("An agent's sign-in", check, (who) => ({ way: "signed-in", id: who.clientId }));
-export const keyAuth = (check: (request: Request) => Promise<KeyCaller | null>) => letIn("A key", check, (who) => ({ way: "key", id: who.keyId, name: who.name }));
+export const agentAuth = (check: (request: Request) => Promise<AgentCaller | NotIn>) => letIn("An agent's sign-in", check, (who) => ({ way: "signed-in", id: who.clientId }));
+export const keyAuth = (check: (request: Request) => Promise<KeyCaller | NotIn>) => letIn("A key", check, (who) => ({ way: "key", id: who.keyId, name: who.name }));
 
 /**
  * The check, with where a stranger's agent is sent to sign in: eve tells it, in a 401 and at /.well-known/oauth-protected-resource.

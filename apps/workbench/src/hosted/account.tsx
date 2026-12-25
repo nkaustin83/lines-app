@@ -4,6 +4,7 @@
 import { Button, Notice, Tag } from "@wxbase/ui";
 import { useState } from "react";
 
+import { Sentences } from "../ruleset/sentences.tsx";
 import type { WayName, WaysDoor } from "./ways-door.ts";
 import { WaysIn } from "./ways-in.tsx";
 
@@ -55,7 +56,11 @@ export function AccountPanel({ me, ways, came = null, go, forget }: { me: Me; wa
           {sure ? <p className="m-0 text-sm">This deletes your pins, notes and what Suggested is ranked from, here and on every device. It cannot be undone.</p> : null}
         </div>
       ) : null}
-      {why ? <Notice kind="warning">{why}</Notice> : null}
+      {why ? (
+        <Notice kind="warning">
+          <Sentences words={why} />
+        </Notice>
+      ) : null}
     </section>
   );
 }

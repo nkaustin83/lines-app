@@ -13,16 +13,17 @@ import type { RaceKit } from "../server/race.ts";
 import type { Auth } from "../server/sign-in.ts";
 import { owner } from "../src/page.ts";
 import { rulesetFiles } from "../src/rules/rule-files.ts";
+import { madeUpDatabase } from "./made-up-database.ts";
 
 const ADDRESS = "https://lines.example";
 const TOKEN = "made-up-token";
 const REPO = { owner, repo: "lines" };
 
 /** What the walk keeps between its screens, for this tab. */
-type Kept = { who: string | null; files: Record<string, string> | null; messages: string[]; races: Record<string, unknown>[]; running: string; last: string };
+type Kept = { who: string | null; files: Record<string, string> | null; messages: string[]; races: Record<string, unknown>[]; labels: Record<string, unknown>[]; running: string; last: string };
 const KEY = "lines-walk";
 const kept: Kept = (() => {
-  const fresh = { who: null, files: null, messages: [], races: [], running: "the-first", last: "the-first" };
+  const fresh = { who: null, files: null, messages: [], races: [], labels: [], running: "the-first", last: "the-first" };
   try {
     return { ...fresh, ...(JSON.parse(sessionStorage.getItem(KEY) ?? "{}") as Partial<Kept>) };
   } catch {
@@ -99,25 +100,7 @@ const kit = {
   readRuleset,
   taps: async () => ({ from: "private", cases: [] }),
   ask: {},
-  // The database: a list of races.
-  pool: () => ({
-    async query(sql: string, values: unknown[] = []) {
-      const [id, b, c, d] = values;
-      if (sql.startsWith("insert")) kept.races.unshift({ id, rule: b, by: c, cap_usd: d, started_at: new Date().toISOString(), ended_at: null, why: null, run: null });
-      if (sql.startsWith("update lines_races set progress")) {
-        Object.assign(kept.races.find((r) => r["id"] === id && r["ended_at"] === null) ?? {}, { progress: JSON.parse(String(b)) });
-        keep();
-      }
-      if (sql.startsWith("update lines_races set ended_at = now(), why = $2")) {
-        const row = kept.races.find((r) => r["id"] === id);
-        Object.assign(row ?? {}, { ended_at: new Date().toISOString(), why: b, run: c ? JSON.parse(String(c)) : null, ...(d ? { progress: JSON.parse(String(d)) } : {}) });
-        keep();
-        return { rows: row ? [row] : [] };
-      }
-      if (sql.startsWith("select * from lines_races where id")) return { rows: kept.races.filter((r) => r["id"] === id) };
-      return { rows: sql.startsWith("select") ? kept.races : [] };
-    },
-  }),
+  pool: () => madeUpDatabase(kept, keep),
 } as unknown as RaceKit;
 
 const env: Record<string, string | undefined> = { BETTER_AUTH_URL: ADDRESS, LINES_ADMINS: `${owner}:1`, LINES_RULES_REPO: `${REPO.owner}/${REPO.repo}`, LINES_RULES_BRANCH: "main", LINES_REPO: `${owner}/shop` };

@@ -18,7 +18,7 @@ import type { RunBook } from "./runs.ts";
 import { type Drafted, findRules, historyAbout, type Matcher, trailOf } from "./trail.ts";
 
 /** The rules on the page, and how the floats read them. None: Rules is empty. */
-export type RulesRead = { rules: readonly ReadRule[]; readAt: string; more?: More; how?: string; /** What Find heads them with, where that is not "Rules" alone. */ heads?: string; /** The owner's yeses, oldest first: the trail, and who signed. */ yeses?: readonly Yes[] };
+export type RulesRead = { rules: readonly ReadRule[]; readAt: string; more?: More; how?: string; /** What Find heads them with, where that is not "Rules" alone. */ heads?: string; /** The owner's yeses, oldest first: the trail, and who signed. */ yeses?: readonly Yes[]; /** The owner reads them. To anyone else, what only the owner may do names the owner. */ mine: boolean };
 type Options = {
   owner: string | undefined;
   /** Null while they are not known: `first` is the wait for them. */
@@ -65,7 +65,7 @@ export function linesSeam({ owner, rules, now = () => new Date().toISOString(), 
   const isRule = (p: Pointer) => p.app === "lines" && p.type === "rule";
   const none = (what: string) => Promise.reject(new Error(`Lines has no ${what} yet.`));
   /** The rules, or null while they are not known. With none given, there are none, and that is known. */
-  const read = (): RulesRead | null => (rules ? rules() : { rules: [], readAt: now() });
+  const read = (): RulesRead | null => (rules ? rules() : { rules: [], readAt: now(), mine: false });
   /**
    * The rules, once they are known, or null where they could not be read: the one way to them for whatever asks the seam. The page on the
    * stage says itself that they are being read, or could not be, and is drawn once they are. For a float the base asks once and keeps what it
@@ -105,7 +105,9 @@ export function linesSeam({ owner, rules, now = () => new Date().toISOString(), 
     // signing them stays the owner's typed press on the race panel.
     events: (id, listen) => (runs ? runs.events(id, listen) : () => {}),
     run: async (id: string): Promise<Run> => runs?.run(id) ?? none(`run ${id}`),
-    runs: async (): Promise<Run[]> => runs?.runs() ?? [],
+    // The base asks once as Runs opens, and says "No runs yet." of an empty list. So the list is given once it is known: until then the page
+    // says that the runs are being read, or could not be, in its own words: shell/frame.tsx.
+    runs: async (): Promise<Run[]> => (await runs?.known(), runs?.runs() ?? []),
     outputs: async (id: string): Promise<Output[]> => runs?.outputs(id) ?? [],
     // Needs you tells the truth: what waits on the owner. With nothing, no card, and the Brief's own words stay.
     feed: async (): Promise<Feed> => (shell ? shell.feed(await shell.read()) : { app: "lines", asOf: now(), cards: [] }),
@@ -114,7 +116,7 @@ export function linesSeam({ owner, rules, now = () => new Date().toISOString(), 
     // its own. No line carries an act, so the base shows no Undo by it: Undo stays a press in Rules.
     history: async (about?: Pointer): Promise<HistoryEntry[]> => {
       const got = about && ofRules(about) ? await readFor(about) : read();
-      return historyAbout(trailOf(got?.yeses ?? [], drafted(), (id) => got?.more?.(id)?.asked === true), about);
+      return historyAbout(trailOf(got?.yeses ?? [], got?.mine === true, drafted(), (id) => got?.more?.(id)?.asked === true), about);
     },
     resume: async (): Promise<Outcome> => ({ outcome: "refused", why: "Lines has no run to pick up. Nothing changed." }),
     undo: async (): Promise<Outcome> => ({ outcome: "refused", why: "Lines has nothing to take back yet. Nothing changed." }),

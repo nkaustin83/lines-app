@@ -1,5 +1,6 @@
 // What a race is, to the page: what it would ask, what it cost, what it found, and how its lines read in words. Where one is
 // run is given: the hosted workbench's server, or the lab's, which pretends.
+import { costNothing } from "../refused.ts";
 import type { Converted } from "./convert.ts";
 import type { Form, SidedLine } from "./types.ts";
 
@@ -16,9 +17,11 @@ export type Misses = { oneLow: number; oneHigh: number; moreLow: number; moreHig
 /** The other rule whose cases these were, and how the two did on the ones both answered. */
 export type SameAs = { rule: string; ranAt: string; left: number; models: readonly { id: string; cases: number; right: number; wasRight: number }[] };
 export type RacedModel = { id: string; asked: number; failed: number; right: number; rightRate: number | null; lowestRate: number | null; spentUsd: number; line: RaceLine | null; why: string | null; /** A Flag's two sides. Its own line is null. */ sides?: Readonly<Record<Side, RacedSide>>; /** How many real yeses a sure no would have let past. */ letPast?: number | null; misses?: Misses };
-export type Race = { id: string; rule: string; by: string; startedAt: string; endedAt: string | null; why: string | null; /** A race as it goes, numbers only, as the server keeps it. */ progress?: import("./race-track.tsx").RaceProgress | null; run: { models: readonly RacedModel[]; spentUsd: number; capUsd: number; stopped: string | null; cases: Readonly<Record<string, number>>; ranAt?: string; form?: Form; levels?: readonly string[]; /** The answers it is never sure of, at any score. */ askOnly?: readonly string[]; sameAs?: SameAs } | null };
+export type Race = { id: string; rule: string; by: string; startedAt: string; endedAt: string | null; why: string | null; /** A race as it goes, numbers only, as the server keeps it. */ progress?: import("./race-track.tsx").RaceProgress | null; /** Why what it found may not be kept, in the server's words. Nothing is signed from one that is not. */ notKept?: string; run: { models: readonly RacedModel[]; spentUsd: number; /** Answers that came with no bill. */ unbilled?: number; capUsd: number; stopped: string | null; cases: Readonly<Record<string, number>>; ranAt?: string; form?: Form; levels?: readonly string[]; /** The answers it is never sure of, at any score. */ askOnly?: readonly string[]; sameAs?: SameAs } | null };
 export type RaceLook = { models: readonly RaceModel[]; capUsd: number; mostUsd: number; repo: string | null; taps: boolean; can: boolean; /** Who looks may start one. A member may only read. */ may?: boolean; /** How many cases each rule has labeled by a person, wb-14. */ labeled?: Readonly<Record<string, number>>; /** The owner looks: they alone may list the issues a sure no would let past. */ owner?: boolean; /** Other rules whose race's cases this one could use, and how many. */ others?: readonly { rule: string; cases: number; ranAt: string; /** The models that race was run on. */ models?: readonly string[] }[]; races: readonly Race[] };
 export type Refusal = { why: string };
+/** A reason, as a sentence that ends. */
+export const ends = (why: string): string => (/[.?!]$/.test(why) ? why : `${why}.`);
 
 /** wb-14: what labeling a rule shows: its question and options, the counts so far, and the next closed issues with no label. */
 export type LabelLook = { rule: string; form?: Form; question: string; options: readonly { id: string; sentence: string }[]; wayOut: string | null; repo: string; labeled: number; byOption: Readonly<Record<string, number>>; next: readonly { id: string; title: string; body: string }[] };
@@ -30,7 +33,7 @@ export type LabelDoor = {
 
 export type RaceDoor = {
   /** With the rule a panel is for, the other races whose cases it could use too. A page watching a race asks with none. */
-  look(rule?: string): Promise<RaceLook | Refusal>;
+  look(rule?: string, /** Ends the read, for one that waits no longer. */ signal?: AbortSignal): Promise<RaceLook | Refusal>;
   plan(want: RaceWant): Promise<RacePlan | Refusal>;
   run(want: RaceWant, go: { estimateUsd: number; capUsd: number; typed: string; plan?: string | undefined }): Promise<Race | Refusal>;
   /** `sides` is which sides of a Flag are signed. A Sort and a Rate name none. */
@@ -49,6 +52,25 @@ export function money(usd: number): string {
     return `${n} ${n === 1 ? "cent" : "cents"}`;
   }
   return `$${usd.toFixed(2)}`;
+}
+/**
+ * What was spent, as sure only where Lines can know it. A call that failed, or came back with no bill, may have cost something, and so may
+ * one that was cut off.
+ */
+export const spentAtLeast = (usd: number): string => (usd > 0 ? `${money(usd)} or more` : "not known");
+type Told = { unbilled?: number; models: readonly { failed?: number; refused?: number; unbilled?: number; why?: string | null }[] };
+/** How many of a model's failed calls the Gateway said no to, which cost nothing. Where nobody counted them, a race's why names its first call alone. */
+export const refusedOf = (m: Told["models"][number]): number => m.refused ?? (costNothing(m.why ?? "") ? 1 : 0);
+export const costIsSure = (of: Told): boolean => !of.unbilled && of.models.every((m) => (m.failed ?? 0) <= refusedOf(m) && !m.unbilled);
+export const spentWords = (of: Told & { spentUsd: number }): string => (costIsSure(of) ? money(of.spentUsd) : spentAtLeast(of.spentUsd));
+
+const NOT_CALLED = /Nothing was called\.$/;
+/** What to say of a race that ended with nothing to show, and whether models may have been called for it. */
+export function lostWords(race: Pick<Race, "why" | "progress">): { why: string; called: boolean } {
+  const why = race.why ?? "It ended.";
+  if (NOT_CALLED.test(why)) return { why, called: false };
+  const usd = race.progress?.spentUsd ?? 0;
+  return { why: `${why} What it found is not kept. ${usd > 0 ? `It spent ${spentAtLeast(usd)}.` : "What it spent is not known."} Racing again costs again.`, called: true };
 }
 export const percent = (rate: number | null): string => (rate === null ? "none" : `${Math.floor(rate * 100)}%`);
 const all = (xs: readonly string[]) => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
@@ -78,10 +100,10 @@ export const measuredFirst = <M extends { id: string }>(models: readonly M[], me
  * What a rule's report says of the answers it is never sure of, as its form does, or null where there are none. Its way out is left out,
  * since picking that already hands the case to a person.
  */
-export function neverSure(never: readonly string[] | undefined, wayOut: string | null, asked: boolean): string | null {
+export function neverSure(never: readonly string[] | undefined, wayOut: string | null, { mine, asked }: { /** The owner reads it, whom alone the Brief asks. */ mine: boolean; asked: boolean }): string | null {
   const ids = (never ?? []).filter((id) => id !== wayOut);
   if (!ids.length) return null;
-  return asked ? `It is never sure of ${all(ids)}, at any score. At most, it answers ${all(ids)} as likely.` : `${all(ids)} only ${ids.length === 1 ? "asks" : "ask"} you, at any score: it never files ${ids.length === 1 ? "it" : "them"} by itself.`;
+  return asked ? `It is never sure of ${all(ids)}, at any score. At most, it answers ${all(ids)} as likely.` : `${all(ids)} only ${ids.length === 1 ? "asks" : "ask"} ${mine ? "you" : "the owner"}, at any score: it never files ${ids.length === 1 ? "it" : "them"} by itself.`;
 }
 
 /** A cap to begin with: the admin's own when the race fits well under it, and otherwise room for what it may really cost. */
@@ -97,3 +119,7 @@ export function dollars(typed: string): number | null {
 export const bestToSign = <M extends Pick<RacedModel, "line" | "sides" | "rightRate">>(models: readonly M[]): M | null => models.filter((m) => linesOfModel(m).length).sort((a, b) => (b.rightRate ?? 0) - (a.rightRate ?? 0))[0] ?? null;
 /** The newest race of a rule that found something. */
 export const lastOf = (races: readonly Race[], rule: string): Race | null => races.find((r) => r.rule === rule && r.run !== null) ?? null;
+/** A race of a rule that is going now, that a page can show. */
+export const goingOf = (races: readonly Race[], rule: string): Race | null => races.find((r) => r.rule === rule && r.endedAt === null) ?? null;
+/** Whether opening a rule's race has one to show: going, or the newest that found something. */
+export const opensOn = (races: readonly Race[], rule: string): boolean => Boolean(goingOf(races, rule)?.progress) || lastOf(races, rule) !== null;

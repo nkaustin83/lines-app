@@ -41,7 +41,7 @@ async function taps(blocks, all) {
   const slack = { channelId: "C0BRIEFLINES", request: async (op, body) => (op === "chat.update" && (now = body.blocks), { ok: true }) };
   for (const find of all) {
     const el = find(now);
-    await answerTap({ actionId: el.action_id, value: el.value, messageTs: "1.1", userId: "U0OWNER", principalId: OWNER }, slack);
+    await answerTap({ actionId: el.action_id, value: el.value, messageTs: "1.1", userId: "U0OWNER", principalId: OWNER, came: Date.now() }, slack);
   }
   return now;
 }

@@ -1,17 +1,63 @@
 // Posts one Brief, however it was started: by the owner's mention, or by the morning schedule.
-import type { CallLogEntry } from "@eve-lines/lane";
+import type { BriefRecord, CallLogEntry } from "@eve-lines/lane";
 
+import { gaveNoAnswer } from "../../../../apps/workbench/server/no-answer.ts";
 import { briefBlocks, briefCounts, type Block, type BriefCounts } from "./brief";
 import { jobs } from "./jobs";
 import { itemsOf, morningBrief, shutNow } from "./morning";
 import { refusalOf } from "./refused";
-import { theStore } from "./store";
+import { answersAgain, theStore } from "./store";
 
 export type Send = (message: { readonly text: string; readonly blocks: Block[] }) => Promise<{ readonly ok?: boolean; readonly error?: unknown }>;
 
 /** An error whose words a person may read: they hold nothing of an issue's. */
 export class BriefError extends Error {
   override readonly name = "BriefError";
+}
+
+/**
+ * Slack has the Brief, and Lines could not keep it, or does not know whether it did: a save that got no answer may have been done. Never
+ * said as a Brief that did not post.
+ */
+export class BriefNotKeptError extends Error {
+  override readonly name = "BriefNotKeptError";
+  constructor(mayBeKept: boolean, options?: ErrorOptions) {
+    super(`The Brief posted, but ${mayBeKept ? "it may not be kept" : "Lines could not keep it"}. The next one may ask the same again.`, options);
+  }
+}
+
+/** How long Lines waits after each save that failed before the next one, and when it begins no more: about a minute in all. */
+const AGAIN_MS = [2_000, 5_000, 10_000];
+const LAST_BEGINS_MS = 50_000;
+
+/**
+ * Keeps a Brief that Slack has. A save that got no answer may have been done, and one sent again would be there twice, so each one after
+ * the first looks for the Brief before it saves it.
+ */
+async function keepPosted(brief: BriefRecord): Promise<void> {
+  const began = Date.now();
+  let failed: unknown;
+  /** The last save got no answer. A look that fails says nothing either way. */
+  let mayBeKept = false;
+  for (const wait of [0, ...AGAIN_MS]) {
+    if (Date.now() - began + wait > LAST_BEGINS_MS) break;
+    if (wait > 0) await new Promise((soon) => setTimeout(soon, wait));
+    try {
+      const store = await theStore();
+      const there = wait > 0 && (await store.briefs()).some((one) => one.at === brief.at && one.repo === brief.repo);
+      if (there) return;
+      try {
+        await store.saveBrief(brief);
+        return;
+      } catch (error) {
+        mayBeKept = gaveNoAnswer(error);
+        throw error;
+      }
+    } catch (error) {
+      failed = error;
+    }
+  }
+  throw new BriefNotKeptError(mayBeKept, { cause: failed });
 }
 
 /**
@@ -31,7 +77,7 @@ export async function postBrief(send: Send, rules: readonly unknown[] = jobs): P
     if (response.ok) {
       // Saved only once it is posted. An issue counts as asked when a saved Brief holds it, so a Brief that never
       // reached Slack loses nothing: the next one asks again.
-      await (await theStore()).saveBrief(brief);
+      await keepPosted(brief);
       return briefCounts(items, brief.waiting);
     }
     refused = response.error;
@@ -55,8 +101,14 @@ export async function briefOnAsk(send: Send, tell: (text: string) => Promise<unk
   }
   running = true;
   try {
+    await answersAgain();
     await postBrief(send);
   } catch (error) {
+    if (error instanceof BriefNotKeptError) {
+      console.error(`${error.message} ${error.cause instanceof Error ? error.cause.name : "unknown"}`);
+      await tell(error.message);
+      return;
+    }
     console.error(`The Brief did not post: ${error instanceof Error ? `${error.name}: ${error.message}` : "unknown"}`);
     const why = error instanceof Error && ["BriefError", "GitHubError", "OutsideRefusedError", "StoreError"].includes(error.name) ? ` ${error.message}` : "";
     await tell(`The Brief did not post.${why} Mention me with the word brief to try again.`);

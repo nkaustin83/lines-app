@@ -150,7 +150,7 @@ else {
   // Its own store, so nothing of his own drafts in this browser is read or changed.
   const store = { getItem: (k: string) => sessionStorage.getItem(`lines-walk:${k}`), setItem: (k: string, v: string) => sessionStorage.setItem(`lines-walk:${k}`, v) };
   const door = signedIn
-    ? rulesDoor({ built, me, owner, store, host: hostedPlace({ fetch: ask, go, races: true, wait: () => new Promise((r) => setTimeout(r, 2000)) }), drafter: `${owner}, by hand` })
+    ? rulesDoor({ built, me, owner, store, host: hostedPlace({ mine: true, fetch: ask, go, races: true, wait: () => new Promise((r) => setTimeout(r, 2000)) }), drafter: `${owner}, by hand` })
     : readOnlyDoor({ built, owner, store, person: me.id, signIn: () => show("sign-in") });
   if (signedIn && !sessionStorage.getItem("lines-walk-draft")) {
     sessionStorage.setItem("lines-walk-draft", "made");

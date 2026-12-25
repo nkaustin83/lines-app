@@ -102,6 +102,20 @@ test("a yes to one thing is not a yes to another, nor to a rule that changed sin
   assert.deepEqual(wrote, []);
 });
 
+test("a draft of one's own is a person's to delete and no one else's, and nothing but its Delete is", async () => {
+  const wrote: Change[] = [];
+  const looked: string[] = [];
+  let now = 1000;
+  const change = changer({ owner: "nate", own: (k) => k === "draft-1", find: (k) => (looked.push(k), item({ key: k, state: "draft" })), write: async (_, what) => (wrote.push(what), "Done."), clock: () => now });
+  const bo = { kind: "person", id: "bo", name: "Bo" } as const;
+  assert.equal((await change("draft-1", "delete", false, bo)).outcome, "asks");
+  now += 600;
+  assert.deepEqual(await change("draft-1", "delete", true, bo), { outcome: "done", says: "Done." });
+  looked.length = 0;
+  for (const [key, what, who] of [["draft-1", "delete", { kind: "agent", name: "eve", actingFor: "bo" }], ["draft-1", "off", bo], ["rule:half", "delete", bo], ["sent:1", "delete", bo]] as const) assert.equal((await change(key, what, false, who as never)).outcome, "refused", `${key} ${what}`);
+  assert.deepEqual([wrote, looked], [["delete"], []], "refused before the rule is looked for");
+});
+
 test("what a rule cannot do is refused in words", async () => {
   const { change, at } = setUp();
   assert.deepEqual(await change("on", false), { outcome: "refused", why: "Only a rule that is off can be turned on. Nothing changed." });

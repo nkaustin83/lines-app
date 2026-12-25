@@ -13,9 +13,12 @@ import type { Route } from "./hosted.ts";
 import type { PeoplePool } from "./people.ts";
 
 export { type AgentKit, agentPlugins, AGENT_TABLES, ALLOW_PAGE, ASKED_SCOPES, CLIENT_AUTH, GRANTS, JWKS_TABLE } from "./agent-plugins.ts";
+import { answered } from "./heard.ts";
 import { rowOf } from "./kept.ts";
 import { keepTerminal, TERMINAL } from "./terminal-app.ts";
-import { account, authOf, type Outside, page } from "./sign-in.ts";
+import { gaveNoAnswer, NO_ANSWER, settingsUnread } from "./no-answer.ts";
+import { account, authOf, type Outside, page, say } from "./sign-in.ts";
+import { thrown } from "./trouble.ts";
 
 /**
  * What the plugin's metadata names that Lines never mounts, and the ways in that go with them; the token route's signing list for a
@@ -102,14 +105,27 @@ function at(request: Request, path: string, headers?: Headers): Request {
   return new Request(to, { method: request.method, headers, ...body } as RequestInit);
 }
 
+const UNREAD = "This Lines could not reach its database, so nothing was allowed. Try again from your application.";
+/** Once the sign-in server has the press, an Allow may be kept though its answer was lost. So this says nothing of what was allowed. */
+export const LOST = "This Lines could not reach its database. Try again from your application.";
 /**
  * The sign-in server's routes an agent and a person need, and no others: authorize, with Lines' own step in front of it; the token;
  * the Allow; a revoke; the keys; and the server's metadata where RFC 8414 puts it for an issuer with a path.
  */
 export function agentAuthRoutes(outside: Outside, pool?: () => PeoplePool): Route[] {
-  const sent = (request: Request, path = new URL(request.url).pathname, headers?: Headers) => {
+  /** In the words an application is answered in. */
+  const noAnswer = (why = UNREAD) => say(503, { error: "server_error", error_description: why });
+  const sent = async (request: Request, path = new URL(request.url).pathname, headers?: Headers, silent = () => noAnswer(LOST)): Promise<Response> => {
+    // A copy that has never read its settings cannot say that there is no sign-in server here.
+    if (settingsUnread()) return noAnswer();
     const auth = authOf(outside) as AgentAuth | null;
-    return auth && agentSignIn(outside.env) ? auth.handler(at(request, path, headers)) : Promise.resolve(new Response(null, { status: 404 }));
+    if (!auth || !agentSignIn(outside.env)) return new Response(null, { status: 404 });
+    try {
+      return await answered(() => auth.handler(at(request, path, headers)));
+    } catch (e) {
+      if (gaveNoAnswer(thrown(e))) return silent();
+      throw e;
+    }
   };
   /** Where a request is in the terminal app's name, its row and its link are put right first. It throws with no database. */
   const known = async (q: URLSearchParams): Promise<void> => {
@@ -156,10 +172,10 @@ export function agentAuthRoutes(outside: Outside, pool?: () => PeoplePool): Rout
     headers.delete("content-length");
     return new Request(url.href, { method: request.method, headers, ...(post ? { body: form.toString() } : {}) });
   };
-  const UNREAD = "This Lines could not reach its database, so nothing was allowed. Try again from your application.";
   const authorize = async (came: Request) => {
     let request = came;
     const who = await account(request, outside);
+    if (who === NO_ANSWER) return page(503, "Not connected", UNREAD);
     const role = who && who.role !== "waiting" ? who.role : who ? "waiting" : null;
     const first = signInFirst(request, role);
     if (first) return first;
@@ -174,7 +190,7 @@ export function agentAuthRoutes(outside: Outside, pool?: () => PeoplePool): Rout
       return page(503, "Not connected", UNREAD);
     }
     const asked = request;
-    return moved(await asking().run({ role }, () => sent(asked, undefined, asPageLoad(asked))));
+    return moved(await asking().run({ role }, () => sent(asked, undefined, asPageLoad(asked), () => page(503, "Not connected", UNREAD))));
   };
   // A client that signs in with its own key would have the server fetch that key set from an address it names. Claude Code signs in
   // as a public client and needs none, so a request that carries a client assertion is refused before the plugin sees it.
@@ -184,13 +200,14 @@ export function agentAuthRoutes(outside: Outside, pool?: () => PeoplePool): Rout
     try {
       await known(new URLSearchParams(body));
     } catch {
-      return Response.json({ error: "server_error", error_description: UNREAD }, { status: 503 });
+      return noAnswer();
     }
     return sent(request);
   };
   // Allow is held to one kind of access too: two Allow pages may be open at once, each from before the other was pressed.
   const consent = async (request: Request) => {
     const who = await account(request, outside);
+    if (who === NO_ANSWER) return noAnswer();
     const said = (await request.clone().json().catch(() => null)) as { accept?: unknown; oauth_query?: unknown } | null;
     if (who && said?.accept === true && typeof said.oauth_query === "string") {
       try {
@@ -199,7 +216,7 @@ export function agentAuthRoutes(outside: Outside, pool?: () => PeoplePool): Rout
         const not = await notThisKind(who, q);
         if (not) return Response.json({ error: "access_denied", error_description: not }, { status: 409 });
       } catch {
-        return Response.json({ error: "server_error", error_description: UNREAD }, { status: 503 });
+        return noAnswer();
       }
     }
     return sent(request);
@@ -209,6 +226,7 @@ export function agentAuthRoutes(outside: Outside, pool?: () => PeoplePool): Rout
   // An answer that is not the document, an error, an empty body, or anything not a JSON object, is a plain 502, never passed through
   // untrimmed, and it never throws: only agents' sign-in stops. A copy with no sign-in server for agents answers 404, as before.
   const metadata = async (request: Request) => {
+    if (settingsUnread()) return noAnswer();
     if (!authOf(outside) || !agentSignIn(outside.env)) return new Response(null, { status: 404 });
     let got: Response;
     try {

@@ -131,7 +131,7 @@ test("a count that cannot be made asks nothing; a row that cannot be written, or
   assert.deepEqual(said, ["MCP: an ask was answered and its row could not be kept: TypeError"]);
 });
 
-test("the caller carries its way in and its id, and never the key; one with neither is no connected application", async (t) => {
+test("the caller carries its way in and its id, and never the key; one with neither is no connected application", async () => {
   const key = `lines_${"k".repeat(64)}`;
   const request = new Request("https://lines.example/eve/v1/mcp-key", { method: "POST", headers: { authorization: `Bearer ${key}` } });
   const who = { userId: "u1", handle: "someone", role: "member", keyId: "key-1", name: "A script, laptop" };
@@ -141,9 +141,6 @@ test("the caller carries its way in and its id, and never the key; one with neit
   assert.deepEqual(askerOf({ session: { auth: { current } } }), KEYED);
   assert.deepEqual(askerOf({ session: { auth: { current: await agentAuth(async () => ({ userId: "u1", handle: "someone", role: "member", clientId: SIGNED_IN.id }))(request) } } }), SIGNED_IN);
   for (const odd of [undefined, {}, { session: { auth: { current: null } } }, { session: { auth: { current: { ...current!, authenticator: "slack" } } } }, { session: { auth: { current: { ...current!, attributes: {} } } } }, { session: { auth: { current: { ...current!, attributes: { way: "other", id: "x" } } } } }]) assert.equal(askerOf(odd), null);
-  const said = silent(t);
-  assert.equal(await keyAuth(async () => { throw new TypeError(`no ${key}`); })(request), null);
-  assert.deepEqual(said, ["A key could not be checked: TypeError"], "a check that throws lets no one in, and its message is not said");
 });
 
 /** eve's own channel at the key address, or today's, asked one thing, with the three tools the Brief has. */

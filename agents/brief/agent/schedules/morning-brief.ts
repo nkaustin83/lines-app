@@ -1,6 +1,6 @@
 import { defineSchedule } from "eve/schedules";
 
-import { briefChannel, linesEnvFresh, slackFetch } from "../lib/outside";
+import { briefChannel, settingsNow, slackFetch, whyNoMorning } from "../lib/outside";
 import { morningSaid, postBrief } from "../lib/post";
 import { zone } from "../lib/where";
 
@@ -13,15 +13,19 @@ export default defineSchedule({
   timezone: zone(),
   async run() {
     // What the setup page kept, read first, Phase D: a Vercel variable that is set still wins.
-    const env = await linesEnvFresh();
+    const now = await settingsNow();
+    const { env, read } = now;
     // Off until the admin sets LINES_MORNING to 1.
-    if (env.LINES_SPIKE !== "1" && env.LINES_MORNING !== "1") {
-      console.log("The morning Brief is off. Set LINES_MORNING to 1 to turn it on.");
+    const why = whyNoMorning(now);
+    if (why !== null) {
+      console.log(why);
       return;
     }
     const channel = briefChannel(env);
     const botToken = env.SLACK_BOT_TOKEN;
-    if (channel === null || !botToken) throw new Error("Set LINES_BRIEF_CHANNEL to a channel's id, and SLACK_BOT_TOKEN.");
+    if (channel === null || !botToken) {
+      throw new Error(read ? "Set LINES_BRIEF_CHANNEL to a channel's id, and SLACK_BOT_TOKEN." : "Lines could not read its settings, so it does not know where to post. No Brief was made.");
+    }
     const { callSlackApi } = await import("eve/channels/slack");
     const held = await postBrief(({ text, blocks }) =>
       callSlackApi({ api: { fetch: slackFetch() }, botToken, operation: "chat.postMessage", body: { channel, text, blocks: JSON.stringify(blocks) } }),

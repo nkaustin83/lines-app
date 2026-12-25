@@ -18,9 +18,12 @@ import config from "../../../../config/owner.json" with { type: "json" };
 
 import { appJwt, appKeyOf, installationToken, seal, unseal } from "../app-token.ts";
 import { answer, bodyOf, elsewhereOf, liveBranchOf, no, ownRepoOf, type Route, type Rules } from "../hosted.ts";
-import { forgetSetting, loadSettings, savedSetting, saveOwner, saveSetting, type Saved, secretIsMade, type SettingsPool } from "../settings.ts";
-import { account, addressOf, AT, atHome, codeCounted, type Env, fromAnother, fromHere, kept, keeps, type Outside, ownerAccount, sameSigner, waysOn } from "../sign-in.ts";
+import { CHECK_MS, inItsTime, NO_ANSWER } from "../no-answer.ts";
+import { forgetSetting, loadSettings, placeToAsk, saveApp, savedSetting, saveOwner, saveSetting, sealApp, type SealedApp, secretIsMade, type SettingsPool } from "../settings.ts";
+import { account, addressOf, AT, atHome, codeCounted, type Env, escaped, fromAnother, fromHere, kept, keeps, type Outside, ownerAccount, plainPage, sameSigner, waysOn } from "../sign-in.ts";
 import { ownerGitHub } from "../owner-file.ts";
+import { inTries, type Waits } from "../tries.ts";
+import { asking, logged, stepOf } from "../trouble.ts";
 import { hostedAppName, manifestFor } from "./manifest.ts";
 
 export const SETUP = `${AT}/setup`;
@@ -31,8 +34,13 @@ export const SETUP_PAGE = "/setup.html";
 /** The code's cookie, for 30 minutes: when it ends, and a keyed mark of that, so no one makes one up. */
 const OPEN = "lines.setup";
 const OPEN_SECONDS = 30 * 60;
-/** The manifest's state, for the 10 minutes a person may take at GitHub. */
+/** The manifest's state, for the hour GitHub gives a person to make the App and Lines to ask for its keys: docs.github.com, "Registering a GitHub App from a manifest". */
 const STATE = "lines.setup-state";
+/** In that cookie, in the place of who may ask for the keys: they were asked for. No one else's mark reads so, since each is 16 letters. */
+const SPENT = "sent";
+/** An org's name, as GitHub lets one be. */
+const ORG = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
+const STATE_SECONDS = 60 * 60;
 /** At most 5 tries of the code from one network in 10 minutes, counted as codes are. */
 const TRIES = 5;
 
@@ -51,6 +59,21 @@ export type SetupKit = {
   readonly rules?: Pick<Rules, "githubRepo" | "ownerChange"> | undefined;
   readonly now?: () => number;
 };
+
+/** How long the database is asked again while it is silent: before the App's keys are asked for, and once they are here. */
+const WAITS = { ask: { ms: CHECK_MS, every: 4_000, pause: 500 }, save: { ms: 18_000, every: 5_000, pause: 1_000 } };
+/** For a test that has less time. */
+export type Hurried = { readonly waits?: { readonly ask: Waits; readonly save: Waits } };
+/** Another look at the same address may still be keeping the keys for this long. */
+const KEEPING_MS = 60_000;
+/**
+ * An App's keys that GitHub gave and the database has not taken yet, sealed, by the state it was made under. This copy of the server alone has
+ * them, so the page, looked at again, offers them to the database again. They are here and not in the routes, which are made again when a
+ * setting changes.
+ */
+const OWED = new Map<string, { readonly app: SealedApp; readonly link: string; readonly at: number }>();
+/** The states whose code this copy has sent. Two looks of one browser at the same moment may hold the same place. */
+const SENT = new Set<string>();
 
 const WORDS = {
   locked: "This Lines already has its owner.",
@@ -81,7 +104,23 @@ const same = (a: string, b: string) => {
  */
 export const channelIdOf = (kept: string | undefined): string | null => (kept && /^[CG][A-Z0-9]{8,}$/.test(kept) ? kept : null);
 
-export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
+/** What a plain page says, each sentence whole on its line where it fits one. A link stands inside its own sentence. */
+type Said = string | readonly [before: string, linked: string, href: string];
+const saidPage = (status: number, said: readonly Said[]): Response =>
+  plainPage(status, "Not finished", `<p>${said.map((s) => `<span style="display:inline-block">${typeof s === "string" ? escaped(s) : `${escaped(s[0])}<a href="${escaped(s[2])}">${escaped(s[1])}</a>.`}</span>`).join(" ")}</p>`);
+const NO_DATABASE = "This Lines could not reach its database.";
+const LATER = "Reload this page in a minute.";
+const SEE_LATER = "Reload this page in a minute to see.";
+/** Nothing was asked of GitHub yet, so nothing is lost. */
+const stillThere = (first = NO_DATABASE) => saidPage(503, [first, "Your App is made at GitHub.", "Its keys still wait there.", "They wait for one hour.", LATER]);
+/** GitHub gave them, and no answer says whether they are kept. Looked at again, this page knows. */
+const mayBeKept = (link: string, first = NO_DATABASE) => saidPage(503, [first, "Your App's keys may not be kept.", SEE_LATER, ["If not, ", "delete that App at GitHub", link], ["Then ", "make it again here", SETUP_PAGE]]);
+const notKept = (link: string) => saidPage(500, ["Lines could not keep your App's keys.", ["", "Delete that App at GitHub", link], ["Then ", "make it again here", SETUP_PAGE]]);
+const askedAlready = () => saidPage(503, ["Lines asked for your App's keys already.", "They may not be kept yet.", SEE_LATER]);
+/** Where GitHub keeps the Apps of this person, or of this org. */
+const appsAt = (org: string) => `https://github.com/${org ? `organizations/${org}/` : ""}settings/apps`;
+
+export function setupRoutes(outside: Outside, kit: SetupKit & Hurried): Route[] {
   const { pool, base, send, now = Date.now } = kit;
   const env = () => outside.env;
   const secret = () => env()["BETTER_AUTH_SECRET"] ?? "";
@@ -105,32 +144,45 @@ export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
   };
   /** Claimed from this page, or set as LINES_OWNER_ACCOUNT: locked to everyone but that owner, who finishes the steps. */
   const locked = () => closed() || Boolean(env()["LINES_OWNER_ACCOUNT"]);
+  /**
+   * The manifest's state, as this browser holds it: until when, for which org, and which request has the place to ask for the keys, where one
+   * took it and asked nothing, or SPENT once they were asked for. Marked, so it says that the setup code was given when the App was begun.
+   * That holds for the whole of GitHub's hour, and the code's own cookie may end before it.
+   */
+  type Begun = { readonly state: string; readonly until: number; readonly org: string; readonly by: string };
+  const keepsBegun = ({ state, until, org, by }: Begun, address: string): string => {
+    const all = [state, until, org, by].join(".");
+    return keeps(STATE, `${all}.${mark(secret(), `setup-state:${all}`)}`, Math.max(0, until - Math.floor(now() / 1000)), address);
+  };
+  /** What this browser began, where it is what the address came back with. */
+  const begunHere = (request: Request): Begun | null => {
+    const [state = "", until = "", org = "", by = "", m = "", ...more] = (kept(request.headers, STATE) ?? "").split(".");
+    const good = state && !more.length && Number(until) > now() / 1000 && same(m, mark(secret(), `setup-state:${[state, until, org, by].join(".")}`));
+    return good && new URL(request.url).searchParams.get("state") === state ? { state, until: Number(until), org, by } : null;
+  };
   const isOpen = (request: Request): boolean => {
     const [until, m] = (kept(request.headers, OPEN) ?? "").split(".");
     return Boolean(until && m && Number(until) > now() / 1000 && same(m, mark(secret(), `setup:${until}`)));
   };
 
-  type Who = { open: boolean; owner: boolean; signedIn: Awaited<ReturnType<typeof account>> };
+  type Who = { open: boolean; owner: boolean; signedIn: Exclude<Awaited<ReturnType<typeof account>>, typeof NO_ANSWER> };
   /**
    * The one guard. Every route here is made with it. "code": anyone, while there is no owner. "open": the code given, while there is
    * no owner, or the owner. "owner": the owner alone. A press must come from this page, as every press in Lines must.
    */
-  const setupGuard = (need: "any" | "code" | "open" | "owner", route: (request: Request, who: Who) => Promise<Response>, { fromGitHub = false, lockedSays = WORDS.locked as string } = {}) => async (request: Request): Promise<Response> => {
+  const setupGuard = (need: "any" | "code" | "open" | "owner", route: (request: Request, who: Who) => Promise<Response>, { fromGitHub = false, lockedSays = WORDS.locked as string, silent = () => no(503, WORDS.noDatabase) }: { fromGitHub?: boolean; lockedSays?: string; /** What is said where the database gives no answer. */ silent?: (request: Request) => Response } = {}) => async (request: Request): Promise<Response> => {
     const address = addressOf(env());
     if (!address || !atHome(request, address)) return no(404, WORDS.locked);
     // GitHub sends the browser back from its own page, so that one way back comes from another site: a GET, and its state
     // cookie, which this browser alone holds, says it began here.
     const crossOk = fromGitHub && request.method === "GET";
     if ((fromAnother(request) && !crossOk) || (request.method !== "GET" && !fromHere(request, env()))) return no(403, "That did not come from this page.");
-    try {
-      await loadSettings(pool(), base);
-    } catch {
-      return no(503, WORDS.noDatabase);
-    }
+    if ((await inItsTime(request, () => loadSettings(pool(), base)).catch(() => NO_ANSWER)) === NO_ANSWER) return silent(request);
     // Closed for good: the locked line, and nothing else, to anyone.
     if (closed()) return need === "any" ? answer(200, { locked: true, needsCode: false }) : no(403, WORDS.locked);
     const signedIn = await account(request, outside);
-    const who: Who = { open: isOpen(request), owner: signedIn?.role === "owner", signedIn };
+    if (signedIn === NO_ANSWER) return silent(request);
+    const who: Who = { open: isOpen(request) || (fromGitHub && begunHere(request) !== null), owner: signedIn?.role === "owner", signedIn };
     if (need === "owner" && !who.owner) return no(locked() ? 403 : 401, WORDS.ownerOnly);
     if (need === "open" && !who.owner && (locked() || !who.open)) return no(locked() ? (lockedSays === WORDS.hasOwner ? 409 : 403) : 401, locked() ? lockedSays : WORDS.codeFirst);
     if (need === "code" && locked() && !who.owner) return no(410, WORDS.locked);
@@ -210,13 +262,13 @@ export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
   /** What the page posts to GitHub to make the App: its manifest, named for this copy, and a state this browser alone holds. */
   const manifest = (b: Record<string, unknown> | null): Response => {
     const address = addressOf(env()) ?? "";
-    const org = typeof b?.["org"] === "string" && /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/.test(b["org"]) ? b["org"] : null;
+    const org = typeof b?.["org"] === "string" && ORG.test(b["org"]) ? b["org"] : null;
     const state = randomBytes(24).toString("base64url").replace(/[^A-Za-z0-9]/g, "").slice(0, 32);
     const made = answer(200, {
-      to: `https://github.com/${org ? `organizations/${org}/` : ""}settings/apps/new?state=${state}`,
+      to: `${appsAt(org ?? "")}/new?state=${state}`,
       manifest: manifestFor({ origin: address, owner: org ?? "", name: hostedAppName(address, tail()), via: env()["LINES_RULES_VIA"] === "pr" ? "pr" : "commit", port: 0, back: address + SETUP_ROUTES.made, installed: address + SETUP_PAGE }),
     });
-    made.headers.append("set-cookie", keeps(STATE, state, 10 * 60, address));
+    made.headers.append("set-cookie", keepsBegun({ state, until: Math.floor(now() / 1000) + STATE_SECONDS, org: org ?? "", by: "" }, address));
     return made;
   };
 
@@ -362,27 +414,113 @@ export function setupRoutes(outside: Outside, kit: SetupKit): Route[] {
     }, what === "claim" ? { lockedSays: WORDS.hasOwner } : {})(request);
   };
 
-  /** Where GitHub sends the browser with the code that makes the App: its keys, the private key too, kept sealed. */
+  /** The state in an address, as it is kept beside an App: never as it was. */
+  const idOf = (request: Request): string => createHash("sha256").update(new URL(request.url).searchParams.get("state") ?? "").digest("base64url");
+  /** The state the App that is kept was made under. */
+  const keptId = async (): Promise<unknown> => {
+    try {
+      return (JSON.parse((await savedSetting(pool(), base, "LINES_GITHUB_APP")) ?? "null") as { id?: unknown } | null)?.id;
+    } catch {
+      return undefined;
+    }
+  };
+  /**
+   * Where GitHub sends the browser with the code that makes the App: its keys, the private key too, kept sealed.
+   *
+   * GitHub gives them once, and does not say whether its code works twice, so the code is sent once, and only when the database has just
+   * answered. The page can be looked at again at every step. Where nothing was asked of GitHub, that begins again. Where the keys are kept, it
+   * goes on to the setup page. Where they are not, it says so, and where to delete that App.
+   */
   const made = setupGuard("open", async (request) => {
     const address = addressOf(env()) ?? "";
-    const q = new URL(request.url).searchParams;
-    const state = kept(request.headers, STATE);
+    const code = new URL(request.url).searchParams.get("code") ?? "";
+    const begun = /^[A-Za-z0-9_-]{1,100}$/.test(code) ? begunHere(request) : null;
+    const id = idOf(request);
+    const step = stepOf(request, "");
     const back = (why: string | null) => {
       const r = new Response(null, { status: 302, headers: { location: `${SETUP_PAGE}${why ? `?trouble=${why}` : ""}`, "cache-control": "no-store" } });
       r.headers.append("set-cookie", keeps(STATE, "", 0, address));
       return r;
     };
-    if (!state || q.get("state") !== state || !/^[A-Za-z0-9_-]{1,100}$/.test(q.get("code") ?? "")) return back("state");
-    const got = await send(`${GITHUB_API}/app-manifests/${q.get("code")}/conversions`, { method: "POST", headers: GITHUB_HEADERS, redirect: "error" });
-    if (got.status !== 201) return back("github");
+    /**
+     * What is said once the code was sent: this browser's cookie says so from then on, since another copy of the server knows nothing of it,
+     * and may not say that the keys still wait. An answer that is lost on the way marks nothing. So a look after it, at another copy while the
+     * database is still silent, can say that they wait. That is rare, and the first look that the database answers puts it right.
+     */
+    const sent = (said: Response): Response => {
+      if (begun) said.headers.append("set-cookie", keepsBegun({ ...begun, by: SPENT }, address));
+      return said;
+    };
+    /** Offers the database the keys this copy has, for as long as a person can be asked to wait. */
+    const keep = async (): Promise<Response> => {
+      const { app, link } = OWED.get(id)!;
+      step.doing = "keep-the-app";
+      try {
+        await inTries(() => asking("the database", () => saveApp(pool(), base, app)), (kit.waits ?? WAITS).save);
+      } catch (e) {
+        return sent(logged(e, step).silent ? mayBeKept(link) : notKept(link));
+      }
+      OWED.delete(id);
+      return back(null);
+    };
+    if (OWED.has(id)) return await keep();
+
+    // A small question first, asked again while the database is silent: whether these keys are kept already, and if not, the place to ask for them.
+    /** Whether the code was sent, as this browser or this copy knows it. Asked after each wait: another look may have sent it meanwhile. */
+    const spent = () => begun?.by === SPENT || SENT.has(id);
+    const by = begun?.by || randomBytes(12).toString("base64url");
+    let place: Awaited<ReturnType<typeof placeToAsk>> | "kept" | "not begun here";
+    try {
+      step.doing = "ask-before-the-code";
+      const got = await inItsTime(request, () =>
+        inTries(
+          () =>
+            asking("the database", async () => {
+              await loadSettings(pool(), base, { fresh: true });
+              return (await keptId()) === id ? "kept" : begun ? await placeToAsk(pool(), id, by, now()) : "not begun here";
+            }),
+          (kit.waits ?? WAITS).ask,
+        ),
+      );
+      if (got === NO_ANSWER) throw Object.assign(new Error("Late."), { code: "ETIMEDOUT" });
+      place = got;
+    } catch (e) {
+      const { silent } = logged(e, step);
+      const first = silent ? NO_DATABASE : "Lines could not do that.";
+      if (!begun) return saidPage(503, [first, LATER]);
+      if (spent()) return sent(mayBeKept(appsAt(begun.org), first));
+      // The place may have been taken though its answer was lost. This browser keeps it, and nothing was asked of GitHub.
+      const wait = stillThere(first);
+      wait.headers.append("set-cookie", keepsBegun({ ...begun, by }, address));
+      return wait;
+    }
+    if (place === "kept") return back(null);
+    if (place === "not begun here" || !begun) return back("state");
+    if (place.by !== by || spent()) return now() - place.at < KEEPING_MS ? askedAlready() : sent(notKept(appsAt(begun.org)));
+
+    SENT.add(id);
+    const got = await send(`${GITHUB_API}/app-manifests/${code}/conversions`, { method: "POST", headers: GITHUB_HEADERS, redirect: "error" }).catch(() => null);
+    if (got?.status !== 201) return back("github");
     const app = (await got.json().catch(() => null)) as { slug?: unknown; html_url?: unknown; client_id?: unknown; client_secret?: unknown; pem?: unknown } | null;
     const key = appKeyOf(app?.pem);
     if (!app || typeof app.slug !== "string" || typeof app.html_url !== "string" || !/^https:\/\/github\.com\//.test(app.html_url) || typeof app.client_id !== "string" || typeof app.client_secret !== "string" || !key) return back("github");
-    await pool().query(`insert into "lines_app" ("id", "sealed", "kept_at") values ('app', $1, now()) on conflict ("id") do update set "sealed" = excluded."sealed", "kept_at" = excluded."kept_at"`, [seal(secret(), key)]);
-    const keep: [Saved, string][] = [["LINES_GITHUB_CLIENT_ID", app.client_id], ["LINES_GITHUB_CLIENT_SECRET", app.client_secret], ["LINES_GITHUB_APP", JSON.stringify({ slug: app.slug, installUrl: `${app.html_url}/installations/new` })]];
-    for (const [name, value] of keep) await saveSetting(pool(), base, name, value);
-    return back(null);
-  }, { fromGitHub: true });
+    for (const [old, { at }] of OWED) if (now() - at > STATE_SECONDS * 1000) OWED.delete(old);
+    const sealed = sealApp(base, key, [["LINES_GITHUB_CLIENT_ID", app.client_id], ["LINES_GITHUB_CLIENT_SECRET", app.client_secret], ["LINES_GITHUB_APP", JSON.stringify({ slug: app.slug, installUrl: `${app.html_url}/installations/new`, id })]]);
+    OWED.set(id, { app: sealed, link: `${appsAt(begun.org)}/${encodeURIComponent(app.slug)}/advanced`, at: now() });
+    return await keep();
+  }, {
+    fromGitHub: true,
+    // Before the settings are read, no one can say who asks. What is said goes by what this browser and this copy hold.
+    silent: (request) => {
+      const id = idOf(request);
+      const owed = OWED.get(id);
+      if (owed) return mayBeKept(owed.link);
+      const [state, , org = "", by] = (kept(request.headers, STATE) ?? "").split(".");
+      if (!state || state !== new URL(request.url).searchParams.get("state")) return saidPage(503, [NO_DATABASE, LATER]);
+      // No one has looked at the cookie's mark here, so its org goes into a link only where it is a name.
+      return by === SPENT || SENT.has(id) ? mayBeKept(appsAt(ORG.test(org) ? org : "")) : stillThere();
+    },
+  });
 
   const repos = setupGuard("owner", async () => {
     const r = await reposOf().catch(() => null);

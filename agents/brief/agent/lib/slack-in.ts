@@ -21,6 +21,19 @@ export function verifySlack(headers: Headers, body: string, secret: string | und
   return timingSafeEqual(Buffer.from(expected), Buffer.from(signature)) ? body : false;
 }
 
+/**
+ * When each press reached Lines, by the id that Slack gives it. The settings are read before eve hands a press on, for Slack's signature, and
+ * the person waits through that too. Only what is Slack's is noted, and eve does not say when a press came.
+ */
+const CAME = new Map<string, number>();
+export function noteCame(body: string, at: number): void {
+  const id = /"trigger_id":\s*"([^"\\]+)"/.exec(new URLSearchParams(body).get("payload") ?? "")?.[1];
+  if (id === undefined) return;
+  for (const oldest of CAME.keys()) if (CAME.size >= 100) CAME.delete(oldest);
+  CAME.set(id, at);
+}
+export const cameAt = (id: string | undefined): number => CAME.get(id ?? "") ?? Date.now();
+
 /** The claim the setup page keeps while the Brief has no owner: a hash of its code, when it ends, and its wrong tries. */
 export interface Claim {
   readonly hash: string;

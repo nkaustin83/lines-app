@@ -10,6 +10,7 @@ import { getMigrations } from "better-auth/db/migration";
 
 import config from "../../../config/owner.json" with { type: "json" };
 import { CLIENT_SECRET, madeUpAuth, madeUpGitHub, TOKEN } from "./made-up-auth.mjs";
+import { NO_ANSWER } from "./no-answer.ts";
 import { account, type Admin, admin, addressOf, adminsOf, type Auth, callback, type Env, fromHere, member, type Outside, owner, refused, ROUTES, session, signIn, signInOptions, signOut, who } from "./sign-in.ts";
 
 const ADDRESS = "https://lines.example";
@@ -42,6 +43,11 @@ const under = (env: Env): Outside => {
 };
 const counts = async () => Object.fromEntries(await Promise.all(["lines_user", "lines_account", "lines_session"].map(async (t) => [t, (await made.rows(t)).length])));
 
+/** Who is here, where the database answers, as it does in all but the check of one that does not. */
+const said = <T>(who: T | typeof NO_ANSWER): T => {
+  assert.notEqual(who, NO_ANSWER);
+  return who as T;
+};
 /** A browser, with its own cookies and its own place on the web. */
 let places = 0;
 const browser = (outside: Outside = { env: ENV, auth: () => made.auth }) => {
@@ -82,8 +88,8 @@ const browser = (outside: Outside = { env: ENV, auth: () => made.auth }) => {
       const { to } = await b.begin();
       return b.come(`${ROUTES.back}?code=good&state=${to.searchParams.get("state")}`);
     },
-    who: () => session(ask("/"), outside),
-    account: () => account(ask("/"), outside),
+    who: async () => said(await session(ask("/"), outside)),
+    account: async () => said(await account(ask("/"), outside)),
     /** Create an account, pressed on this Lines' own page. */
     create: async () => {
       const r = take(await signIn(ask(`${ROUTES.in}?create`, { headers: { "sec-fetch-site": "same-origin" } }), outside));
@@ -432,15 +438,24 @@ test("with any of its settings missing or too weak, or no database, no one signs
   await closed({ env: ENV, auth: () => { throw new Error("DATABASE_URL is not set"); } }, "no database");
 });
 
-test("a database that stops answering is no one signed in, and says nothing it knows", async () => {
+test("a database that stops answering is said, no one signs in or out by it, and nothing it knows is told", async () => {
   const b = browser();
   await b.full();
-  const down = new Proxy({}, { get: () => () => Promise.reject(new Error(`no answer, with ${SECRET}`)) });
-  const o: Outside = { env: ENV, auth: () => ({ handler: () => Promise.reject(new Error(SECRET)), api: down }) as unknown as Auth };
-  assert.equal(await session(b.ask("/"), o), null);
-  for (const r of [await signIn(b.ask(ROUTES.in), o), await callback(b.ask(`${ROUTES.back}?code=good&state=x`), o), await signOut(b.ask(ROUTES.out, { method: "POST", origin: ADDRESS }), o)]) {
-    assert.equal(r.status, 502);
+  const cut = Object.assign(new Error(`no answer, with ${SECRET}`), { code: "ECONNRESET" });
+  // Better Auth itself, over a database that is cut off at every question: it hides some of that, so a stand-in would not do as it does.
+  const query = () => Promise.reject(cut);
+  const down = { query, connect: async () => ({ query, release() {} }), end: async () => {} };
+  const o: Outside = { env: ENV, auth: () => betterAuth({ ...signInOptions(ENV, down as never), logger: { disabled: true } } as never) as unknown as Auth };
+  assert.equal(await session(b.ask("/"), o), NO_ANSWER);
+  for (const r of [await who(b.ask(ROUTES.who), o), await admin(() => Response.json({}), o)(b.ask("/x"))]) {
+    assert.equal(r.status, 503);
     assert.ok(!(await r.text()).includes(SECRET));
+  }
+  const answers = { in: await signIn(b.ask(ROUTES.in), o), back: await callback(b.ask(`${ROUTES.back}?code=good&state=x`), o), out: await signOut(b.ask(ROUTES.out, { method: "POST", origin: ADDRESS }), o) };
+  for (const [what, r] of Object.entries(answers)) {
+    assert.equal(r.status, 502, what);
+    assert.ok(!(await r.text()).includes(SECRET));
+    assert.deepEqual(r.headers.getSetCookie().filter((c) => c.includes("session")), [], `${what}: this browser's own is left as it is`);
   }
 });
 

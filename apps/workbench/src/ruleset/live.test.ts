@@ -92,13 +92,13 @@ test("asked to look, it asks at once and not at its next turn, and with nothing 
 
 test("the words: no time is promised, and only a signed rule that runs may be asked", () => {
   const at = (a: "updating" | "live" | "slow") => ({ at: a, since: 0 });
-  assert.equal(liveWords(at("updating"), "is-bug", { signed: true, runs: true }), "Lines is updating with this change. You can keep working.");
-  assert.equal(liveWords(at("live"), "is-bug", { signed: true, runs: true }), "is-bug is live. Your coding agent can ask it now.");
-  assert.equal(liveWords(at("live"), "is-bug", { signed: false, runs: true }), "is-bug is live.");
-  assert.equal(liveWords(at("live"), "is-bug", { signed: false, runs: true, asked: true }), "is-bug is live. Your coding agent can ask it once you sign its lines.");
-  assert.equal(liveWords(at("live"), "is-bug", { signed: true, runs: false }), "Lines has this change now.");
-  assert.doesNotMatch(liveWords(at("slow"), "x", { signed: true, runs: true })!, /\d/);
-  assert.equal(liveWords(undefined, "x", { signed: true, runs: true }), null);
+  assert.equal(liveWords(at("updating"), "is-bug", { signed: true, runs: true, mine: true }), "Lines is updating with this change. You can keep working.");
+  assert.equal(liveWords(at("live"), "is-bug", { signed: true, runs: true, mine: true }), "is-bug is live. Your coding agent can ask it now.");
+  assert.equal(liveWords(at("live"), "is-bug", { signed: false, runs: true, mine: true }), "is-bug is live.");
+  assert.equal(liveWords(at("live"), "is-bug", { signed: false, runs: true, mine: true, asked: true }), "is-bug is live. Your coding agent can ask it once you sign its lines.");
+  assert.equal(liveWords(at("live"), "is-bug", { signed: true, runs: false, mine: true }), "Lines has this change now.");
+  assert.doesNotMatch(liveWords(at("slow"), "x", { signed: true, runs: true, mine: true })!, /\d/);
+  assert.equal(liveWords(undefined, "x", { signed: true, runs: true, mine: true }), null);
 });
 
 test("by pull request, a change counts from when it is first seen on the branch, and never from the press, which may be long before the merge", async () => {

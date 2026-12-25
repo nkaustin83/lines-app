@@ -39,7 +39,7 @@ test("every read answers truthfully that there is nothing yet", async () => {
 
 test("Rules: the seam resolves the rule files it was given, read only, and still says no to what it lacks", async () => {
   const rules = readRules({ "rules/made-up-size/rule.json": JSON.stringify({ ...rule, options: [{ id: "small", sentence: "Small." }, { id: "large", sentence: "Large." }], wayOut: null, floor: "ask", undo: true, outsideEffect: false, askOnly: [], draftedBy: "A test", acceptedBy: null, acceptedAt: null, madeUp: true }) });
-  const seam = linesSeam({ owner: OWNER, rules: () => ({ rules, readAt: AT }), now: () => AT });
+  const seam = linesSeam({ owner: OWNER, rules: () => ({ rules, readAt: AT, mine: true }), now: () => AT });
   const list = await seam.resolve(RULES_LIST);
   assert.deepEqual(
     list.sections[0]?.rows.map((r) => [r.label, r.value]),
@@ -52,7 +52,7 @@ test("Rules: the seam resolves the rule files it was given, read only, and still
 test("a rule's float has its labels, says both marks, and reads the rules as they are now", async () => {
   const read = (question: string) => readRules({ "rules/made-up-size/rule.json": JSON.stringify({ ...rule, question, options: [{ id: "small", sentence: "Small." }, { id: "large", sentence: "Large." }], wayOut: null, floor: "ask", undo: true, outsideEffect: false, askOnly: [], draftedBy: "A test" }) });
   let rules = read("Before.");
-  const seam = linesSeam({ owner: OWNER, rules: () => ({ rules, readAt: AT, how: "in your Lines folder", more: () => ({ uncommitted: true, off: true, labels: [{ label: "Project", value: "Eve" }] }) }) });
+  const seam = linesSeam({ owner: OWNER, rules: () => ({ rules, readAt: AT, mine: true, how: "in your Lines folder", more: () => ({ uncommitted: true, off: true, labels: [{ label: "Project", value: "Eve" }] }) }) });
   const at = { app: "lines", type: "rule", id: "made-up-size" };
   const v = await seam.resolve(at);
   assert.deepEqual(v.badges.map((b) => b.label), ["Accepted", "Not committed yet", "Off"]);
@@ -76,7 +76,7 @@ test("before the rules have been read, nothing is said of one: a float is told t
   const seam = linesSeam({
     owner: OWNER,
     now: () => AT,
-    rules: () => (done ? { rules, yeses, readAt: AT, how: "on GitHub" } : null),
+    rules: () => (done ? { rules, yeses, readAt: AT, mine: true, how: "on GitHub" } : null),
     find: (things) => things.map((thing) => ({ thing, match: { matched: [] } as never })),
     first: { tried: async () => done, read: () => ever, onStage: (p) => p.type === "rule" },
   });

@@ -41,7 +41,7 @@ export const rulesThink = ({ eve, drafts, start, eveSays }: Given): Think => asy
   const rule = formOf(got.fields, EVE_DRAFTED_BY);
   const advice = eveSays ? got.advice : [];
   start(rule, advice);
-  const again = insightsOf(rule, noLabels(), null).filter((i) => i.rethink);
+  const again = insightsOf(rule, noLabels(), null, true).filter((i) => i.rethink);
   const lines = `${again.length ? ` Think about this first. ${again.map((i) => i.says).join(" ")}` : ""}${advice.length ? ` eve says: ${advice.join(" ")}` : ""}`;
   return { says: `I drafted ${rule.id || "a rule"}, a ${TYPE_WORDS[typeOf(rule)]}. It is in Rules, a draft, and nothing changes until you press Convert.${lines}` };
 };

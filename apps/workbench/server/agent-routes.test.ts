@@ -376,11 +376,12 @@ test("a Lines whose tables are not there yet: people sign in, what signed in is 
 test("with no answer from the database, nothing is claimed to have changed, and no key is made", async () => {
   const m = await someone("mallory", 99, "member");
   const k = await m.key();
-  using = hostedRoutes({} as never, { ...outside, pool: () => ({ query: async () => Promise.reject(new Error("no database at db.example")) }) as unknown as PeoplePool });
+  using = hostedRoutes({} as never, { ...outside, pool: () => ({ query: async () => Promise.reject(Object.assign(new Error("no database at db.example"), { code: "ECONNREFUSED" })) }) as unknown as PeoplePool });
   try {
     const answers = [await m.list(), await m.post({ do: "make-key", name: "x" }), await m.post({ do: "end-key", id: k.id }), await m.post({ do: "disconnect", clientId: CLAUDE })];
     assert.deepEqual(answers.map((r) => r.status), [503, 503, 503, 503]);
     for (const { body } of answers) assert.match(body.why, /^This Lines could not reach its database[.,]/);
+    for (const { body } of answers.slice(1)) assert.doesNotMatch(body.why, /nothing changed|no key/i);
     assert.ok(!JSON.stringify(answers).includes("db.example"));
   } finally {
     using = routes;

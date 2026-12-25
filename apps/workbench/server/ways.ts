@@ -6,9 +6,11 @@
 // and how they are written. An added address is a row named "email". A code for it is asked of Better Auth under the address the account is
 // kept by, in sign-in.ts, where nobody may type that one.
 import { bodyOf, type Route } from "./hosted.ts";
+import { answered } from "./heard.ts";
 import type { PeoplePool } from "./people.ts";
 import { type Person, personOf, type WayName } from "./person.ts";
 import { addedCodeEmail, addressGiven, addressOf, AT, atHome, authOf, BETTER_AUTH, cameBy, CODE_WORDS, codeCounted, fromAnother, fromHere, HOME, type Outside, roleOf, ROUTES, say, sendByResend, signerOf, TAKEN, toBetterAuth, WAITS, waysOn, withCookies } from "./sign-in.ts";
+import { asking, type Step, stepOf, thrown, trouble } from "./trouble.ts";
 
 export const WAYS = `${AT}/ways`;
 
@@ -23,7 +25,10 @@ export const WAY_WORDS = {
   has: (way: WayName) => `${NAME[way]} is a way in here already. Nothing changed.`,
   hasAddress: "Your account has its email address already. Nothing changed.",
   tooMany: "You have asked for 3 codes in 10 minutes. Wait a while, and ask for one again.",
-  notAdded: "This Lines could not reach its database, so nothing was added. Try again in a minute.",
+  // After a press that failed. A code is sent only once the database has said that it is kept.
+  askAgain: "Try again in a minute.",
+  codeAgain: "Ask for a code again in a minute.",
+  addressMaybe: "Your address may be added. Look again. If it is not there, ask for a new code.",
   again: "That did not finish. Nothing was added. Try again.",
   stays: (way: WayName) => `You came in by ${way === "email" ? "a code to this address" : NAME[way]}, so it stays.`,
   none: (way: WayName) => `${NAME[way]} is not added. Nothing changed.`,
@@ -52,14 +57,14 @@ type Codes = {
 };
 
 export function wayRoutes(pool: () => PeoplePool, outside: Outside): Route[] {
-  const db: PeoplePool = { query: (sql, values) => pool().query(sql, values) };
+  const db: PeoplePool = { query: (sql, values) => asking("the database", () => pool().query(sql, values)) };
 
   /** The signed-in person, and the session that asks, or why not. One who waits is let in to nothing, this too. */
-  const asking = async (request: Request): Promise<{ person: Person; session: string } | Response> => {
+  const whoAsks = async (request: Request): Promise<{ person: Person; session: string } | Response> => {
     const address = addressOf(outside.env);
     const auth = authOf(outside);
     if (!auth || !address || !atHome(request, address)) return say(401, { why: WAY_WORDS.signIn });
-    const got = await auth.api.getSession({ headers: request.headers });
+    const got = await asking("the database", () => auth.api.getSession({ headers: request.headers }));
     const person = got ? await personOf(db, String(got.user["id"])) : null;
     if (!got || !person || !signerOf(person)) return say(401, { why: WAY_WORDS.signIn });
     if (roleOf(outside, person) === "waiting") return say(403, { why: WAITS });
@@ -68,7 +73,7 @@ export function wayRoutes(pool: () => PeoplePool, outside: Outside): Route[] {
 
   const look = async (request: Request): Promise<Response> => {
     try {
-      const who = await asking(request);
+      const who = await whoAsks(request);
       return who instanceof Response ? who : say(200, { ways: waysIn(who.person), on: waysOn(outside) });
     } catch {
       return say(503, { why: CODE_WORDS.noDatabase });
@@ -80,7 +85,8 @@ export function wayRoutes(pool: () => PeoplePool, outside: Outside): Route[] {
     if (!waysOn(outside)[way]) return say(404, { why: WAY_WORDS.off });
     if (waysIn(person).some((w) => w.way === way)) return say(409, { why: WAY_WORDS.has(way) });
     const [auth, address] = [authOf(outside), addressOf(outside.env)];
-    const got = await auth!.handler(toBetterAuth(request, address!, `${BETTER_AUTH}/link-social`, { provider: way, callbackURL: `${HOME}?added=${way}`, errorCallbackURL: `${ROUTES.refused}?added` }));
+    const asked = toBetterAuth(request, address!, `${BETTER_AUTH}/link-social`, { provider: way, callbackURL: `${HOME}?added=${way}`, errorCallbackURL: `${ROUTES.refused}?added` });
+    const got = await asking("the database", () => answered(() => auth!.handler(asked)));
     if (got.status === 429) return say(429, { why: "That is too many tries. Wait a minute, and try again." });
     const { url } = (await got.json()) as { url?: unknown };
     if (!got.ok || typeof url !== "string" || !url.startsWith(AUTHORIZE[way])) return say(502, { why: WAY_WORDS.again });
@@ -99,10 +105,10 @@ export function wayRoutes(pool: () => PeoplePool, outside: Outside): Route[] {
     if (!email) return say(400, { why: CODE_WORDS.notAnAddress });
     const secret = outside.env["BETTER_AUTH_SECRET"] ?? "";
     // The address's own count is the one a sign-in code uses. Beside it, one for who asks, where a sign-in has one for the network.
-    if (!(await codeCounted(pool, secret, String(person["id"]), { what: "lines added address" }))) return say(429, { why: WAY_WORDS.tooMany });
-    if (!(await codeCounted(pool, secret, email))) return say(429, { why: CODE_WORDS.addressFull });
+    if (!(await codeCounted(() => db, secret, String(person["id"]), { what: "lines added address" }))) return say(429, { why: WAY_WORDS.tooMany });
+    if (!(await codeCounted(() => db, secret, email))) return say(429, { why: CODE_WORDS.addressFull });
     const auth = authOf(outside) as unknown as Codes;
-    const otp = await auth.api.createVerificationOTP({ body: { email: under(person, email), type: "change-email" } });
+    const otp = await asking("the database", () => auth.api.createVerificationOTP({ body: { email: under(person, email), type: "change-email" } }));
     try {
       await (await auth.$context).runInBackgroundOrAwait(sendByResend(outside.env, email, addedCodeEmail(otp)));
     } catch {
@@ -111,7 +117,7 @@ export function wayRoutes(pool: () => PeoplePool, outside: Outside): Route[] {
     return say(200, { sent: true });
   };
 
-  const enter = async (person: Person, given: unknown, typed: unknown): Promise<Response> => {
+  const enter = async (person: Person, given: unknown, typed: unknown, step: Step): Promise<Response> => {
     const no = mayAddAddress(person);
     if (no) return no;
     const email = addressGiven(given);
@@ -120,9 +126,9 @@ export function wayRoutes(pool: () => PeoplePool, outside: Outside): Route[] {
     if (!/^\d{6}$/.test(otp)) return say(400, { why: CODE_WORDS.wrong });
     const auth = authOf(outside) as unknown as Codes;
     try {
-      await auth.api.checkVerificationOTP({ body: { email: under(person, email), type: "change-email", otp } });
+      await asking("the database", () => auth.api.checkVerificationOTP({ body: { email: under(person, email), type: "change-email", otp } }));
     } catch (e) {
-      const why = (e as { body?: { code?: unknown } } | null)?.body?.code;
+      const why = (thrown(e) as { body?: { code?: unknown } } | null)?.body?.code;
       if (why === "TOO_MANY_ATTEMPTS") return say(400, { why: CODE_WORDS.spent, spent: true });
       if (why === "OTP_EXPIRED") return say(400, { why: CODE_WORDS.expired, spent: true });
       if (why === "INVALID_OTP") return say(400, { why: CODE_WORDS.wrong });
@@ -131,7 +137,8 @@ export function wayRoutes(pool: () => PeoplePool, outside: Outside): Route[] {
       if (why !== "USER_NOT_FOUND") throw e;
     }
     // The code was right, so it is used up, whatever comes next.
-    await (await auth.$context).internalAdapter.deleteVerificationByIdentifier(`change-email-otp-${under(person, email)}`);
+    step.next = WAY_WORDS.addressMaybe;
+    await asking("the database", async () => (await auth.$context).internalAdapter.deleteVerificationByIdentifier(`change-email-otp-${under(person, email)}`));
     // Only now is it said that an address is another account's: whoever reads this has proved that the address is theirs.
     const took = await db.query(
       `insert into "lines_account" ("id", "accountId", "providerId", "userId", "createdAt", "updatedAt")
@@ -147,39 +154,39 @@ export function wayRoutes(pool: () => PeoplePool, outside: Outside): Route[] {
   };
 
   /** Takes a way off. Every other session of theirs ends with it, since a session does not say which way began it. Keys and applications stay. */
-  const remove = async (person: Person, session: string, way: WayName): Promise<Response> => {
+  const remove = async (person: Person, session: string, way: WayName, step: Step): Promise<Response> => {
     const one = waysIn(person).find((w) => w.way === way);
     if (!one) return say(409, { why: WAY_WORDS.none(way) });
     if (one.came || one.also) return say(409, { why: WAY_WORDS.stays(one.also ? "google" : way) });
-    try {
-      // One statement, so all of it is done or none. GitHub's login and number go from their row with it, and its token with its own.
-      await db.query(
-        `with gone as (delete from "lines_account" where "userId" = $1 and "providerId" = $2 returning 1),
-              out as (delete from "lines_session" where "userId" = $1 and "id" <> $3 and exists (select 1 from gone) returning 1)
-         update "lines_user" set "login" = case when $2 = 'github' then null else "login" end, "githubId" = case when $2 = 'github' then null else "githubId" end, "updatedAt" = now()
-         where "id" = $1 and exists (select 1 from gone)`,
-        [person["id"], way, session],
-      );
-      return say(200, { removed: true });
-    } catch {
-      return say(502, { why: WAY_WORDS.maybe(way) });
-    }
+    step.next = WAY_WORDS.maybe(way);
+    // One statement, so all of it is done or none. GitHub's login and number go from their row with it, and its token with its own.
+    await db.query(
+      `with gone as (delete from "lines_account" where "userId" = $1 and "providerId" = $2 returning 1),
+            out as (delete from "lines_session" where "userId" = $1 and "id" <> $3 and exists (select 1 from gone) returning 1)
+       update "lines_user" set "login" = case when $2 = 'github' then null else "login" end, "githubId" = case when $2 = 'github' then null else "githubId" end, "updatedAt" = now()
+       where "id" = $1 and exists (select 1 from gone)`,
+      [person["id"], way, session],
+    );
+    return say(200, { removed: true });
   };
 
   const press = async (request: Request): Promise<Response> => {
     if (fromAnother(request) || !fromHere(request, outside.env)) return say(403, { why: WAY_WORDS.notHere });
+    const step = stepOf(request, WAY_WORDS.askAgain);
     try {
-      const who = await asking(request);
+      const who = await whoAsks(request);
       if (who instanceof Response) return who;
       const b = (await bodyOf(request)) ?? {};
+      step.doing = ["add", "code", "enter", "remove"].find((d) => d === b["do"]) ?? "press";
+      if (b["do"] === "code") step.next = WAY_WORDS.codeAgain;
       const way = b["way"];
       if (b["do"] === "add" && (way === "github" || way === "google")) return await add(request, who.person, way);
       if (b["do"] === "code") return await code(who.person, b["email"]);
-      if (b["do"] === "enter") return await enter(who.person, b["email"], b["code"]);
-      if (b["do"] === "remove" && (way === "github" || way === "google" || way === "email")) return await remove(who.person, who.session, way);
+      if (b["do"] === "enter") return await enter(who.person, b["email"], b["code"], step);
+      if (b["do"] === "remove" && (way === "github" || way === "google" || way === "email")) return await remove(who.person, who.session, way, step);
       return say(400, { why: "That is not a press Lines knows. Nothing changed." });
-    } catch {
-      return say(503, { why: WAY_WORDS.notAdded });
+    } catch (e) {
+      return trouble(e, step);
     }
   };
 

@@ -82,6 +82,8 @@ const holdOn = (method: "GET" | "POST"): (() => void) => {
 };
 /** GitHub takes no commit: what it answers when the App may not write to the repo. */
 let noWrites = false;
+/** GitHub takes the commit, and its answer is cut off on the way back. */
+let lost = false;
 /** Held, so a race stays on the page for as long as a check looks at it. */
 let held: Promise<void> | null = null;
 /** The commit the running build was made from, as Vercel says it. */
@@ -112,7 +114,11 @@ test.beforeAll(async () => {
     ask: answers,
     ...(running ? { running: () => running } : {}),
   });
-  const rules = { giveYes, convert, saveDraft, buildHolds, githubRepo: (at: Parameters<typeof githubRepo>[0]) => githubRepo({ ...at, send: async (i, init) => (noWrites && new Request(i, init).method !== "GET" ? Response.json({ message: "Resource not accessible by integration" }, { status: 403 }) : pulls.send(i, init)) }) };
+  const rules = { giveYes, convert, saveDraft, buildHolds, githubRepo: (at: Parameters<typeof githubRepo>[0]) => githubRepo({ ...at, send: async (i, init) => {
+    if (noWrites && new Request(i, init).method !== "GET") return Response.json({ message: "Resource not accessible by integration" }, { status: 403 });
+    const got = await pulls.send(i, init);
+    return lost && init?.method === "PATCH" ? new Response(new ReadableStream({ pull: (c) => c.error(Object.assign(new Error("cut off"), { code: "ECONNRESET" })) })) : got;
+  } }) };
   const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".ico": "image/x-icon" };
   server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", address);
@@ -166,7 +172,7 @@ const yes = async (panel: Locator) => {
 test.beforeEach(async () => {
   signedInAs = owner;
   running = null;
-  [gone, via, held, builtFrom, noWrites] = [[], "commit", null, "before-any-press", false];
+  [gone, via, held, builtFrom, noWrites, lost] = [[], "commit", null, "before-any-press", false, false];
   for (const m of ["GET", "POST"] as const) delete holds[m];
   await db.query("delete from lines_races");
   const files: Record<string, string> = { "config/owner.json": text("config/owner.json") };
@@ -606,12 +612,36 @@ test("a Convert GitHub refuses stops the car in its sector, with the reason, and
   await expect(lap).toHaveAttribute("data-lap-at", "runs");
 });
 
+test("a commit whose answer is lost is there: the page says to look in Rules, and never that nothing changed or to check a GitHub App", async ({ page }) => {
+  await deploy();
+  await inRules(page);
+  lost = true;
+  const logged: string[] = [];
+  const error = console.error;
+  console.error = (...said: unknown[]) => void logged.push(said.join(" "));
+  try {
+    await button(row(page, "is-bug"), "Convert").click();
+    await expect(lapSays(page, "is-bug")).toHaveText("Stopped in sector 2. It could not be written: GitHub did not answer. Look in Rules before you press Convert again.");
+  } finally {
+    console.error = error;
+  }
+  expect(logged).toEqual(["POST /eve/v1/lines/rules failed at commit, asking GitHub: Error ECONNRESET"]);
+  // It is, and Rules has it at the next read.
+  expect(gitHub.messages()).toHaveLength(2);
+  await page.evaluate(() => dispatchEvent(new Event("focus")));
+  await expect(row(page, "is-bug").filter({ hasText: "Accepted" })).toHaveCount(1);
+});
+
 test("rules that cannot be read stop it in the first sector, and nothing is written", async ({ page }) => {
   await deploy();
   await inRules(page);
   await page.route("**/eve/v1/lines/rules", (r) => (r.request().method() === "GET" ? r.fulfill({ status: 502, json: { why: "GitHub answered 502." } }) : r.continue()));
   await button(row(page, "is-bug"), "Convert").click();
   await expect(lapSays(page, "is-bug")).toHaveText("Stopped in sector 1. GitHub could not be read just now. Nothing changed. Press Convert again.");
+  // GitHub is named only where the server names it.
+  await page.route("**/eve/v1/lines/rules", (r) => (r.request().method() === "GET" ? r.fulfill({ status: 503, json: { why: "This Lines could not reach its database. Read again in a minute." } }) : r.continue()));
+  await button(row(page, "is-bug"), "Convert").click();
+  await expect(lapSays(page, "is-bug")).toHaveText("Stopped in sector 1. Your rules could not be read just now. Nothing changed. Press Convert again.");
   expect(gitHub.messages()).toHaveLength(1);
 });
 
